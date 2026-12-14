@@ -249,6 +249,7 @@ function reset() {
     w.Keyboard.reset(); // no key left down, locks as the computer starts with
     w.Mouse.reset(); // in the middle of its pad, and no arrow on the screen yet
     w.Turntable.reset(); // the record player off, its arm on its rest, the record still
+    w.Guitar.reset(); // the guitar's strings still and silent
     // and its loudspeaker as it was before it ever sounded, with nothing real behind it
     const heard = sound = { made: [], asked: [], get: sound ? sound.get : w.Speaker.get };
     Object.assign(w.Speaker, {
@@ -260,6 +261,7 @@ function reset() {
         },
         get: (url, done) => heard.asked.push({ url, done })
     });
+    Object.assign(w.Guitar, { tones: [], voices: [] }); // (its tones were made for the context that is gone)
     T.init();
     // camera back to the three-quarter view, where everything on the desk can be seen and clicked
     // (the page itself starts in the front view: see `start`)

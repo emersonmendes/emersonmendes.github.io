@@ -3764,3 +3764,365 @@ test("turntable: a double click on it zooms in on the player, with the record, t
     M.setView("free");
     eq(M.controls.minDistance, M.poseOf("free").min, "a named view puts the limit back");
 });
+
+// ----------------------------------------------------------------- guitar
+
+/** The pieces of the guitar (see buildGuitar in monitor3d.js). */
+const guitar = () => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.parts.guitar.userData;
+};
+const STRINGS = [0, 1, 2, 3, 4, 5]; // (0 = the 6th, the lowest, on the left; 5 = the 1st)
+/**
+ * A spot of a string (scene point) where it lies when still, at a share of its sounding
+ * length from the saddle (0) to the nut (1): by default over the soundhole. `aside`: so
+ * many strings further right (0.5 = half way to the next one).
+ */
+const stringSpot = (string, share, aside) => {
+    const at = (i) => {
+        const s = guitar().strings[i];
+        return s.localToWorld(vec(0, s.userData.length * (share === undefined ? 0.25 : share), 0));
+    };
+    return at(string).addScaledVector(at(1).sub(at(0)), aside || 0);
+};
+/** The same as a point of the page. */
+const stringPoint = (string, share, aside) => w.Monitor3D.toScreen(stringSpot(string, share, aside));
+/** How far the string's geometry is bowed to the side at its widest (cm), and at its two ends. */
+const bowOf = (string) => {
+    const s = guitar().strings[string], p = s.geometry.attributes.position;
+    let middle = 0, ends = 0;
+    for (let v = 0; v < p.count; v++) {
+        const atEnd = p.getY(v) < 1e-6 || p.getY(v) > s.userData.length - 1e-6;
+        if (atEnd) ends = Math.max(ends, Math.abs(p.getX(v)));
+        else middle = Math.max(middle, Math.abs(p.getX(v)));
+    }
+    return { middle, ends };
+};
+/** Which strings the sounds of the fake audio context are of, in the order they were started. */
+const plucked = (ctx) => ctx.sources.map((s) => w.Guitar.tones.indexOf(s.buffer));
+/** How much of a pitch (Hz) there is in samples between two moments (s): the amplitude of that partial. */
+const partialOf = (samples, rate, hz, from, to) => {
+    const a = Math.round(from * rate), b = Math.round(to * rate);
+    let re = 0, im = 0;
+    for (let i = a; i < b; i++) {
+        const window = 0.5 - 0.5 * Math.cos(2 * Math.PI * (i - a) / (b - a));
+        re += window * samples[i] * Math.cos(2 * Math.PI * hz * i / rate);
+        im += window * samples[i] * Math.sin(2 * Math.PI * hz * i / rate);
+    }
+    return 4 * Math.hypot(re, im) / (b - a);
+};
+
+test("guitar: six strings run from the saddle to the nut, the low ones wound, tuned E A D G B E", () => {
+    const M = w.Monitor3D, G = w.Guitar;
+    const u = guitar();
+    eq(u.strings.length, 6, "six strings");
+    eq(G.STRINGS.map((s) => s.note), ["E2", "A2", "D3", "G3", "B3", "E4"], "from the 6th to the 1st");
+    near(G.STRINGS[1].hz, 110, 1e-9, "the A is an A");
+    const steps = G.STRINGS.slice(1).map((s, i) => 12 * Math.log2(s.hz / G.STRINGS[i].hz));
+    eq(steps.map(Math.round), [5, 5, 5, 4, 5], "a fourth from one to the next, but for the third between the 3rd and the 2nd");
+    steps.forEach((step) => near(step, Math.round(step), 0.01, "in tune"));
+
+    const body = boxOf(M.parts.guitar);
+    const saddle = STRINGS.map((i) => stringSpot(i, 0)), nut = STRINGS.map((i) => stringSpot(i, 1));
+    for (const i of STRINGS) {
+        const s = u.strings[i];
+        ok(s.isMesh && s.parent === M.parts.guitar, "string " + i + " is a piece of the guitar, of its own");
+        near(s.userData.length, 65, 0.5, "65 cm sound, from the saddle to the nut");
+        ok(nut[i].y > saddle[i].y + 60 * TT_CM, "upright, the nut at the top");
+        ok(saddle[i].y > body.min.y && nut[i].y < body.max.y - 10 * TT_CM, "on the body and the neck, short of the head");
+        ok(!s.castShadow, "too thin for a shadow that would have to follow it");
+        eq(bowOf(i).middle <= s.geometry.parameters.radiusTop + 1e-6, true, "straight");
+        if (!i) continue;
+        ok(saddle[i].x > saddle[i - 1].x && nut[i].x > nut[i - 1].x, "from left to right");
+        ok(saddle[i].x - saddle[i - 1].x > nut[i].x - nut[i - 1].x, "further apart at the bridge than at the nut");
+        ok(nut[i].x - nut[i - 1].x > 0.7 * TT_CM, "a finger's room between two");
+    }
+    const thick = STRINGS.map((i) => u.strings[i].geometry.parameters.radiusTop);
+    ok(thick[0] > thick[1] && thick[1] > thick[2] && thick[3] > thick[4] && thick[4] > thick[5], "each kind thinner the higher it sounds: " + thick);
+    ok(thick.every((r) => r > 0.03 && r < 0.07), "about a millimetre across");
+    ok(u.strings[0].material === u.strings[2].material && u.strings[3].material === u.strings[5].material, "three of a kind, twice");
+    ok(u.strings[2].material !== u.strings[3].material, "wound ones and plain ones");
+
+    // nobody has touched it: still and silent
+    eq([G.swing, G.ringing()], [[0, 0, 0, 0, 0, 0], false]);
+    eq(u.strings.map((s) => s.userData.bent), [0, 0, 0, 0, 0, 0]);
+    eq([sound.made.length, sound.asked.length], [0, 0]);
+});
+
+test("guitar: a click on a string plucks it: its note sounds, and the string swings until it comes to rest", async () => {
+    const M = w.Monitor3D, G = w.Guitar, S = w.Speaker;
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    const u = guitar();
+    M.setView("guitar");
+    const start = pose();
+
+    // every string is found where it is drawn, all along its sounding length
+    for (const i of STRINGS) {
+        for (const share of [0.03, 0.25, 0.6, 0.97]) {
+            const pt = stringPoint(i, share);
+            ok(inWindow(pt), "string " + i + " is in the window at " + share);
+            eq(M.stringAt(pt.x, pt.y), i, "string " + i + " at " + share + " of its length");
+            eq(M.hitAt(pt.x, pt.y), { part: "guitar", code: null });
+        }
+    }
+    // a string is a hair's breadth: beside it, it is still the nearest one, up to half way to the next
+    const at = (string, share, aside) => {
+        const pt = stringPoint(string, share, aside);
+        return M.stringAt(pt.x, pt.y);
+    };
+    eq([at(2, 0.25, 0.4), at(2, 0.25, 0.6), at(2, 0.25, -0.4)], [2, 3, 2], "between two strings");
+    eq([at(0, 0.25, -0.4), at(5, 0.25, 0.4)], [0, 5], "just outside the outer ones");
+    eq([at(0, 0.25, -0.7), at(5, 0.25, 0.7), at(0, 0.25, -6)], [null, null, null], "further out it is the soundboard");
+    eq(M.hitAt(stringPoint(0, 0.25, -6).x, stringPoint(0, 0.25, -6).y), { part: "guitar", code: null }, "(of the guitar)");
+    eq([at(2, 1.04), at(2, -0.01)], [null, null], "past the nut and behind the saddle no string sounds");
+    // the pointer shows where a click plays
+    pointerAt("pointermove", stringPoint(3));
+    ok(stage.classList.contains("is-over-string"), "over a string");
+    pointerAt("pointermove", stringPoint(0, 0.25, -6));
+    ok(!stage.classList.contains("is-over-string"), "not over the soundboard");
+
+    // a click on the 5th string, the A
+    M.render();
+    const pt = stringPoint(1);
+    pointerAt("pointerdown", pt);
+    eq(sound.made.length, 1, "the click is what lets the page sound");
+    const ctx = sound.made[0];
+    eq(sound.asked.length, 0, "and nothing is fetched for it: its tone is worked out here, and the record's song is none of its business");
+    eq(ctx.sources.length, 1, "one sound starts");
+    const first = ctx.sources[0];
+    ok(first.buffer === G.tones[1] && !first.loop, "that string's tone, once");
+    eq(first.started, { when: 0, offset: 0 }, "from its start, now");
+    ok(first.to[0].gain.value === G.VOLUME && first.to[0].to[0] === S.out && S.out.to[0] === ctx.destination, "out through the page's audio context");
+    eq(first.buffer.getChannelData(0).length, G.tone(1, ctx.sampleRate).length, "(made for that context)");
+    eq(G.tones.filter(Boolean).length, 1, "only the tone that was needed is made");
+    // and it swings: pulled to one side and let go
+    eq([G.swing, G.ringing()], [[0, 1, 0, 0, 0, 0], true]);
+    const pulled = u.strings[1].userData.bent, thick = u.strings[1].geometry.parameters.radiusTop;
+    ok(Math.abs(pulled) > 0.15 && Math.abs(pulled) < 0.4, "bowed to one side, less than half way to the next string: " + pulled);
+    near(bowOf(1).middle, Math.abs(pulled) + thick, thick / 4, "its middle is where it is furthest");
+    ok(bowOf(1).ends <= thick + 1e-6, "its ends stay at the saddle and the nut");
+    eq(STRINGS.map((i) => u.strings[i].userData.bent !== 0), [false, true, false, false, false, false], "the others lie still");
+    ok(M.needsRender, "the scene is drawn again");
+    ok(!shadows.needsUpdate, "but no shadow is worked out again for it");
+    pointerAt("pointerup", pt);
+    ok(!stage.classList.contains("is-strumming"), "let go");
+
+    // time goes by: it swings to both sides, less and less
+    const sides = new Set();
+    let widest = 1;
+    for (let ms = 0; ms < 400; ms += 5) {
+        G.pass(5);
+        near(u.strings[1].userData.bent / pulled, G.sway(1), 1e-9, "the model's string is where the guitar says");
+        sides.add(Math.sign(u.strings[1].userData.bent));
+        ok(G.swing[1] < widest, "less and less");
+        widest = G.swing[1];
+    }
+    ok(sides.has(1) && sides.has(-1), "to both sides");
+    near(G.swing[1], Math.exp(-400 / G.RING), 1e-9, "dying away");
+    near(G.age[1], 400, 1e-9);
+    G.pass(5000);
+    eq([G.swing, G.ringing(), u.strings[1].userData.bent], [[0, 0, 0, 0, 0, 0], false, 0], "then it lies still");
+    ok(bowOf(1).middle <= thick + 1e-6, "straight again");
+
+    // each frame makes it swing for as long as the last one took, and asks for the next while it swings
+    pointerAt("pointerdown", pt);
+    pointerAt("pointerup", pt);
+    M.render();
+    M.rangAt = 0;
+    M.ring(1000);
+    ok(!M.needsRender && G.age[1] === 0, "(the first frame only starts the clock)");
+    M.ring(1016);
+    eq(G.age[1], 16, "a frame of 16 ms");
+    ok(M.needsRender && !shadows.needsUpdate, "a swinging string asks for the next frame");
+    M.ring(9000);
+    ok(!G.ringing(), "at rest");
+    M.render();
+    M.ring(9016);
+    ok(!M.needsRender, "and a guitar at rest asks for nothing");
+
+    // plucked again while it still sounds: what was left of the note stops, as under the finger
+    ctx.currentTime = 2;
+    pointerAt("pointerdown", pt);
+    pointerAt("pointerup", pt);
+    eq(ctx.sources.length, 3);
+    const [, second, third] = ctx.sources;
+    ok(first.stopped > 0 && first.stopped < 0.2, "(the first note was stopped by the second: " + first.stopped + ")");
+    ok(second.stopped > 2 && second.stopped < 2.2, "the second note was stopped by the third: " + second.stopped);
+    ok(third.buffer === first.buffer && third.started.when === 2 && third.stopped === null, "the same tone, anew");
+    eq(lastEvent(second.to[0].gain).slice(0, 3), ["target", 0, 2], "(faded quickly rather than cut: no click)");
+    // another string leaves it ringing
+    const other = stringPoint(4, 0.5);
+    pointerAt("pointerdown", other);
+    pointerAt("pointerup", other);
+    eq(plucked(ctx), [1, 1, 1, 4], "the 2nd string");
+    ok(ctx.sources[3].buffer !== first.buffer && third.stopped === null, "its own tone, and the 5th goes on sounding");
+    eq([G.swing[1], G.swing[4]], [1, 1]);
+
+    // none of it is a drag of the scene, or anything typed
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().target.distanceTo(start.target), 0, 1e-9, "nor move");
+    eq(M.view, "guitar");
+    eq(line(), "|");
+
+    // two clicks on a string are two notes: seen from as near as this, the camera stays where it is
+    wheel(stage, -200, { x: Math.round(pt.x), y: Math.round(pt.y) });
+    eq(M.view, "custom");
+    const closer = stringPoint(1);
+    eq(M.stringAt(closer.x, closer.y), 1);
+    dblclickAt(closer);
+    eq(M.view, "custom", "a double click on a string leaves the camera alone");
+    dblclickAt(stringPoint(0, 0.1, -5));
+    eq(M.view, "guitar", "one on the soundboard goes to the guitar's view, as before");
+    // from across the room, where the strings cannot be told apart, it does zoom in
+    M.setView("room");
+    const far = stringPoint(2, 0.2);
+    ok(M.stringAt(far.x, far.y) !== null, "a string from the room view");
+    dblclickAt(far);
+    eq(M.view, "guitar", "a double click on the strings from afar zooms in on the guitar");
+
+    // it only exists in the 3D scene, and is not left swinging there
+    const there = stringPoint(1);
+    eq(M.stringAt(there.x, there.y), 1);
+    const before = ctx.sources.length;
+    G.pluck(3);
+    await setViewport(400);
+    try {
+        eq(M.stringAt(there.x, there.y), null, "no guitar on the CSS monitor");
+        eq([G.swing, G.ringing()], [[0, 0, 0, 0, 0, 0], false], "its strings are still");
+        ok(ctx.sources.slice(before).every((s) => s.stopped !== null), "and silent");
+    } finally {
+        await setViewport(1000);
+    }
+    eq(guitar().strings.map((s) => s.userData.bent), [0, 0, 0, 0, 0, 0], "back in 3D they lie straight");
+});
+
+test("guitar: the pointer taken across the strings with its button down plucks each one it goes over", () => {
+    const M = w.Monitor3D, G = w.Guitar;
+    const stage = w.document.getElementById("stage3d");
+    M.setView("guitar");
+    const start = pose();
+
+    // pressed on the soundboard, left of the strings: nothing sounds yet, and the scene is not taken hold of
+    const left = stringPoint(0, 0.25, -2), right = stringPoint(5, 0.25, 2);
+    eq([M.hitAt(left.x, left.y).part, M.stringAt(left.x, left.y)], ["guitar", null]);
+    pointerAt("pointerdown", left);
+    ok(stage.classList.contains("is-strumming"), "a strum begins");
+    ok(!stage.classList.contains("is-dragging"), "not a drag of the scene");
+    eq([sound.made.length, G.ringing()], [0, false], "no string was touched yet");
+    // half way across: the three low ones, one after the other though the pointer went over them in one move
+    pointerTo(stringPoint(2, 0.25, 0.5));
+    const ctx = sound.made[0];
+    eq(plucked(ctx), [0, 1, 2], "the 6th, the 5th and the 4th");
+    ctx.sources.forEach((s, i) => near(s.started.when, i * 0.012, 1e-9, "a moment after the one before"));
+    eq(G.swing, [1, 1, 1, 0, 0, 0], "and they swing");
+    eq(guitar().strings.map((s) => s.userData.bent !== 0), [true, true, true, false, false, false]);
+    // on to the other side: the other three
+    pointerTo(right);
+    eq(plucked(ctx), [0, 1, 2, 3, 4, 5], "all six, from the lowest up");
+    // and back: the same strings the other way
+    pointerTo(stringPoint(3, 0.25, 0.5));
+    eq(plucked(ctx), [0, 1, 2, 3, 4, 5, 5, 4], "the 1st and the 2nd on the way back");
+    // along the strings, between two of them, nothing is gone over
+    pointerTo(stringPoint(3, 0.6, 0.5));
+    pointerTo(stringPoint(3, 0.6, 0.1));
+    eq(ctx.sources.length, 8, "none plucked by moving along them");
+    pointerTo(stringPoint(3, 0.6, -0.1));
+    eq(plucked(ctx).slice(8), [3], "until the next one is gone over");
+    // past the nut the strings do not sound: coming back in elsewhere plucks nothing in between
+    pointerTo(stringPoint(3, 1.1, -0.1));
+    pointerTo(stringPoint(0, 1.1, -1));
+    pointerTo(stringPoint(0, 0.9, -1));
+    eq(ctx.sources.length, 9, "over the head, and back in beside the strings");
+    pointerTo(stringPoint(0, 0.9, 0.5));
+    eq(plucked(ctx).slice(9), [0], "then the 6th");
+    // the pointer far off, where its ray hardly meets the strings' plane, is beside them all, no more
+    pointerTo({ x: 5, y: stringPoint(0, 0.9).y });
+    eq(plucked(ctx).slice(10), [0], "out to the left: over the 6th again");
+    // let go: it plucks no more
+    pointerTo(left, "pointerup");
+    ok(!stage.classList.contains("is-strumming"), "let go");
+    pointerTo(right);
+    eq(ctx.sources.length, 11, "with the button up nothing is plucked");
+
+    // pressed on a string (a little beside it): that one sounds at once, and is not gone over by leaving it
+    pointerAt("pointerdown", stringPoint(2, 0.3, 0.3));
+    eq(plucked(ctx).slice(11), [2], "the string under the press");
+    pointerTo(stringPoint(2, 0.3, -0.3));
+    pointerTo(stringPoint(2, 0.3, -0.45));
+    eq(ctx.sources.length, 12, "to its other side: still the one pluck");
+    // coming back over it is: then the ones after it
+    pointerTo(stringPoint(4, 0.3, 0.2));
+    eq(plucked(ctx).slice(12), [2, 3, 4], "back over it, and on over the next two");
+    pointerTo(stringPoint(4, 0.3, 0.2), "pointerup");
+
+    // the camera stayed where it was all along
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().target.distanceTo(start.target), 0, 1e-9, "nor move");
+    eq(M.view, "guitar");
+    eq(line(), "|");
+
+    // the right button drags the scene, as anywhere, and plucks nothing
+    const on = stringPoint(0, 0.25, -0.2);
+    drag(w.document.elementFromPoint(on.x, on.y), 80, 0, on, 2);
+    eq(ctx.sources.length, 15, "no string plucked with the right button");
+    ok(pose().target.distanceTo(start.target) > 1, "the scene went with it");
+    // and a drag that begins on the wall turns the camera, also when it goes over the strings
+    M.setView("guitar");
+    const wall = stringPoint(0, 0.25, -30);
+    eq(M.hitAt(wall.x, wall.y).part, "room", "the wall beside the guitar");
+    drag(w.document.elementFromPoint(wall.x, wall.y), stringPoint(5, 0.25, 3).x - wall.x, 0, wall);
+    ok(Math.abs(pose().theta - start.theta) > 0.05, "the camera turned");
+    eq(ctx.sources.length, 15, "and no string was plucked");
+});
+
+test("guitar: each string's tone is its own note, bright at first and dying away, worked out without any file", () => {
+    const G = w.Guitar, S = w.Speaker;
+    const rate = 22050;
+    const rms = (x, from, to) => Math.sqrt(x.slice(Math.round(from * rate), Math.round(to * rate)).reduce((sum, v) => sum + v * v, 0) / Math.round((to - from) * rate));
+    const lengths = [];
+    for (const i of STRINGS) {
+        const hz = G.STRINGS[i].hz, note = G.STRINGS[i].note;
+        const x = G.tone(i, rate);
+        const seconds = x.length / rate;
+        lengths.push(seconds);
+        ok(seconds > 2 && seconds <= G.TONE.seconds, note + " rings for some seconds: " + seconds);
+        let peak = 0, step = 0;
+        for (let n = 0; n < x.length; n++) {
+            peak = Math.max(peak, Math.abs(x[n]));
+            if (n) step = Math.max(step, Math.abs(x[n] - x[n - 1]));
+        }
+        near(peak, 1, 1e-6, note + " is as loud as a sound gets, no louder");
+        eq([x[0], x[x.length - 1]], [0, 0], note + " starts from silence and ends in it");
+        ok(step < 0.35, note + " has no click in it: " + step);
+        // its pitch: the note, not the ones a semitone beside it
+        const there = partialOf(x, rate, hz, 0.3, 1.3);
+        ok(there > 0.02, note + " sounds at " + hz + " Hz: " + there);
+        for (const beside of [-1, 1]) {
+            const off = partialOf(x, rate, hz * Math.pow(2, beside / 12), 0.3, 1.3);
+            ok(there > 20 * off, note + " is not the note beside it: " + there + " vs " + off);
+        }
+        // it dies away, and its upper partials sooner: bright when plucked, rounder after
+        ok(rms(x, 0, 0.25) > 4 * rms(x, 1.75, 2), note + " dies away");
+        const upper = (from, to) => partialOf(x, rate, 3 * hz, from, to) / partialOf(x, rate, hz, from, to);
+        ok(upper(0, 0.25) > 0.05, note + " has overtones: " + upper(0, 0.25));
+        ok(upper(1, 1.25) < 0.9 * upper(0, 0.25), note + " loses them first: " + upper(1, 1.25) + " after " + upper(0, 0.25));
+        // the same every time
+        eq([...G.tone(i, rate).slice(0, 200)], [...x.slice(0, 200)], note + " is the same at every pluck");
+    }
+    ok(lengths.every((s, i) => !i || s <= lengths[i - 1]) && lengths[5] < lengths[0], "the low strings ring longer: " + lengths);
+    // whatever the rate of the audio context: nothing higher than it can carry
+    const coarse = G.tone(5, 8000);
+    ok(coarse.every((v) => Math.abs(v) <= 1 + 1e-6) && partialOf(coarse, 8000, G.STRINGS[5].hz, 0.3, 1.3) > 0.02, "at 8 kHz too");
+
+    // where the browser has no sound, a string still swings when plucked
+    S.Context = null;
+    G.pluck(2);
+    eq([G.swing[2], sound.made.length, !!G.voices[2]], [1, 0, false], "in silence");
+    G.pass(10000);
+    ok(!G.ringing());
+    // and what is not a string is not plucked
+    G.pluck(6);
+    G.pluck(-1);
+    eq(G.swing, [0, 0, 0, 0, 0, 0]);
+});

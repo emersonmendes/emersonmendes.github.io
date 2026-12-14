@@ -198,6 +198,8 @@ var POSTER_W = 60 * CM;                 // the print; the moulding goes around i
 var POSTER_H = 64 * CM;
 var GUITAR_X = 3550;
 var GUITAR_Y = FLOOR_Y + 90 * CM;       // bottom of its body
+var GUITAR_SWING = 0.3;                 // how far the middle of a string that was just plucked swings, to each side (cm)
+var STRUM_GAP = 12;                     // ms between two strings that one move of the pointer went over
 var MEDAL_X = 2050;                     // between the poster and the guitar
 var MEDAL_Y = FLOOR_Y + 170 * CM;       // the peg it hangs from
 // The panel in the middle of the medal, waisted like a gi, in shares of the medal's
@@ -2208,17 +2210,74 @@ function buildGuitar() {
         });
     });
     parts.push(tint(new THREE.ExtrudeGeometry(headShape, { depth: HEAD_T, bevelEnabled: false }).translate(0, 0, HEAD_Z), 0x4b2a17));
-    // strings: saddle to nut, then into the head to their rollers (the outer ones nearest the nut)
+    // strings: from the bridge's block over the saddle to the nut, then into the head to their
+    // rollers (the outer ones nearest the nut); the 6th, the lowest, is the first, on the left.
+    // The stretch that sounds, saddle to nut, is a mesh of its own for each: it swings when
+    // the string is plucked
+    var SADDLE_Z = DEPTH + 1.22, NUT_Y = NUT + 0.25, NUT_Z = DEPTH + 0.85;
+    var GAP = { saddle: 1.16, nut: 0.86 }; // from a string to the next
+    /** A string's sounding stretch; `bend(by)` bows it sideways, its middle by so many cm (true if that moved it). */
+    var stretch = function (from, to, r, material) {
+        var along = to.clone().sub(from), length = along.length();
+        var geo = new THREE.CylinderGeometry(r, r, length, 6, 16, true).translate(0, length / 2, 0);
+        var mesh = new THREE.Mesh(geo, material);
+        // (its own y runs along it, its x across the strings)
+        var y = along.normalize(), x = new V().crossVectors(y, new V(0, 0, 1)).normalize();
+        mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, new V().crossVectors(x, y)));
+        mesh.position.copy(from);
+        mesh.receiveShadow = true; // (it casts none: too thin for one worth working out again at every swing)
+        var spots = geo.attributes.position, rest = spots.array.slice();
+        // (wherever it is in its swing, it is in this box: a ray looks no further for it)
+        geo.computeBoundingBox();
+        geo.boundingBox.expandByVector(new V(GUITAR_SWING, 0, 0));
+        mesh.userData.length = length;
+        mesh.userData.bent = 0;
+        mesh.userData.bend = function (by) {
+            if (by === mesh.userData.bent) return false;
+            for (var v = 0; v < spots.count; v++) spots.array[v * 3] = rest[v * 3] + by * Math.sin(Math.PI * rest[v * 3 + 1] / length);
+            spots.needsUpdate = true;
+            mesh.userData.bent = by;
+            return true;
+        };
+        return mesh;
+    };
+    var WOUND = 0xc9c3ae, NYLON = 0xf2f0e6; // the three low ones are wound with wire
+    var wound = new THREE.MeshStandardMaterial({ color: WOUND, roughness: 0.35 });
+    var nylon = new THREE.MeshStandardMaterial({ color: NYLON, roughness: 0.35 });
+    var strings = [];
     for (var i = 0; i < 6; i++) {
         var k = i - 2.5;
         var bass = i < 3;
-        var color = bass ? 0xc9c3ae : 0xf2f0e6;
+        var color = bass ? WOUND : NYLON;
         var r = [0.06, 0.052, 0.045, 0.05, 0.043, 0.036][i];
-        var atSaddle = new V(k * 1.16, SADDLE, DEPTH + 1.22);
-        var atNut = new V(k * 0.86, NUT + 0.25, DEPTH + 0.85);
+        var atSaddle = new V(k * GAP.saddle, SADDLE, SADDLE_Z);
+        var atNut = new V(k * GAP.nut, NUT_Y, NUT_Z);
         var roller = new V((bass ? -1 : 1) * 1.45, NUT + ROLLERS[bass ? i : 5 - i], HEAD_Z + HEAD_T / 2 + 0.42);
-        parts.push(rodAt(atSaddle, atNut, r, color), rodAt(atNut, roller, r, color), rodAt(new V(k * 1.16, SADDLE - 1.3, DEPTH + 1.15), atSaddle, r, color));
+        parts.push(rodAt(atNut, roller, r, color), rodAt(new V(k * GAP.saddle, SADDLE - 1.3, DEPTH + 1.15), atSaddle, r, color));
+        strings.push(stretch(atSaddle, atNut, r, bass ? wound : nylon));
+        group.add(strings[i]);
     }
+    group.userData.strings = strings;
+    // (the strings lie in one plane, from the saddle's line to the nut's)
+    var onSaddle = new V(0, SADDLE, SADDLE_Z), run = new V(0, NUT_Y, NUT_Z).sub(onSaddle);
+    var facing = new V(1, 0, 0).cross(run).normalize();
+    /**
+     * Where a ray of the scene goes through the strings: { across, along }. `across`
+     * counts in strings: 0 on the 6th, 5 on the 1st, 2.5 half way between the 3rd and
+     * the 4th, under 0 or over 5 beside them all; `along` is 0 at the saddle and 1 at
+     * the nut (outside that, it is not their sounding length). Null for a ray that
+     * comes from behind the guitar, or goes away from it.
+     */
+    group.userData.cross = function (ray) {
+        var local = ray.clone().applyMatrix4(new THREE.Matrix4().copy(group.matrixWorld).invert());
+        var closing = local.direction.dot(facing);
+        if (closing > -1e-6) return null;
+        var t = onSaddle.clone().sub(local.origin).dot(facing) / closing;
+        if (t < 0) return null;
+        var at = local.at(t, new V());
+        var along = at.clone().sub(onSaddle).dot(run) / run.lengthSq();
+        return { across: at.x / (GAP.saddle + (GAP.nut - GAP.saddle) * along) + 2.5, along: along };
+    };
     // the hook: a plate on the wall, an arm, and a fork under the head, where it widens
     var HOOK_Y = NUT - 0.4, FORK_Z = DEPTH - 3.1;
     parts.push(
@@ -3831,9 +3890,14 @@ var Monitor3D = {
         if (!Monitor3D.enabled) return null;
         var hit = Monitor3D.cast(clientX, clientY);
         if (!hit) return null;
-        var top = hit.object;
-        while (top.parent && top.parent !== Monitor3D.scene) top = top.parent;
+        var top = Monitor3D.partOf(hit.object);
         return { part: top === Monitor3D.screenMesh ? "monitor" : top.name, code: hit.object.userData.code || null };
+    },
+
+    /** The model that a mesh of the scene belongs to: one of Monitor3D.parts, or the screen. */
+    partOf: function (object) {
+        while (object.parent && object.parent !== Monitor3D.scene) object = object.parent;
+        return object;
     },
 
     /**
@@ -3863,6 +3927,41 @@ var Monitor3D = {
     turntableAt: function (clientX, clientY) {
         var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
         return hit && hit.object.userData.control ? { control: hit.object.userData.control, point: hit.point } : null;
+    },
+
+    /**
+     * The string of the guitar that a click at a point of the page plucks: 0 (the 6th,
+     * the lowest) to 5 (the 1st). It is the one nearest to what is drawn there, between
+     * the saddle and the nut and no further from the string than half way to the next
+     * (a string is too thin to ask for more). Null elsewhere, also where something
+     * stands in front of the guitar.
+     */
+    stringAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return hit ? Monitor3D.stringOf(hit) : null;
+    },
+
+    /** The same, of what cast() has just met (the raycaster still holds that ray). */
+    stringOf: function (hit) {
+        var guitar = Monitor3D.parts.guitar;
+        if (Monitor3D.partOf(hit.object) !== guitar) return null;
+        var at = guitar.userData.cross(Monitor3D.raycaster.ray);
+        var string = at && at.along >= 0 && at.along <= 1 ? Math.floor(at.across + 0.5) : -1;
+        return string >= 0 && string < guitar.userData.strings.length ? string : null;
+    },
+
+    /** The guitar's strings follow Guitar (index.js): each is bowed as far as it has swung. */
+    syncStrings: function () {
+        var strings = Monitor3D.parts.guitar.userData.strings;
+        for (var i = 0; i < strings.length; i++) strings[i].userData.bend(GUITAR_SWING * window.Guitar.sway(i));
+        Monitor3D.requestRender(); // (they cast no shadow)
+    },
+
+    /** The strings that were plucked swing for as long as the last frame took (Guitar keeps how wide, and stops them). */
+    ring: function (now) {
+        var ms = Monitor3D.rangAt ? now - Monitor3D.rangAt : 0;
+        Monitor3D.rangAt = now;
+        window.Guitar.pass(ms);
     },
 
     /** The record player of the model follows Turntable (index.js): arm, record, knob and light. */
@@ -4025,6 +4124,7 @@ var Monitor3D = {
         parts.plant = buildPlant();
         parts.turntable = buildTurntable(Monitor3D.leds);
         window.Turntable.onChange = Monitor3D.syncTurntable;
+        window.Guitar.onChange = Monitor3D.syncStrings;
         scene.add(Monitor3D.screenMesh);
         for (var name in parts) scene.add(parts[name]);
 
@@ -4148,10 +4248,30 @@ var Monitor3D = {
             var t = Math.abs(ray.direction.y) > 1e-4 ? (y - ray.origin.y) / ray.direction.y : -1;
             return t > 0 ? ray.at(t, new THREE.Vector3()) : null;
         };
+        // The guitar's strings: a press on one plucks it, and so does the pointer going over
+        // one with its button down, wherever on the guitar it was pressed (a strum). Where
+        // the pointer is across the strings is kept from one move to the next: every string
+        // between the two places was gone over
+        var strum = null; // pointer id, and how far across the strings the pointer is (see cross() of the guitar), null off their length
+        var across = function (ray) {
+            var at = Monitor3D.parts.guitar.userData.cross(ray);
+            // (a ray that only grazes their plane meets it far away: that is beside them all)
+            return at && at.along >= 0 && at.along <= 1 ? Math.min(Math.max(at.across, -1), window.Guitar.STRINGS.length) : null;
+        };
+        var strumTo = function (e) {
+            var from = strum.at, to = across(Monitor3D.rayAt(e.clientX, e.clientY));
+            strum.at = to;
+            if (from === null || to === null) return;
+            var step = to > from ? 1 : -1, crossed = 0;
+            for (var i = step > 0 ? Math.floor(from) + 1 : Math.ceil(from) - 1; step > 0 ? i <= to : i >= to; i += step) {
+                window.Guitar.pluck(i, STRUM_GAP * crossed++); // (it knows which strings there are)
+            }
+        };
         var slide = function (e) {
             var held = grip && e.pointerId === grip.id ? grip : swing && e.pointerId === swing.id ? swing : null;
-            if (!held) return;
+            if (!held && !(strum && e.pointerId === strum.id)) return;
             if (!e.buttons) return drop(e); // (let go where the page could not see it)
+            if (!held) return strumTo(e);
             var at = onLevel(e, held.y);
             if (!at) return;
             if (held === grip) Monitor3D.moveMouse(at.x + grip.dx, at.z + grip.dz);
@@ -4166,6 +4286,10 @@ var Monitor3D = {
                 swing = null;
                 stage.classList.remove("is-holding-arm");
                 window.Turntable.release();
+            }
+            if (strum && e.pointerId === strum.id) {
+                strum = null;
+                stage.classList.remove("is-strumming");
             }
         };
         /** A thing of the scene is taken with the pointer, which it then follows (also out of the window). */
@@ -4199,10 +4323,16 @@ var Monitor3D = {
                 swing = { id: e.pointerId, y: hit.point.y, lead: player().angle(window.Turntable.arm) - player().bearing(hit.point) };
                 take(e, "is-holding-arm");
                 window.Turntable.take();
+            } else if (Monitor3D.partOf(hit.object) === Monitor3D.parts.guitar && !grip && !swing && !strum) {
+                var string = Monitor3D.stringOf(hit);
+                // (on a string the pointer is as far across as that string is: it is not gone over again by leaving it)
+                strum = { id: e.pointerId, at: string === null ? across(Monitor3D.raycaster.ray) : string };
+                take(e, "is-strumming");
+                if (string !== null) window.Guitar.pluck(string);
             }
         }, true);
         stage.addEventListener("pointermove", function (e) {
-            var hit = Monitor3D.interacting || grip || swing ? null : Monitor3D.cast(e.clientX, e.clientY);
+            var hit = Monitor3D.interacting || grip || swing || strum ? null : Monitor3D.cast(e.clientX, e.clientY);
             var code = hit ? hit.object.userData.code || null : null;
             var control = hit ? hit.object.userData.control : null;
             if (held[e.pointerId] && held[e.pointerId] !== code) lift(e); // slid off the key
@@ -4210,6 +4340,7 @@ var Monitor3D = {
             stage.classList.toggle("is-over-mouse", !!hit && hit.object.userData.mouse === true);
             stage.classList.toggle("is-over-knob", control === "knob");
             stage.classList.toggle("is-over-arm", control === "arm");
+            stage.classList.toggle("is-over-string", !!hit && Monitor3D.stringOf(hit) !== null);
         });
         window.addEventListener("pointermove", slide, true);
         [lift, drop].forEach(function (letGo) {
@@ -4219,12 +4350,17 @@ var Monitor3D = {
 
         // A double click on one of the models zooms in on it. Not on the terminal (it
         // selects a word there), on a button, on a key or on the record player's knob:
-        // those were two clicks
+        // those were two clicks. Nor on a string of the guitar seen from as near as its
+        // own view: there it is played, and the camera must stay where it is
         stage.addEventListener("dblclick", function (e) {
             if (e.target.closest(".crt-screen, button")) return;
             var hit = Monitor3D.hitAt(e.clientX, e.clientY);
             var knob = Monitor3D.turntableAt(e.clientX, e.clientY);
             if (knob && knob.control === "knob") return;
+            if (Monitor3D.stringAt(e.clientX, e.clientY) !== null) {
+                var near = Monitor3D.poseOf("guitar");
+                if (Monitor3D.camera.position.distanceTo(near.target) < near.radius * 1.1) return;
+            }
             var view = hit && !hit.code && PART_VIEW[hit.part];
             if (view) Monitor3D.setView(view);
         });
@@ -4318,6 +4454,7 @@ var Monitor3D = {
         Monitor3D.syncKeys();
         Monitor3D.syncMouse();
         Monitor3D.syncTurntable();
+        Monitor3D.syncStrings();
         Monitor3D.resize();
         if (Monitor3D.view === "custom") Monitor3D.render();
         else Monitor3D.setView(Monitor3D.view, false);
@@ -4351,6 +4488,8 @@ var Monitor3D = {
         window.Mouse.hide();
         // nor a record player: one left playing could not be stopped
         window.Turntable.reset();
+        // nor a guitar: no frame there brings a swinging string to rest
+        window.Guitar.reset();
     },
 
     /** Turns 3D on or off to match the viewport, and keeps its size up to date. */
@@ -4437,7 +4576,7 @@ var Monitor3D = {
 
     loop: function () {
         cancelAnimationFrame(Monitor3D.raf);
-        Monitor3D.spunAt = 0;
+        Monitor3D.spunAt = Monitor3D.rangAt = 0;
         Monitor3D.waftedAt = -Infinity;
         var frame = function (now) {
             if (!Monitor3D.enabled) return;
@@ -4445,6 +4584,7 @@ var Monitor3D = {
             if (Monitor3D.tween) Monitor3D.stepTween(now);
             else Monitor3D.controls.update(); // drag inertia; fires "change" while it moves
             Monitor3D.spin(now); // (asks for a frame while the record turns)
+            Monitor3D.ring(now); // (and while a string of the guitar swings)
             Monitor3D.waft(now); // (and so does the steam over the mug, while it is in sight)
             if (Monitor3D.needsRender) Monitor3D.render();
         };

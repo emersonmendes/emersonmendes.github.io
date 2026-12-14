@@ -1454,11 +1454,12 @@ var Speaker = {
     voice: null,
 
     /**
-     * Gets ready to sound: the audio context (made at the first call, woken up if
-     * the browser holds it back), the sounds worked out here, and the song on its
-     * way. False where there is no Web Audio.
+     * The page's audio context, with its way out (`out`): made at the first call,
+     * woken up if the browser holds it back. It is the page's only one, so whatever
+     * else sounds (the guitar's strings) asks for it here too. False where there
+     * is no Web Audio.
      */
-    wake: function () {
+    open: function () {
         if (!Speaker.ctx) {
             if (!Speaker.Context) return false;
             try {
@@ -1479,6 +1480,12 @@ var Speaker = {
             var resumed = Speaker.ctx.resume();
             if (resumed && resumed.then) resumed.then(null, function () {});
         }
+        return true;
+    },
+
+    /** Gets the record ready to sound: the audio context, and the song on its way. False where there is no Web Audio. */
+    wake: function () {
+        if (!Speaker.open()) return false;
         Speaker.load();
         return true;
     },
@@ -1668,6 +1675,178 @@ var Speaker = {
         Speaker.click(samples, rate, Math.round(0.004 * rate), 0.25, 1800, 0.0008);
         Speaker.click(samples, rate, Math.round(0.09 * rate), 0.12, 2400, 0.0006);
         return samples;
+    }
+};
+
+/**
+ * The guitar that hangs on the wall of the 3D scene (see monitor3d.js): its six
+ * strings, each of which sounds when it is plucked, and swings for a moment.
+ * Nothing is drawn here: `onChange` tells whoever draws it. The sound is worked
+ * out here, sample by sample (`tone`): there is no file for it. It goes out
+ * through the page's audio context, which Speaker keeps.
+ */
+var Guitar = {
+    /**
+     * The open strings, from the 6th (the lowest, on the left of a guitar seen from
+     * the front, head up) to the 1st: their note, its pitch (Hz), and how fast the
+     * string alone loses its sound (1/s: the plain nylon ones sooner than the wound).
+     */
+    STRINGS: [
+        { note: "E2", hz: 82.41, loss: 1.3 },
+        { note: "A2", hz: 110, loss: 1.4 },
+        { note: "D3", hz: 146.83, loss: 1.6 },
+        { note: "G3", hz: 196, loss: 1.9 },
+        { note: "B3", hz: 246.94, loss: 2.2 },
+        { note: "E4", hz: 329.63, loss: 2.5 }
+    ],
+    /** How loud a string is (six of them strummed stay under 1 together). */
+    VOLUME: 0.3,
+    /**
+     * What a plucked string sounds like: where it is plucked (`at`: a share of its
+     * length from the bridge, over the soundhole), the highest of its partials (Hz),
+     * how much sharper than whole multiples they get (`stiff`), what the finger and
+     * the body let through (`dull`: partials above it fade, `deep`: below it too),
+     * how much sooner the higher ones die (`loss1`, `loss2`, per Hz and per Hz²),
+     * the body's own two notes that the pluck knocks out of it (`knock`: Hz, how
+     * loud, how long in s), and how long a tone is at most (s).
+     */
+    TONE: {
+        at: 0.23, top: 5000, stiff: 2e-5, dull: 1500, deep: 80, loss1: 1.2e-3, loss2: 1e-6,
+        knock: [[105, 0.1, 0.045], [205, 0.07, 0.03]], seconds: 4
+    },
+    /** How long a string that was plucked goes on swinging in sight (ms to a third), and what counts as still. */
+    RING: 500,
+    STILL: 0.03,
+    /** How often each string is seen to swing (Hz: far slower than it sounds, or no frame would show it). */
+    WOBBLE: [17, 19, 21, 23, 26, 29],
+    /** How wide each string swings now, from 1 (just plucked) to 0 (still), and for how long it has (ms). */
+    swing: [0, 0, 0, 0, 0, 0],
+    age: [0, 0, 0, 0, 0, 0],
+    /** The tones, as AudioBuffers, each made when its string is first plucked. */
+    tones: [],
+    /** What sounds of each string: { source, gain }. */
+    voices: [],
+    /** Called after a string was plucked, or went on swinging. */
+    onChange: null,
+
+    /**
+     * A string is plucked: it sounds from the start, and swings. `after`: so many ms
+     * from now (the strings that one stroke goes over are heard one after the other).
+     */
+    pluck: function (string, after) {
+        if (!Guitar.STRINGS[string]) return;
+        Guitar.swing[string] = 1;
+        Guitar.age[string] = 0;
+        Guitar.sound(string, after || 0);
+        if (Guitar.onChange) Guitar.onChange();
+    },
+
+    /** Whether a string is still swinging. */
+    ringing: function () {
+        for (var i = 0; i < Guitar.swing.length; i++) if (Guitar.swing[i]) return true;
+        return false;
+    },
+
+    /** Where a string is in its swing now, from -1 to 1 (0: where it lies when still). It is let go from one side. */
+    sway: function (string) {
+        return Guitar.swing[string] * Math.cos(2 * Math.PI * Guitar.WOBBLE[string] * Guitar.age[string] / 1000);
+    },
+
+    /** Time goes by (ms): the strings swing less and less, and come to rest. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Guitar.ringing()) return;
+        var left = Math.exp(-ms / Guitar.RING);
+        for (var i = 0; i < Guitar.swing.length; i++) {
+            if (!Guitar.swing[i]) continue;
+            Guitar.age[i] += ms;
+            Guitar.swing[i] *= left;
+            if (Guitar.swing[i] < Guitar.STILL) Guitar.swing[i] = 0;
+        }
+        if (Guitar.onChange) Guitar.onChange();
+    },
+
+    /** Every string still and silent. */
+    reset: function () {
+        for (var i = 0; i < Guitar.STRINGS.length; i++) {
+            Guitar.swing[i] = Guitar.age[i] = 0;
+            Guitar.damp(i);
+        }
+        if (Guitar.onChange) Guitar.onChange();
+    },
+
+    /** The string's tone starts, `after` ms from now (where there is Web Audio); what was left of its last one stops then. */
+    sound: function (string, after) {
+        if (!Speaker.open()) return;
+        var ctx = Speaker.ctx, when = ctx.currentTime + after / 1000;
+        Guitar.damp(string, when);
+        if (!Guitar.tones[string]) Guitar.tones[string] = Speaker.buffer(ctx, Guitar.tone(string, ctx.sampleRate));
+        var source = ctx.createBufferSource();
+        var gain = ctx.createGain();
+        source.buffer = Guitar.tones[string];
+        gain.gain.value = Guitar.VOLUME;
+        source.connect(gain);
+        gain.connect(Speaker.out);
+        source.start(when);
+        Guitar.voices[string] = { source: source, gain: gain };
+    },
+
+    /** What a string was sounding stops, as under a finger: now, or at a moment of the audio clock. */
+    damp: function (string, when) {
+        var voice = Guitar.voices[string];
+        if (!voice) return;
+        if (when === undefined) when = Speaker.ctx.currentTime;
+        Guitar.voices[string] = null;
+        voice.gain.gain.setTargetAtTime(0, when, 0.008); // (not at once: that would click)
+        voice.source.stop(when + 0.1);
+    },
+
+    /**
+     * The tone of a plucked string, as samples from -1 to 1: the partials of an
+     * ideal string let go from where it was pulled aside (the further up, the
+     * fainter, and none where the pluck is at one of its nodes), each dying away
+     * by itself, the high ones much sooner, which is what makes a pluck bright at
+     * first and round after. With it, the short knock of the guitar's body.
+     */
+    tone: function (string, rate) {
+        var S = Guitar.STRINGS[string], T = Guitar.TONE;
+        var loss = function (hz) {
+            return S.loss + T.loss1 * hz + T.loss2 * hz * hz;
+        };
+        // (it lasts until its lowest partial is a thousandth of what it was)
+        var seconds = Math.min(T.seconds, Math.log(1000) / loss(S.hz));
+        var samples = new Float32Array(Math.round(seconds * rate));
+        var top = Math.min(T.top, 0.45 * rate), i;
+        for (var k = 1; k * S.hz < top; k++) {
+            var hz = k * S.hz * Math.sqrt(1 + T.stiff * k * k);
+            if (hz >= top) break;
+            var heard = hz * hz / (hz * hz + T.deep * T.deep) / Math.sqrt(1 + hz * hz / (T.dull * T.dull));
+            Guitar.partial(samples, rate, hz, Math.sin(k * Math.PI * T.at) / k * heard, loss(hz));
+        }
+        for (i = 0; i < T.knock.length; i++) Guitar.partial(samples, rate, T.knock[i][0], T.knock[i][1], 1 / T.knock[i][2]);
+        var peak = 0;
+        for (i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+        // as loud as it gets is 1, and its end is silence (no click where a long one is cut)
+        var tail = Math.round(0.1 * samples.length);
+        for (i = 0; i < samples.length; i++) samples[i] *= Math.min(1, (samples.length - 1 - i) / tail) / peak;
+        return samples;
+    },
+
+    /**
+     * Adds to samples a pure tone that dies away: a sine from nothing (so it starts
+     * without a click), `loud` at first, losing `loss` of itself (1/s) all the time;
+     * left out once it is a thousandth of that.
+     */
+    partial: function (samples, rate, hz, loud, loss) {
+        var turn = 2 * Math.PI * hz / rate, left = Math.exp(-loss / rate);
+        var a = left * Math.cos(turn), b = left * Math.sin(turn);
+        var sin = 0, cos = loud;
+        var length = Math.min(samples.length, Math.ceil(Math.log(1000) / loss * rate));
+        for (var i = 0; i < length; i++) {
+            samples[i] += sin;
+            var next = a * sin + b * cos;
+            cos = a * cos - b * sin;
+            sin = next;
+        }
     }
 };
 
