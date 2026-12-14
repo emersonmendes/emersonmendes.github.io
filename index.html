@@ -7,6 +7,28 @@
         <link rel="icon" type="image/svg+xml" href="favicon.svg">
         <script type="text/javascript" src="https://ajax.googleapis.com/ajax/libs/jquery/1.4.2/jquery.min.js"></script>
         <link rel="stylesheet" type="text/css" href="index.css">
+        <!-- 3D monitor (monitor3d.js): three.js from a CDN, pinned. If it can't load, the CSS monitor below stays -->
+        <script type="importmap">
+            {
+                "imports": {
+                    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.min.js",
+                    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+                }
+            }
+        </script>
+        <script type="text/javascript">
+            // Desktop gets the 3D monitor: keep the CSS one hidden while three.js loads, so it doesn't flash
+            (function () {
+                var root = document.documentElement;
+                var desktop = !(window.matchMedia && window.matchMedia("(max-width: 768px)").matches);
+                if (!desktop || !window.WebGLRenderingContext) return;
+                root.className += " m3d-pending";
+                window.m3dFallback = function () {
+                    root.className = root.className.replace(/\s*\bm3d-pending\b/g, "");
+                };
+                setTimeout(window.m3dFallback, 6000);
+            })();
+        </script>
     </head>
 
     <body>
@@ -46,11 +68,31 @@
                 <div class="monitor-base"></div>
             </div>
         </div>
+        <!-- 3D monitor: monitor3d.js renders here and moves .crt-screen and the case buttons onto the model -->
+        <div class="stage3d" id="stage3d"></div>
+        <div class="view-menu" id="view-menu" role="group" aria-label="Monitor view">
+            <button type="button" class="view-btn" id="view-front" data-view="front" aria-pressed="false"
+                aria-label="Front view (centered)" title="Front view (centered)">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <rect x="3" y="4" width="18" height="13" rx="2" />
+                    <path d="M9.5 20.5h5M12 17v3.5" />
+                </svg>
+            </button>
+            <button type="button" class="view-btn" id="view-free" data-view="free" aria-pressed="false"
+                aria-label="3D view" title="3D view">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                    <path d="M4 7.5l8 4.5 8-4.5M12 12v9" />
+                </svg>
+            </button>
+        </div>
+        <p class="view-hint" id="view-hint">Drag to rotate · Scroll to zoom</p>
         <!-- Mobile: foco aqui abre o teclado virtual; valor é espelhado no terminal (só CSS/JS mobile) -->
         <input type="text" id="terminal-mobile-input" class="terminal-mobile-input"
             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             enterkeyhint="go" inputmode="text" aria-label="Terminal input">
         <script type="text/javascript" src="index.js"></script>
+        <script type="module" src="monitor3d.js" onerror="window.m3dFallback && window.m3dFallback()"></script>
     </body>
 
 </html>

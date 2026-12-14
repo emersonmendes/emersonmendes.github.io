@@ -300,7 +300,8 @@ test("typed spaces are kept and the cursor does not push the text", () => {
     eq(line(), "a  |b");
     const input = w.document.getElementById("cmd-input");
     eq(w.getComputedStyle(input).whiteSpace, "pre-wrap");
-    eq(w.document.getElementById("cursor").getBoundingClientRect().width, 0);
+    // (layout width: on the 3D monitor the bounding rect is a projection, never exactly 0)
+    eq(w.document.getElementById("cursor").offsetWidth, 0);
 });
 
 // ------------------------------------------------------------------ snake
@@ -524,4 +525,240 @@ test("switching language while the monitor is off keeps it off; next boot uses i
     } finally {
         await switchLang("en");
     }
+});
+
+// ------------------------------------------------------------- 3D monitor
+
+const near = (a, b, tol, msg) => ok(Math.abs(a - b) <= tol, (msg || "value") + ": expected ~" + b + ", got " + a);
+const pressed = () => [...w.document.querySelectorAll("#view-menu .view-btn")].map((b) => b.getAttribute("data-view") + "=" + b.getAttribute("aria-pressed"));
+/** Element under the point where a part of the 3D model is drawn. */
+const elementAt = (part) => {
+    const p = w.Monitor3D.toScreen(part);
+    return w.document.elementFromPoint(p.x, p.y);
+};
+
+test("3D monitor: on desktop the real terminal sits on the screen of a WebGL model", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    ok(M.enabled, "3D mode on");
+    ok(w.document.body.classList.contains("is-3d"));
+    ok(stage.querySelector("canvas"), "WebGL canvas");
+    eq(w.getComputedStyle(stage.querySelector("canvas")).pointerEvents, "none", "the canvas lets the mouse through");
+    eq(w.getComputedStyle(w.document.querySelector(".scene")).display, "none", "CSS monitor hidden");
+
+    const screen = w.document.querySelector(".crt-screen");
+    ok(stage.contains(screen), "the screen element lives in the 3D stage");
+    ok(stage.contains(w.document.getElementById("console")));
+    eq([screen.offsetWidth, screen.offsetHeight], [800, 600], "screen size in model units");
+    // drawn exactly where WebGL draws the model's screen (800×600 around the origin)
+    const r = screen.getBoundingClientRect();
+    const corners = [[-400, -300], [400, -300], [400, 300], [-400, 300]].map((c) => M.toScreen(new M.THREE.Vector3(c[0], c[1], 0)));
+    const xs = corners.map((c) => c.x), ys = corners.map((c) => c.y);
+    near(r.left, Math.min(...xs), 1, "left edge");
+    near(r.right, Math.max(...xs), 1, "right edge");
+    near(r.top, Math.min(...ys), 1, "top edge");
+    near(r.bottom, Math.max(...ys), 1, "bottom edge");
+    const origin = M.toScreen(new M.THREE.Vector3(0, 0, 0));
+    ok(r.width > 250 && r.left > 0 && r.right < stage.clientWidth, "screen is visible inside the window");
+    ok(w.document.elementFromPoint(origin.x, origin.y).closest(".crt-screen") === screen, "the terminal gets the mouse");
+
+    // the same terminal as ever
+    eq(run("pwd"), ["/home/emerson"]);
+    eq(M.view, "free", "starts in the three-quarter view");
+    ok(pose().theta < -0.2, "seen from the side");
+});
+
+test("3D monitor: the floating menu's front view centres the monitor and shows it straight", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const screen = w.document.querySelector(".crt-screen");
+    const tilted = screen.getBoundingClientRect();
+    eq(pressed(), ["front=false", "free=true"]);
+    ok(!stage.contains(w.document.getElementById("view-menu")), "menu is outside the monitor");
+
+    w.document.getElementById("view-front").click();
+    eq(M.view, "front");
+    eq(pressed(), ["front=true", "free=false"]);
+    const p = pose();
+    near(p.theta, 0, 1e-6, "no rotation");
+    near(p.phi, Math.PI / 2, 1e-6, "eye level");
+
+    const r = screen.getBoundingClientRect();
+    near(r.width / r.height, 800 / 600, 0.005, "screen is an undistorted 4:3 rectangle");
+    near(r.left + r.width / 2, stage.clientWidth / 2, 1, "horizontally centred");
+    ok(r.width > tilted.width * 1.1, "zoomed in: " + r.width + " vs " + tilted.width);
+    // the whole front of the monitor (bezel and buttons) still fits in the window
+    for (const part of [M.buttons.power, M.buttons.en]) {
+        const pt = M.toScreen(part);
+        ok(pt.x > 0 && pt.x < stage.clientWidth && pt.y > 0 && pt.y < stage.clientHeight, "button on screen");
+    }
+    ok(w.document.activeElement !== w.document.getElementById("view-front"), "button does not keep focus");
+    eq(run("pwd"), ["/home/emerson"], "typing still goes to the terminal");
+
+    w.document.getElementById("view-free").click();
+    eq(M.view, "free");
+    eq(pressed(), ["front=false", "free=true"]);
+    const free = M.poseOf("free");
+    near(pose().theta, free.theta, 1e-6, "back to the starting angle");
+    near(pose().radius, free.radius, 1e-3, "back to the starting distance");
+});
+
+test("3D monitor: view changes ease the camera to the target", () => {
+    const M = w.Monitor3D;
+    const from = pose();
+    M.animate = true;
+    try {
+        w.document.getElementById("view-front").click();
+        ok(M.tween, "a camera move is in progress");
+        near(pose().theta, from.theta, 1e-6, "nothing moved yet");
+        M.stepTween(M.tween.start + M.MOVE_MS / 2);
+        ok(pose().theta > from.theta && pose().theta < 0, "half way: " + pose().theta);
+        M.stepTween(M.tween.start + M.MOVE_MS + 1);
+        ok(!M.tween, "move finished");
+        near(pose().theta, 0, 1e-6, "arrived");
+        near(pose().radius, M.poseOf("front").radius, 1e-3, "at the front-view distance");
+    } finally {
+        M.animate = false;
+    }
+});
+
+test("3D monitor: the mouse wheel zooms, within limits", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const start = pose().radius;
+
+    const e = wheel(stage, -100);
+    ok(e.defaultPrevented, "the page itself does not scroll");
+    const closer = pose().radius;
+    ok(closer < start, "wheel up zooms in: " + closer + " < " + start);
+    eq(M.view, "custom");
+    eq(pressed(), ["front=false", "free=false"], "no named view once the camera was moved");
+    ok(w.document.getElementById("view-hint").classList.contains("is-hidden"), "hint goes away after the first move");
+
+    wheel(stage, 100);
+    ok(pose().radius > closer, "wheel down zooms out");
+
+    for (let i = 0; i < 80; i++) wheel(stage, -100);
+    near(pose().radius, M.controls.minDistance, 1e-3, "stops at the closest distance");
+    for (let i = 0; i < 80; i++) wheel(stage, 100);
+    near(pose().radius, M.controls.maxDistance, 1e-3, "stops at the farthest distance");
+    near(pose().theta, M.poseOf("free").theta, 1e-6, "zooming does not rotate");
+});
+
+test("3D monitor: over the terminal the wheel zooms too, unless there is text to scroll", () => {
+    const content = w.document.getElementById("crt-content");
+    ok(content.scrollHeight <= content.clientHeight, "nothing to scroll yet");
+    let before = pose().radius;
+    wheel(content, -100);
+    ok(pose().radius < before, "zooms");
+
+    for (let i = 0; i < 4; i++) run("help");
+    ok(content.scrollHeight > content.clientHeight, "terminal overflows");
+    before = pose().radius;
+    const e = wheel(content, -100);
+    eq(pose().radius, before, "the wheel is left to the terminal's own scrolling");
+    ok(!e.defaultPrevented, "native scroll not cancelled");
+});
+
+test("3D monitor: dragging around the screen rotates it; dragging on the screen does not", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const start = pose();
+
+    drag(stage, 150, 0);
+    ok(pose().theta < start.theta, "dragging right turns the monitor: " + pose().theta);
+    near(pose().radius, start.radius, 1e-3, "same distance");
+    eq(M.view, "custom");
+
+    drag(stage, 0, 120);
+    ok(pose().phi < start.phi, "dragging down looks from above: " + pose().phi);
+
+    // the screen keeps the mouse for selecting text, the scrollbar and links
+    M.setView("free");
+    drag(w.document.getElementById("crt-content"), 150, 60);
+    near(pose().theta, start.theta, 1e-9, "no rotation from a drag on the terminal");
+    eq(M.view, "free");
+    drag(w.document.getElementById("power-btn"), 150, 60);
+    near(pose().theta, start.theta, 1e-9, "no rotation from a drag on a button");
+});
+
+test("3D monitor: the model's power button and language keys are the real buttons", async () => {
+    const M = w.Monitor3D;
+    const power = w.document.getElementById("power-btn");
+    const lang = (code) => w.document.querySelector("#lang-switch [data-lang='" + code + "']");
+    const ledColor = (name) => M.leds[name].material.color.getHex();
+    const GREEN = 0x1cff3e, AMBER = 0xffa000;
+
+    for (const view of ["free", "front"]) {
+        M.setView(view);
+        ok(elementAt(M.buttons.power) === power, view + ": power button under its 3D button");
+        for (const code of ["en", "pt", "es"]) {
+            ok(elementAt(M.buttons[code]) === lang(code), view + ": " + code + " key under its 3D key");
+        }
+    }
+
+    // LEDs follow the buttons' state
+    eq(ledColor("power"), GREEN);
+    eq(["en", "pt", "es"].map((c) => M.leds[c].userData.halo.visible), [true, false, false], "EN key lit");
+    power.click();
+    await sleep(0);
+    eq(ledColor("power"), AMBER, "standby");
+    await waitFor(() => !w.Power.busy, 3000, "power off");
+    power.click();
+    await waitFor(() => w.Terminal.isActive, 20000, "reboot");
+    eq(ledColor("power"), GREEN);
+
+    // from behind there is nothing to click: the buttons face away
+    const back = M.poseOf("free");
+    back.theta = Math.PI;
+    M.applyPose(back);
+    M.render();
+    ok(elementAt(M.buttons.power) !== power, "power button is not clickable through the back");
+    ok(!elementAt(new M.THREE.Vector3(0, 0, 0)).closest(".crt-screen"), "nor is the screen");
+});
+
+test("3D monitor: view menu and hint are translated", async () => {
+    const front = w.document.getElementById("view-front");
+    eq(front.title, "Front view (centered)");
+    try {
+        await switchLang("pt");
+        eq(front.title, "Vista frontal (centralizar)");
+        eq(front.getAttribute("aria-label"), "Vista frontal (centralizar)");
+        eq(w.document.getElementById("view-free").title, "Vista 3D");
+        eq(w.document.getElementById("view-menu").getAttribute("aria-label"), "Vista do monitor");
+        eq(w.document.getElementById("view-hint").textContent, "Arraste para girar · Role para dar zoom");
+        await switchLang("es");
+        eq(front.title, "Vista frontal (centrar)");
+        eq(w.document.getElementById("view-hint").textContent, "Arrastra para girar · Desplaza para hacer zoom");
+    } finally {
+        await switchLang("en");
+    }
+});
+
+test("3D monitor: narrow (mobile) windows get the CSS monitor back, wide ones the 3D again", async () => {
+    const M = w.Monitor3D;
+    const screen = w.document.querySelector(".crt-screen");
+    const power = w.document.getElementById("power-btn");
+    run("pwd");
+    await setViewport(400);
+    try {
+        ok(!M.enabled, "3D off");
+        ok(!w.document.body.classList.contains("is-3d"));
+        // everything is back where the CSS monitor expects it
+        ok(screen.parentNode === w.document.querySelector(".monitor-bezel"), "screen back in the bezel");
+        ok(power.parentNode === w.document.querySelector(".monitor-case"), "power button back on the case");
+        ok(power.nextElementSibling === w.document.querySelector(".power-led"), "LED right after the button");
+        ok(w.document.getElementById("lang-switch").parentNode === w.document.querySelector(".monitor-case"));
+        eq(screen.getAttribute("style") || "", "", "no 3D transform left behind");
+        eq(w.getComputedStyle(w.document.getElementById("view-menu")).display, "none", "no view menu");
+        contains(consoleLines().join("\n"), "/home/emerson", "screen contents kept");
+        const r = screen.getBoundingClientRect();
+        ok(r.width > 300 && r.width <= 400, "screen fills the phone: " + r.width);
+    } finally {
+        await setViewport(1000);
+    }
+    ok(M.enabled, "3D on again");
+    ok(w.document.getElementById("stage3d").contains(screen));
+    eq(M.view, "free");
+    eq(run("pwd"), ["/home/emerson"]);
 });

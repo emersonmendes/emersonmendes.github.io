@@ -123,6 +123,39 @@ async function setViewport(width) {
     w.$(w).trigger("resize");
 }
 
+/** Camera of the 3D monitor: { theta, phi, radius, target } (theta 0 = straight in front). */
+function pose() {
+    return w.Monitor3D.pose();
+}
+
+/** Mouse wheel over an element of the site (deltaY < 0 = scroll up / zoom in). */
+function wheel(target, deltaY) {
+    const r = target.getBoundingClientRect();
+    const e = new w.WheelEvent("wheel", {
+        bubbles: true, cancelable: true, deltaY,
+        clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+    });
+    target.dispatchEvent(e);
+    return e;
+}
+
+/** Mouse drag by (dx, dy) pixels starting on `target` (at its top-left corner + 5px). */
+function drag(target, dx, dy) {
+    const stage = w.Monitor3D.stage();
+    // synthetic pointers can't be captured; OrbitControls only needs the events
+    stage.setPointerCapture = stage.releasePointerCapture = () => {};
+    const r = target.getBoundingClientRect();
+    const fire = (el, type, x, y) => el.dispatchEvent(new w.PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
+        button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y,
+    }));
+    const x = r.left + 5, y = r.top + 5;
+    fire(target, "pointerdown", x, y);
+    fire(w.document, "pointermove", x + dx / 2, y + dy / 2);
+    fire(w.document, "pointermove", x + dx, y + dy);
+    fire(w.document, "pointerup", x + dx, y + dy);
+}
+
 /** Clicks a language button (en/pt/es) and waits for the terminal to reboot in it. */
 async function switchLang(code) {
     w.document.querySelector("#lang-switch [data-lang='" + code + "']").click();
@@ -139,6 +172,7 @@ function reset() {
     T.path = ["home", "emerson"];
     w.$("#console").html("");
     T.init();
+    if (w.Monitor3D.enabled) w.Monitor3D.setView("free"); // camera back to the starting view
 }
 
 // ------------------------------------------------------------------- runner
@@ -154,6 +188,9 @@ async function runTests() {
         await waitFor(() => frame.contentWindow && frame.contentWindow.Terminal && frame.contentWindow.Typer, 20000, "site scripts");
         w = frame.contentWindow;
         w.Typer.speed = 1e6; // skip the typing animation
+        // The 3D monitor (monitor3d.js) loads after the page: wait until it is on (or has fallen back to CSS)
+        await waitFor(() => w.Monitor3D && w.Monitor3D.ready, 20000, "3D monitor");
+        w.Monitor3D.animate = false; // camera moves are driven by requestAnimationFrame: jump instead
         // CSS transitions never advance in headless Chrome with virtual time; make styles apply instantly
         const noTransitions = w.document.createElement("style");
         noTransitions.textContent = "*, *::before, *::after { transition: none !important; }";
@@ -164,6 +201,9 @@ async function runTests() {
             if (grep && !t.name.toLowerCase().includes(grep)) continue;
             summary.textContent = "running: " + t.name;
             try {
+                // Let the page's own tasks run between tests: dozens of WebGL frames drawn
+                // in one long task leave the iframe's timers stuck under virtual time
+                await sleep(0);
                 if (t.reset) reset();
                 await t.fn();
                 passed++;

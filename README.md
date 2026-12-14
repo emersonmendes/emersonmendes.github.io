@@ -2,6 +2,8 @@
 
 [https://emersonmendes.github.io/](https://emersonmendes.github.io/)
 
+No desktop o monitor é um modelo 3D (three.js): arraste para girar, use o scroll para dar zoom e o menu flutuante para centralizar a vista frontal. No celular (ou sem WebGL) aparece o monitor 2D em CSS.
+
 ## Rodando localmente
 
 O site é estático (sem build), mas precisa ser servido por HTTP, pois o `emerson.txt` é carregado via requisição — abrir o `index.html` direto pelo navegador (`file://`) não funciona.
@@ -18,7 +20,7 @@ Para parar o servidor, use `Ctrl+C`.
 
 ## Testes
 
-Os testes rodam o site de verdade num Chrome headless (precisa de `python3` e Chrome/Chromium):
+Os testes rodam o site de verdade num Chrome headless (precisa de `python3`, Chrome/Chromium e acesso à internet para os CDNs do jQuery e do three.js):
 
 ```sh
 tests/run.sh          # todos os testes

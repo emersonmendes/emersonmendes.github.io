@@ -33,7 +33,11 @@ var I18n = {
             "snake.gameOver": "Game Over! Score: {score}",
             "ui.power": "Power monitor on/off",
             "ui.terminalInput": "Terminal input",
-            "ui.language": "Language"
+            "ui.language": "Language",
+            "ui.view": "Monitor view",
+            "ui.frontView": "Front view (centered)",
+            "ui.freeView": "3D view",
+            "ui.viewHint": "Drag to rotate · Scroll to zoom"
         },
         pt: {
             "help.title": "Comandos disponíveis:",
@@ -60,7 +64,11 @@ var I18n = {
             "snake.gameOver": "Fim de jogo! Pontos: {score}",
             "ui.power": "Ligar/desligar o monitor",
             "ui.terminalInput": "Entrada do terminal",
-            "ui.language": "Idioma"
+            "ui.language": "Idioma",
+            "ui.view": "Vista do monitor",
+            "ui.frontView": "Vista frontal (centralizar)",
+            "ui.freeView": "Vista 3D",
+            "ui.viewHint": "Arraste para girar · Role para dar zoom"
         },
         es: {
             "help.title": "Comandos disponibles:",
@@ -87,7 +95,11 @@ var I18n = {
             "snake.gameOver": "¡Fin del juego! Puntos: {score}",
             "ui.power": "Encender/apagar el monitor",
             "ui.terminalInput": "Entrada del terminal",
-            "ui.language": "Idioma"
+            "ui.language": "Idioma",
+            "ui.view": "Vista del monitor",
+            "ui.frontView": "Vista frontal (centrar)",
+            "ui.freeView": "Vista 3D",
+            "ui.viewHint": "Arrastra para girar · Desplaza para hacer zoom"
         }
     },
 
@@ -153,6 +165,10 @@ var I18n = {
         $("#power-btn").attr("aria-label", I18n.t("ui.power")).attr("title", I18n.t("ui.power"));
         $("#terminal-mobile-input").attr("aria-label", I18n.t("ui.terminalInput"));
         $("#lang-switch").attr("aria-label", I18n.t("ui.language"));
+        $("#view-menu").attr("aria-label", I18n.t("ui.view"));
+        $("#view-front").attr("aria-label", I18n.t("ui.frontView")).attr("title", I18n.t("ui.frontView"));
+        $("#view-free").attr("aria-label", I18n.t("ui.freeView")).attr("title", I18n.t("ui.freeView"));
+        $("#view-hint").text(I18n.t("ui.viewHint"));
         $("#lang-switch .lang-btn").each(function () {
             var active = $(this).attr("data-lang") === I18n.lang;
             $(this).toggleClass("is-active", active).attr("aria-pressed", active ? "true" : "false");

@@ -4,7 +4,8 @@
 #   tests/run.sh            # all tests
 #   tests/run.sh "Tab"      # only tests whose name contains "Tab"
 #
-# Needs python3 and Chrome/Chromium (override with CHROME=/path/to/chrome).
+# Needs python3, Chrome/Chromium (override with CHROME=/path/to/chrome) and network
+# access for the jQuery and three.js CDNs.
 # Exit code: 0 = all passed, 1 = failures, 2 = setup problem.
 set -uo pipefail
 

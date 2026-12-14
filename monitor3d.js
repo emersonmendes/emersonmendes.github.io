@@ -1,0 +1,897 @@
+/**
+ * 3D CRT monitor (three.js), a progressive enhancement over the CSS monitor.
+ *
+ * The terminal is NOT redrawn: the real `.crt-screen` element (and the power /
+ * language buttons) are moved into a CSS3DRenderer layer that follows the WebGL
+ * camera, so index.js keeps working on the same DOM. The WebGL canvas sits on
+ * top of that layer with `pointer-events: none`; the screen mesh writes alpha 0
+ * (plus a little glare) so the DOM shows through the glass, and the rest of the
+ * monitor hides it when it is turned away.
+ *
+ * Only on desktop viewports with WebGL; otherwise (mobile, no WebGL, CDN down)
+ * the CSS monitor in index.html / index.css stays.
+ *
+ * Model units are the CSS pixels of the screen, with the screen centre at the
+ * origin, x to the right, y up and z towards the viewer.
+ */
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { CSS3DRenderer, CSS3DObject } from "three/addons/renderers/CSS3DRenderer.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+// ---------------------------------------------------------------- dimensions
+
+var SCREEN_W = 800;
+var SCREEN_H = 600;
+var SCREEN_R = 16;
+var LIP = 30;            // sloped frame between the bezel front and the glass
+var RECESS = 38;         // how deep the glass sits behind the bezel front
+var BORDER_X = 72;
+var BORDER_TOP = 70;
+var CHIN = 150;          // bottom strip with the buttons
+
+var OPEN_HW = SCREEN_W / 2 + LIP;
+var OPEN_HH = SCREEN_H / 2 + LIP;
+var BEZEL_HW = OPEN_HW + BORDER_X;
+var BEZEL_TOP = OPEN_HH + BORDER_TOP;
+var BEZEL_BOTTOM = -(OPEN_HH + CHIN);
+var BEZEL_H = BEZEL_TOP - BEZEL_BOTTOM;
+var FRONT_Z = RECESS;
+var FRAME_DEPTH = 100;
+var GROUND_Y = BEZEL_BOTTOM - 92;
+var CHIN_Y = -(OPEN_HH + CHIN / 2);
+var BODY_Z = -200;       // depth the camera orbits around
+
+var LANG_X = { en: 70, pt: 150, es: 230 };
+var POWER_X = 420;
+var POWER_LED_X = 366;
+var POWER_SIZE = 46;
+
+var COLOR_BEZEL = 0xcbc8bf;
+var COLOR_BODY = 0xa6a69e;
+var COLOR_BUTTON = 0xc4c1b8;
+var COLOR_INK = "#7d7a72";
+var LED_GREEN = 0x1cff3e;
+var LED_AMBER = 0xffa000;
+var LED_OFF = 0x6f726a;
+
+var FOV = 35;
+var CORNER_SEGMENTS = 8;
+
+// ------------------------------------------------------------------ geometry
+
+function roundedRect(path, x0, y0, x1, y1, r) {
+    path.moveTo(x0 + r, y0);
+    path.lineTo(x1 - r, y0);
+    path.absarc(x1 - r, y0 + r, r, -Math.PI / 2, 0, false);
+    path.lineTo(x1, y1 - r);
+    path.absarc(x1 - r, y1 - r, r, 0, Math.PI / 2, false);
+    path.lineTo(x0 + r, y1);
+    path.absarc(x0 + r, y1 - r, r, Math.PI / 2, Math.PI, false);
+    path.lineTo(x0, y0 + r);
+    path.absarc(x0 + r, y0 + r, r, Math.PI, Math.PI * 1.5, false);
+    return path;
+}
+
+/** Points of a rounded rectangle at depth z, counter-clockwise seen from the front. */
+function ring(halfW, top, bottom, r, z) {
+    var corners = [
+        [halfW - r, bottom + r, -Math.PI / 2],
+        [halfW - r, top - r, 0],
+        [-halfW + r, top - r, Math.PI / 2],
+        [-halfW + r, bottom + r, Math.PI]
+    ];
+    var pts = [];
+    corners.forEach(function (c) {
+        for (var i = 0; i <= CORNER_SEGMENTS; i++) {
+            var a = c[2] + (i / CORNER_SEGMENTS) * (Math.PI / 2);
+            pts.push(new THREE.Vector3(c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r, z));
+        }
+    });
+    return pts;
+}
+
+/**
+ * Skin over a list of rings (front to back), smooth shaded. `inward` flips the
+ * faces (for the lip around the screen).
+ */
+function loft(rings, inward) {
+    var n = rings[0].length;
+    var pos = [];
+    var idx = [];
+    rings.forEach(function (pts) {
+        pts.forEach(function (p) {
+            pos.push(p.x, p.y, p.z);
+        });
+    });
+    for (var r = 0; r < rings.length - 1; r++) {
+        for (var j = 0; j < n; j++) {
+            var a = r * n + j, b = r * n + (j + 1) % n, c = a + n, d = b + n;
+            if (inward) idx.push(a, b, c, b, d, c);
+            else idx.push(a, c, b, b, c, d);
+        }
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/** Canvas texture drawn in a w×h coordinate space (scale = pixels per unit). */
+function canvasTexture(w, h, scale, draw) {
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    var ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    draw(ctx);
+    var tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    return tex;
+}
+
+/** Something printed on the case: a flat, see-through plane just above the surface. */
+function decal(w, h, draw) {
+    var mat = new THREE.MeshStandardMaterial({
+        map: canvasTexture(w, h, 4, draw),
+        transparent: true,
+        depthWrite: false,
+        roughness: 0.7,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+    });
+    return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+}
+
+function label(text, w, h, font) {
+    return decal(w, h, function (ctx) {
+        ctx.fillStyle = COLOR_INK;
+        ctx.font = font;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, w / 2, h / 2 + 1);
+    });
+}
+
+// --------------------------------------------------------------------- model
+
+/**
+ * Housing cross-sections, front to back: z, then how far the section is inset
+ * from the bezel on the sides / top / bottom, and its corner radius. It tapers
+ * towards the back while the underside stays flatter, like a CRT tube cover.
+ */
+var HOUSING = [
+    [-50, 22, 22, 22, 46],
+    [-132, 24, 24, 24, 52],
+    [-187, 44, 48, 30, 70],
+    [-312, 112, 122, 46, 90],
+    [-442, 188, 200, 70, 100],
+    [-532, 232, 250, 94, 100],
+    [-582, 252, 272, 112, 92],
+    [-590, 268, 288, 128, 80]
+];
+var BACK_Z = HOUSING[HOUSING.length - 1][0];
+
+/** Housing section at any depth: { halfW, top, bottom, r } (flat sides between the radii). */
+function housingAt(z) {
+    for (var i = 0; i < HOUSING.length - 1; i++) {
+        var a = HOUSING[i], b = HOUSING[i + 1];
+        if (z <= a[0] && z >= b[0]) {
+            var t = (a[0] - z) / (a[0] - b[0]);
+            var mix = function (k) {
+                return a[k] + (b[k] - a[k]) * t;
+            };
+            return { halfW: BEZEL_HW - mix(1), top: BEZEL_TOP - mix(2), bottom: BEZEL_BOTTOM + mix(3), r: mix(4) };
+        }
+    }
+    return null;
+}
+
+/** Vent slots: dark strips lying on the top and on both sides of the housing. */
+function buildVents() {
+    var pos = [];
+    var quad = function (a, b, c, d) {
+        pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+    };
+    var SLOT = 8, PITCH = 19, LIFT = 0.6;
+    for (var z = -215; z > -520; z -= PITCH) {
+        var z2 = z - SLOT;
+        // keep each slot within one segment of the housing, where the surface is flat
+        var crossesSection = HOUSING.some(function (s) {
+            return s[0] < z && s[0] > z2;
+        });
+        if (crossesSection) continue;
+        var f = housingAt(z), g = housingAt(z2);
+        var fw = (f.halfW - f.r) * 0.82, gw = (g.halfW - g.r) * 0.82;
+        quad([-fw, f.top + LIFT, z], [fw, f.top + LIFT, z], [gw, g.top + LIFT, z2], [-gw, g.top + LIFT, z2]);
+        if (z < -430) continue; // the sides are not vented all the way back
+        var span = function (h) {
+            var lo = h.bottom + h.r, hi = h.top - h.r;
+            return [lo + (hi - lo) * 0.2, lo + (hi - lo) * 0.85];
+        };
+        var fy = span(f), gy = span(g);
+        [1, -1].forEach(function (side) {
+            var fx = side * (f.halfW + LIFT), gx = side * (g.halfW + LIFT);
+            var q = [[fx, fy[0], z], [gx, gy[0], z2], [gx, gy[1], z2], [fx, fy[1], z]];
+            if (side < 0) q.reverse(); // keep the face pointing outwards
+            quad(q[0], q[1], q[2], q[3]);
+        });
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: 0x23231f,
+        roughness: 0.9,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+    }));
+}
+
+function backSticker() {
+    var w = 230, h = 130;
+    var mesh = decal(w, h, function (ctx) {
+        ctx.fillStyle = "#e9e7e0";
+        ctx.beginPath();
+        ctx.roundRect(0, 0, w, h, 5);
+        ctx.fill();
+        ctx.fillStyle = "#333";
+        ctx.font = "bold 15px Helvetica, Arial, sans-serif";
+        ctx.fillText("emersonmendes", 12, 24);
+        ctx.font = "9px Helvetica, Arial, sans-serif";
+        ctx.fillText("COLOR MONITOR  ·  MODEL EM-800", 12, 42);
+        ctx.fillText("AC 100-240V ~ 50/60Hz 1.5A", 12, 56);
+        ctx.fillText("S/N 19900101-0001", 12, 70);
+        for (var x = 12, i = 0; x < w - 14; i++) { // barcode
+            var bar = 1 + ((i * 7) % 3);
+            ctx.fillRect(x, 84, bar, 32);
+            x += bar + 1 + ((i * 5) % 3);
+        }
+    });
+    mesh.rotation.y = Math.PI;
+    return mesh;
+}
+
+function buildMonitor(leds, buttons) {
+    var group = new THREE.Group();
+    var bezelMat = new THREE.MeshStandardMaterial({ color: COLOR_BEZEL, roughness: 0.6 });
+    var bodyMat = new THREE.MeshStandardMaterial({ color: COLOR_BODY, roughness: 0.68 });
+    var buttonMat = new THREE.MeshStandardMaterial({ color: COLOR_BUTTON, roughness: 0.32 });
+    var gapMat = new THREE.MeshStandardMaterial({ color: 0x55534e, roughness: 0.9 });
+
+    var add = function (mesh, cast) {
+        mesh.castShadow = !!cast;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        return mesh;
+    };
+
+    // Front frame: rounded slab with the screen opening cut out
+    var bevel = 10;
+    var shape = roundedRect(new THREE.Shape(), -BEZEL_HW + bevel, BEZEL_BOTTOM + bevel, BEZEL_HW - bevel, BEZEL_TOP - bevel, 30);
+    shape.holes.push(roundedRect(new THREE.Path(), -OPEN_HW, -OPEN_HH, OPEN_HW, OPEN_HH, 34));
+    var frame = add(new THREE.Mesh(new THREE.ExtrudeGeometry(shape, {
+        depth: FRAME_DEPTH - 2 * bevel,
+        bevelEnabled: true,
+        bevelThickness: bevel,
+        bevelSize: bevel,
+        bevelSegments: 5,
+        curveSegments: 16
+    }), bezelMat), true);
+    frame.position.z = FRONT_Z - FRAME_DEPTH + bevel;
+
+    // Lip: slopes from the opening down to the glass
+    add(new THREE.Mesh(loft([
+        ring(OPEN_HW, OPEN_HH, -OPEN_HH, 34, FRONT_Z),
+        ring(OPEN_HW - 8, OPEN_HH - 8, -OPEN_HH + 8, 28, FRONT_Z - 6),
+        ring(SCREEN_W / 2 - 1, SCREEN_H / 2 - 1, -SCREEN_H / 2 + 1, SCREEN_R - 1, 1)
+    ], true), bezelMat), false);
+
+    // Housing behind the frame, closed by a flat cap at the back
+    add(new THREE.Mesh(loft(HOUSING.map(function (s) {
+        var h = housingAt(s[0]);
+        return ring(h.halfW, h.top, h.bottom, h.r, s[0]);
+    }), false), bodyMat), true);
+    add(buildVents(), false);
+
+    var back = housingAt(BACK_Z);
+    var capHW = back.halfW, capTop = back.top, capBottom = back.bottom;
+    var cap = add(new THREE.Mesh(
+        new THREE.ShapeGeometry(roundedRect(new THREE.Shape(), -capHW, capBottom, capHW, capTop, back.r), 16),
+        bodyMat
+    ), false);
+    cap.rotation.y = Math.PI;
+    cap.position.z = BACK_Z;
+
+    var sticker = backSticker();
+    sticker.position.set(0, (capTop + capBottom) / 2 + 30, BACK_Z - 0.5);
+    add(sticker, false);
+
+    // Stand: round foot rising into a neck under the housing
+    var profile = [
+        [0, 0], [246, 0], [258, 5], [262, 13], [257, 21], [228, 28], [176, 37],
+        [140, 50], [124, 70], [120, 100], [120, 150]
+    ].map(function (p) {
+        return new THREE.Vector2(p[0], p[1]);
+    });
+    var stand = add(new THREE.Mesh(new THREE.LatheGeometry(profile, 72), bodyMat), true);
+    stand.position.set(0, GROUND_Y, BODY_Z + 10);
+    stand.scale.z = 0.92;
+
+    // Power button (square, like the reference) with its LED
+    var gap = add(new THREE.Mesh(
+        new THREE.ShapeGeometry(roundedRect(new THREE.Shape(), -27, -27, 27, 27, 9), 8),
+        gapMat
+    ), false);
+    gap.position.set(POWER_X, CHIN_Y, FRONT_Z + 0.2);
+
+    var half = POWER_SIZE / 2 - 2;
+    buttons.power = add(new THREE.Mesh(new THREE.ExtrudeGeometry(
+        roundedRect(new THREE.Shape(), -half, -half, half, half, 6),
+        { depth: 4, bevelEnabled: true, bevelThickness: 2, bevelSize: 2, bevelSegments: 3, curveSegments: 8 }
+    ), buttonMat), false);
+    buttons.power.position.set(POWER_X, CHIN_Y, FRONT_Z);
+
+    var icon = decal(30, 30, function (ctx) {
+        ctx.strokeStyle = COLOR_INK;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(15, 6);
+        ctx.lineTo(15, 14);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(15, 16, 8, -Math.PI / 2 + 0.7, -Math.PI / 2 - 0.7 + Math.PI * 2);
+        ctx.stroke();
+    });
+    icon.position.set(0, 0, 6.3);
+    buttons.power.add(icon);
+
+    // LEDs are drawn unlit (no tone mapping) so they stay saturated, with a soft halo when on
+    var haloTex = canvasTexture(64, 64, 1, function (ctx) {
+        var g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        g.addColorStop(0, "rgba(255, 255, 255, 0.9)");
+        g.addColorStop(0.25, "rgba(255, 255, 255, 0.35)");
+        g.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 64, 64);
+    });
+    var led = function (x, y, radius) {
+        var mesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(radius, radius, 3, 20),
+            new THREE.MeshBasicMaterial({ color: LED_OFF, toneMapped: false })
+        );
+        mesh.rotation.x = Math.PI / 2;
+        mesh.position.set(x, y, FRONT_Z + 0.5);
+        var halo = new THREE.Mesh(
+            new THREE.PlaneGeometry(radius * 9, radius * 9),
+            new THREE.MeshBasicMaterial({ map: haloTex, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
+        );
+        halo.position.set(x, y, FRONT_Z + 2.2);
+        mesh.userData.halo = halo;
+        group.add(mesh, halo);
+        return mesh;
+    };
+    leds.power = led(POWER_LED_X, CHIN_Y, 5);
+
+    // Language keys: glossy ovals with a label and a small LED each
+    var oval = new THREE.SphereGeometry(1, 32, 16);
+    var ovalGap = new THREE.CircleGeometry(1, 40);
+    Object.keys(LANG_X).forEach(function (code) {
+        var x = LANG_X[code];
+        var hole = add(new THREE.Mesh(ovalGap, gapMat), false);
+        hole.scale.set(30, 15.5, 1);
+        hole.position.set(x, CHIN_Y, FRONT_Z + 0.2);
+
+        var keyMesh = add(new THREE.Mesh(oval, buttonMat), false);
+        keyMesh.scale.set(27, 12.5, 7);
+        keyMesh.position.set(x, CHIN_Y, FRONT_Z);
+        buttons[code] = keyMesh;
+
+        var text = label(code.toUpperCase(), 44, 18, "bold 14px Helvetica, Arial, sans-serif");
+        text.position.set(x, CHIN_Y - 30, FRONT_Z + 0.3);
+        add(text, false);
+
+        leds[code] = led(x, CHIN_Y + 28, 3.4);
+    });
+
+    var brand = label("emersonmendes", 190, 26, "bold 19px Helvetica, Arial, sans-serif");
+    brand.position.set(-BEZEL_HW + 150, CHIN_Y, FRONT_Z + 0.3);
+    add(brand, false);
+
+    return group;
+}
+
+/**
+ * The screen: an opaque pass that *replaces* the canvas pixels with (glare, alpha),
+ * premultiplied. Alpha 0 lets the terminal DOM underneath show through; the edges
+ * are darkened and reflections are added on top, as if the glass were convex.
+ */
+function buildScreen() {
+    var mat = new THREE.ShaderMaterial({
+        blending: THREE.NoBlending,
+        uniforms: { uHalf: { value: new THREE.Vector2(SCREEN_W / 2, SCREEN_H / 2) } },
+        vertexShader: [
+            "varying vec3 vWorld;",
+            "varying vec2 vXY;",
+            "void main() {",
+            "    vXY = position.xy;",
+            "    vec4 world = modelMatrix * vec4(position, 1.0);",
+            "    vWorld = world.xyz;",
+            "    gl_Position = projectionMatrix * viewMatrix * world;",
+            "}"
+        ].join("\n"),
+        fragmentShader: [
+            "uniform vec2 uHalf;",
+            "varying vec3 vWorld;",
+            "varying vec2 vXY;",
+            "float blob(vec2 p, vec2 center, vec2 size) {",
+            "    vec2 d = (p - center) / size;",
+            "    return exp(-dot(d, d));",
+            "}",
+            "void main() {",
+            "    vec2 q = vXY / uHalf;",
+            "    vec3 N = normalize(vec3(q * 0.11, 1.0));", // the tube bulges a little
+            "    vec3 V = normalize(cameraPosition - vWorld);",
+            "    vec3 R = reflect(-V, N);",
+            "    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);",
+            "    vec2 p = R.xy / max(R.z, 0.05);",
+            "    float lights = 0.07 * blob(p, vec2(0.58, 0.42), vec2(0.24, 0.32))",
+            "                 + 0.035 * blob(p, vec2(-0.7, 0.45), vec2(0.2, 0.28));",
+            "    float glare = lights * step(0.0, R.z) + 0.55 * fresnel + 0.01;",
+            "    float edge = pow(pow(abs(q.x), 5.0) + pow(abs(q.y), 5.0), 0.2);",
+            "    float shade = 0.4 * smoothstep(0.7, 1.02, edge);",
+            "    gl_FragColor = vec4(vec3(0.82, 0.9, 1.0) * glare, clamp(shade + glare * 0.6, 0.0, 1.0));",
+            "}"
+        ].join("\n")
+    });
+    return new THREE.Mesh(
+        new THREE.ShapeGeometry(roundedRect(new THREE.Shape(), -SCREEN_W / 2, -SCREEN_H / 2, SCREEN_W / 2, SCREEN_H / 2, SCREEN_R), 12),
+        mat
+    );
+}
+
+/** A pool of light on the floor plus the monitor's shadow (the page background shows around it). */
+function buildFloor() {
+    var group = new THREE.Group();
+    var glow = canvasTexture(256, 256, 1, function (ctx) {
+        var g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+        g.addColorStop(0, "rgba(150, 160, 178, 0.5)");
+        g.addColorStop(0.45, "rgba(120, 130, 148, 0.2)");
+        g.addColorStop(1, "rgba(100, 110, 128, 0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 256);
+    });
+    var pool = new THREE.Mesh(
+        new THREE.PlaneGeometry(5200, 5200),
+        new THREE.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false })
+    );
+    var shadow = new THREE.Mesh(new THREE.PlaneGeometry(5200, 5200), new THREE.ShadowMaterial({ opacity: 0.42 }));
+    shadow.receiveShadow = true;
+    shadow.renderOrder = 1;
+    group.add(pool, shadow);
+    group.rotation.x = -Math.PI / 2;
+    group.position.set(0, GROUND_Y, BODY_Z);
+    return group;
+}
+
+// ---------------------------------------------------------------------- api
+
+var Monitor3D = {
+    /** True once the first attempt to start has finished (3D on, or fallen back to CSS). */
+    ready: false,
+    supported: true,
+    enabled: false,
+    /** Animate camera moves; off with prefers-reduced-motion (and in the tests). */
+    animate: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches),
+    /** "free" (the starting three-quarter view), "front", or "custom" once the user moved the camera. */
+    view: "free",
+    MOVE_MS: 800,
+    THREE: THREE,
+    camera: null,
+    controls: null,
+    leds: {},
+    buttons: {},
+
+    stage: function () {
+        return document.getElementById("stage3d");
+    },
+
+    shouldEnable: function () {
+        return Monitor3D.supported && !!Monitor3D.stage() && !window.MobileTerm.useMobileCapture();
+    },
+
+    /** Distance at which a w×h rectangle facing the camera fills the viewport. */
+    fitDistance: function (w, h) {
+        var t = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+        return Math.max(h / 2 / t, w / 2 / (t * Monitor3D.camera.aspect));
+    },
+
+    /** Camera poses: orbit centre plus spherical coordinates around it (theta 0 = straight ahead). */
+    poseOf: function (view) {
+        if (view === "front") {
+            var centerY = (BEZEL_TOP + BEZEL_BOTTOM) / 2;
+            return {
+                target: new THREE.Vector3(0, centerY, BODY_Z),
+                theta: 0,
+                phi: Math.PI / 2,
+                radius: Monitor3D.fitDistance(BEZEL_HW * 2 * 1.04, BEZEL_H * 1.04) + FRONT_Z - BODY_Z
+            };
+        }
+        return {
+            target: new THREE.Vector3(0, -105, BODY_Z),
+            theta: -0.44,
+            phi: 1.44,
+            radius: Monitor3D.fitDistance(1330, 1080) * 1.2
+        };
+    },
+
+    pose: function () {
+        var s = new THREE.Spherical().setFromVector3(Monitor3D.camera.position.clone().sub(Monitor3D.controls.target));
+        return { target: Monitor3D.controls.target.clone(), theta: s.theta, phi: s.phi, radius: s.radius };
+    },
+
+    applyPose: function (p) {
+        Monitor3D.controls.target.copy(p.target);
+        Monitor3D.camera.position.setFromSphericalCoords(p.radius, p.phi, p.theta).add(p.target);
+        Monitor3D.camera.lookAt(p.target);
+    },
+
+    markView: function (view) {
+        Monitor3D.view = view;
+        var btns = document.querySelectorAll("#view-menu .view-btn");
+        for (var i = 0; i < btns.length; i++) {
+            var active = btns[i].getAttribute("data-view") === view;
+            btns[i].classList.toggle("is-active", active);
+            btns[i].setAttribute("aria-pressed", active ? "true" : "false");
+        }
+    },
+
+    /** Moves the camera to a named view ("front" or "free"); animated unless told otherwise. */
+    setView: function (view, animated) {
+        if (!Monitor3D.enabled) return;
+        var c = Monitor3D.controls;
+        // Let any leftover drag inertia land now, so it doesn't push the camera afterwards
+        c.enableDamping = false;
+        c.update();
+        c.enableDamping = true;
+
+        var to = Monitor3D.poseOf(view);
+        Monitor3D.markView(view);
+        if (animated === undefined) animated = Monitor3D.animate;
+        if (!animated) {
+            Monitor3D.tween = null;
+            Monitor3D.applyPose(to);
+            Monitor3D.render();
+            return;
+        }
+        var from = Monitor3D.pose();
+        // go round the short way
+        to.theta = from.theta + (((to.theta - from.theta + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+        Monitor3D.tween = { from: from, to: to, start: performance.now() };
+        Monitor3D.requestRender();
+    },
+
+    stepTween: function (now) {
+        var tw = Monitor3D.tween;
+        var t = Math.min((now - tw.start) / Monitor3D.MOVE_MS, 1);
+        var k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        Monitor3D.applyPose({
+            target: tw.from.target.clone().lerp(tw.to.target, k),
+            theta: tw.from.theta + (tw.to.theta - tw.from.theta) * k,
+            phi: tw.from.phi + (tw.to.phi - tw.from.phi) * k,
+            radius: tw.from.radius + (tw.to.radius - tw.from.radius) * k
+        });
+        if (t >= 1) Monitor3D.tween = null;
+        Monitor3D.needsRender = true;
+    },
+
+    /** Page position ({x, y} in client pixels) of a point of the model or of one of its objects. */
+    toScreen: function (point) {
+        var v = point.isObject3D ? point.getWorldPosition(new THREE.Vector3()) : point.clone();
+        Monitor3D.camera.updateMatrixWorld();
+        v.project(Monitor3D.camera);
+        var r = Monitor3D.stage().getBoundingClientRect();
+        return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+    },
+
+    // ------------------------------------------------------------- lifecycle
+
+    build: function () {
+        var stage = Monitor3D.stage();
+        var webgl = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        webgl.setClearColor(0x000000, 0);
+        webgl.outputColorSpace = THREE.SRGBColorSpace;
+        webgl.toneMapping = THREE.ACESFilmicToneMapping;
+        webgl.toneMappingExposure = 1;
+        webgl.shadowMap.enabled = true;
+        webgl.shadowMap.type = THREE.VSMShadowMap;
+        webgl.domElement.className = "stage3d-canvas";
+        webgl.domElement.setAttribute("aria-hidden", "true");
+
+        var css = new CSS3DRenderer();
+        css.domElement.className = "stage3d-dom";
+        stage.appendChild(css.domElement);
+        stage.appendChild(webgl.domElement); // on top; pointer-events: none in the CSS
+
+        var scene = new THREE.Scene();
+        var pmrem = new THREE.PMREMGenerator(webgl);
+        scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        scene.environmentIntensity = 0.5;
+        pmrem.dispose();
+
+        // Key light from the upper right, like the reference picture
+        var key = new THREE.DirectionalLight(0xfff4e6, 1.7);
+        key.position.set(700, 1700, 1000);
+        key.target.position.set(0, -200, BODY_Z);
+        key.castShadow = true;
+        key.shadow.mapSize.set(1024, 1024);
+        key.shadow.camera.left = -1200;
+        key.shadow.camera.right = 1200;
+        key.shadow.camera.top = 1200;
+        key.shadow.camera.bottom = -1200;
+        key.shadow.camera.near = 200;
+        key.shadow.camera.far = 4200;
+        key.shadow.bias = -0.0006;
+        key.shadow.normalBias = 4;
+        key.shadow.radius = 9;
+        key.shadow.blurSamples = 16;
+        var fill = new THREE.DirectionalLight(0xc8d8ff, 0.5);
+        fill.position.set(-900, 300, 700);
+        scene.add(key, key.target, fill);
+
+        scene.add(buildMonitor(Monitor3D.leds, Monitor3D.buttons), buildScreen(), buildFloor());
+
+        var camera = new THREE.PerspectiveCamera(FOV, 1, 20, 20000);
+        var controls = new OrbitControls(camera, stage);
+        controls.enablePan = false;
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.09;
+        controls.rotateSpeed = 0.75;
+        controls.minDistance = 700;
+        controls.maxDistance = 5200;
+        controls.minPolarAngle = 0.3;
+        controls.maxPolarAngle = 1.62; // just below eye level, never under the floor
+
+        controls.addEventListener("start", function () {
+            Monitor3D.interacting = true;
+            Monitor3D.tween = null;
+            stage.classList.add("is-dragging");
+            var hint = document.getElementById("view-hint");
+            if (hint) hint.classList.add("is-hidden");
+        });
+        controls.addEventListener("end", function () {
+            Monitor3D.interacting = false;
+            stage.classList.remove("is-dragging");
+        });
+        controls.addEventListener("change", function () {
+            if (Monitor3D.interacting) Monitor3D.markView("custom");
+            Monitor3D.needsRender = true;
+        });
+
+        webgl.domElement.addEventListener("webglcontextlost", function () {
+            Monitor3D.supported = false;
+            Monitor3D.sync();
+        });
+
+        Monitor3D.webgl = webgl;
+        Monitor3D.css = css;
+        Monitor3D.scene = scene;
+        Monitor3D.camera = camera;
+        Monitor3D.controls = controls;
+        Monitor3D.bindDom();
+    },
+
+    /** One-time wiring of the terminal DOM that gets placed on the model. */
+    bindDom: function () {
+        var screen = document.querySelector(".crt-screen");
+        var powerBtn = document.getElementById("power-btn");
+        var langSwitch = document.getElementById("lang-switch");
+        var slot = document.createElement("div");
+        slot.className = "power-slot";
+        Monitor3D.dom = { screen: screen, powerBtn: powerBtn, powerLed: document.querySelector(".power-led"), langSwitch: langSwitch, powerSlot: slot };
+
+        // The screen and the buttons keep the mouse for themselves (text selection,
+        // scrollbar, clicks): only drags that start elsewhere rotate the monitor
+        var keep = function (e) {
+            e.stopPropagation();
+        };
+        [screen, slot, langSwitch].forEach(function (el) {
+            el.addEventListener("pointerdown", keep);
+            el.addEventListener("contextmenu", keep);
+        });
+        // The wheel scrolls the terminal when it has something to scroll, and zooms otherwise
+        screen.addEventListener("wheel", function (e) {
+            var content = document.getElementById("crt-content");
+            var scrollable = content.scrollHeight > content.clientHeight + 1 && getComputedStyle(content).overflowY !== "hidden";
+            if (scrollable && content.contains(e.target)) e.stopPropagation();
+        });
+
+        // Push the 3D button in while its (invisible) DOM button is held down
+        var press = function (el, name) {
+            var set = function (down) {
+                var mesh = Monitor3D.buttons[name];
+                if (mesh.userData.restZ === undefined) mesh.userData.restZ = mesh.position.z;
+                mesh.position.z = mesh.userData.restZ - (down ? 3 : 0);
+                Monitor3D.requestRender();
+            };
+            el.addEventListener("pointerdown", function () { set(true); });
+            ["pointerup", "pointerleave", "pointercancel"].forEach(function (type) {
+                el.addEventListener(type, function () { set(false); });
+            });
+        };
+        press(powerBtn, "power");
+        var langBtns = langSwitch.querySelectorAll(".lang-btn");
+        var watched = [powerBtn];
+        for (var i = 0; i < langBtns.length; i++) {
+            press(langBtns[i], langBtns[i].getAttribute("data-lang"));
+            watched.push(langBtns[i]);
+        }
+
+        // LEDs mirror the state index.js keeps in the buttons' classes
+        var observer = new MutationObserver(function () {
+            Monitor3D.syncLeds();
+            Monitor3D.requestRender();
+        });
+        watched.forEach(function (el) {
+            observer.observe(el, { attributes: true, attributeFilter: ["class"] });
+        });
+    },
+
+    syncLeds: function () {
+        var d = Monitor3D.dom;
+        var setLed = function (mesh, color) {
+            mesh.material.color.setHex(color === null ? LED_OFF : color);
+            mesh.userData.halo.visible = color !== null;
+            if (color !== null) mesh.userData.halo.material.color.setHex(color);
+        };
+        // green = on, amber = standby, like the CSS monitor's LED
+        setLed(Monitor3D.leds.power, d.powerBtn.classList.contains("is-on") ? LED_GREEN : LED_AMBER);
+        var langBtns = d.langSwitch.querySelectorAll(".lang-btn");
+        for (var i = 0; i < langBtns.length; i++) {
+            var lit = langBtns[i].classList.contains("is-active");
+            setLed(Monitor3D.leds[langBtns[i].getAttribute("data-lang")], lit ? LED_GREEN : null);
+        }
+    },
+
+    /** Puts an element on the model (CSS3DRenderer moves it into its layer on the next render). */
+    place: function (el, x, y, z) {
+        var obj = new CSS3DObject(el);
+        obj.position.set(x, y, z);
+        Monitor3D.scene.add(obj);
+        Monitor3D.placed.push(obj);
+    },
+
+    enable: function () {
+        if (Monitor3D.enabled) return;
+        if (!Monitor3D.webgl) Monitor3D.build();
+        var d = Monitor3D.dom;
+        var content = document.getElementById("crt-content");
+        var atBottom = content.scrollTop + content.clientHeight >= content.scrollHeight - 2;
+
+        // Remember where everything lives in the CSS monitor, to put it back in disable()
+        Monitor3D.homes = [d.screen, d.powerBtn, d.powerLed, d.langSwitch].map(function (el) {
+            return { el: el, parent: el.parentNode, next: el.nextSibling };
+        });
+        Monitor3D.placed = [];
+        d.powerSlot.appendChild(d.powerBtn);
+        d.powerSlot.appendChild(d.powerLed); // stays right after the button: `.power-btn.is-on + .power-led`
+        Monitor3D.place(d.screen, 0, 0, 0);
+        Monitor3D.place(d.powerSlot, POWER_X, CHIN_Y, FRONT_Z + 6);
+        Monitor3D.place(d.langSwitch, LANG_X.pt, CHIN_Y, FRONT_Z + 7);
+
+        document.body.classList.add("is-3d");
+        Monitor3D.enabled = true;
+        Monitor3D.syncLeds();
+        Monitor3D.resize();
+        if (Monitor3D.view === "custom") Monitor3D.render();
+        else Monitor3D.setView(Monitor3D.view, false);
+
+        if (atBottom) content.scrollTop = content.scrollHeight;
+        window.CrtScroll.update();
+        Monitor3D.loop();
+    },
+
+    /** Back to the CSS monitor: every element returns to where it was. */
+    disable: function () {
+        if (!Monitor3D.enabled) return;
+        Monitor3D.enabled = false;
+        Monitor3D.tween = null;
+        cancelAnimationFrame(Monitor3D.raf);
+        Monitor3D.placed.forEach(function (obj) {
+            Monitor3D.scene.remove(obj); // also detaches its element
+        });
+        Monitor3D.homes.reverse().forEach(function (h) {
+            var s = h.el.style;
+            s.position = s.pointerEvents = s.userSelect = s.transform = s.display = "";
+            h.el.removeAttribute("draggable");
+            h.parent.insertBefore(h.el, h.next && h.next.parentNode === h.parent ? h.next : null);
+        });
+        document.body.classList.remove("is-3d");
+        var content = document.getElementById("crt-content");
+        content.scrollTop = content.scrollHeight;
+        window.CrtScroll.update();
+    },
+
+    /** Turns 3D on or off to match the viewport, and keeps its size up to date. */
+    sync: function () {
+        if (Monitor3D.shouldEnable()) {
+            try {
+                if (Monitor3D.enabled) {
+                    Monitor3D.resize();
+                    // a named view is framed to the window, so frame it again
+                    if (Monitor3D.view === "custom") Monitor3D.render();
+                    else Monitor3D.setView(Monitor3D.view, false);
+                } else {
+                    Monitor3D.enable();
+                }
+            } catch (err) {
+                if (window.console) console.warn("3D monitor unavailable, using the CSS one:", err);
+                Monitor3D.supported = false;
+                Monitor3D.disable();
+            }
+        } else {
+            Monitor3D.disable();
+        }
+        Monitor3D.ready = true;
+        document.documentElement.classList.remove("m3d-pending");
+    },
+
+    resize: function () {
+        var stage = Monitor3D.stage();
+        var w = stage.clientWidth || window.innerWidth;
+        var h = stage.clientHeight || window.innerHeight;
+        Monitor3D.webgl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        Monitor3D.webgl.setSize(w, h);
+        Monitor3D.css.setSize(w, h);
+        Monitor3D.camera.aspect = w / h;
+        Monitor3D.camera.updateProjectionMatrix();
+        Monitor3D.needsRender = true;
+    },
+
+    requestRender: function () {
+        Monitor3D.needsRender = true;
+    },
+
+    /** Draws a frame now (the loop calls it only when something changed). */
+    render: function () {
+        if (!Monitor3D.enabled) return;
+        Monitor3D.needsRender = false;
+        Monitor3D.controls.update();
+        Monitor3D.webgl.render(Monitor3D.scene, Monitor3D.camera);
+        Monitor3D.css.render(Monitor3D.scene, Monitor3D.camera);
+    },
+
+    loop: function () {
+        cancelAnimationFrame(Monitor3D.raf);
+        var frame = function (now) {
+            if (!Monitor3D.enabled) return;
+            Monitor3D.raf = requestAnimationFrame(frame);
+            if (Monitor3D.tween) Monitor3D.stepTween(now);
+            else Monitor3D.controls.update(); // drag inertia; fires "change" while it moves
+            if (Monitor3D.needsRender) Monitor3D.render();
+        };
+        Monitor3D.raf = requestAnimationFrame(frame);
+    }
+};
+
+window.Monitor3D = Monitor3D;
+
+(function () {
+    var btns = document.querySelectorAll("#view-menu .view-btn");
+    for (var i = 0; i < btns.length; i++) {
+        btns[i].addEventListener("click", function () {
+            this.blur(); // like the monitor's own buttons: keep Enter going to the terminal
+            Monitor3D.setView(this.getAttribute("data-view"));
+        });
+    }
+    // jQuery's bind, so a triggered "resize" (as index.js and the tests do) gets here too
+    window.$(window).bind("resize.monitor3d", function () {
+        Monitor3D.sync();
+    });
+    Monitor3D.sync();
+})();
