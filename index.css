@@ -855,6 +855,12 @@ body.is-3d .crt-screen {
     -webkit-backface-visibility: hidden;
 }
 
+/* On GPUs that draw 3D-transformed HTML wrong the screen is drawn by WebGL from a
+   picture (monitor3d.js, ScreenTexture); the real one stays for the mouse, unseen */
+.stage3d.is-picture .crt-screen {
+    opacity: 0;
+}
+
 /* The case buttons are drawn in 3D: the real ones become invisible hit areas on top of them */
 body.is-3d .power-slot,
 body.is-3d .lang-switch {

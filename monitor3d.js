@@ -443,7 +443,11 @@ function buildMonitor(leds, buttons) {
 function buildScreen() {
     var mat = new THREE.ShaderMaterial({
         blending: THREE.NoBlending,
-        uniforms: { uHalf: { value: new THREE.Vector2(SCREEN_W / 2, SCREEN_H / 2) } },
+        uniforms: {
+            uHalf: { value: new THREE.Vector2(SCREEN_W / 2, SCREEN_H / 2) },
+            uMap: { value: null },    // picture of the terminal (see ScreenTexture)…
+            uUseMap: { value: 0 }     // …drawn instead of letting the DOM show through
+        },
         vertexShader: [
             "varying vec3 vWorld;",
             "varying vec2 vXY;",
@@ -456,6 +460,8 @@ function buildScreen() {
         ].join("\n"),
         fragmentShader: [
             "uniform vec2 uHalf;",
+            "uniform sampler2D uMap;",
+            "uniform float uUseMap;",
             "varying vec3 vWorld;",
             "varying vec2 vXY;",
             "float blob(vec2 p, vec2 center, vec2 size) {",
@@ -474,7 +480,13 @@ function buildScreen() {
             "    float glare = lights * step(0.0, R.z) + 0.55 * fresnel + 0.01;",
             "    float edge = pow(pow(abs(q.x), 5.0) + pow(abs(q.y), 5.0), 0.2);",
             "    float shade = 0.4 * smoothstep(0.7, 1.02, edge);",
-            "    gl_FragColor = vec4(vec3(0.82, 0.9, 1.0) * glare, clamp(shade + glare * 0.6, 0.0, 1.0));",
+            "    vec4 glass = vec4(vec3(0.82, 0.9, 1.0) * glare, clamp(shade + glare * 0.6, 0.0, 1.0));",
+            "    if (uUseMap > 0.5) {",
+            "        vec3 picture = texture2D(uMap, q * 0.5 + 0.5).rgb;",
+            "        gl_FragColor = vec4(picture * (1.0 - glass.a) + glass.rgb, 1.0);", // same compositing the browser does
+            "    } else {",
+            "        gl_FragColor = glass;",
+            "    }",
             "}"
         ].join("\n")
     });
@@ -483,6 +495,120 @@ function buildScreen() {
         mat
     );
 }
+
+/**
+ * Fallback for GPUs whose driver draws 3D-transformed HTML wrong (see
+ * Monitor3D.brokenPerspective): a picture of the terminal, kept up to date, that the
+ * screen mesh shows in place of the real one. The picture is the real
+ * .crt-screen markup with index.css, rendered by the browser as an SVG <foreignObject>
+ * image and copied to a canvas texture.
+ */
+var ScreenTexture = {
+    SCALE: 2,
+    DELAY_MS: 60,
+    canvas: null,
+    texture: null,
+    css: null,
+    /** Number of pictures taken so far. */
+    version: 0,
+    busy: false,
+    dirty: false,
+    timer: null,
+
+    init: function () {
+        var canvas = document.createElement("canvas");
+        canvas.width = SCREEN_W * ScreenTexture.SCALE;
+        canvas.height = SCREEN_H * ScreenTexture.SCALE;
+        var ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#050505";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        var texture = new THREE.CanvasTexture(canvas);
+        texture.colorSpace = THREE.NoColorSpace; // the shader writes the pixels as they are
+        texture.anisotropy = 8;
+        ScreenTexture.canvas = canvas;
+        ScreenTexture.texture = texture;
+    },
+
+    /** Starts keeping the picture in sync with the terminal (once). */
+    watch: function (screen) {
+        if (ScreenTexture.screen) return;
+        ScreenTexture.screen = screen;
+        new MutationObserver(ScreenTexture.request).observe(screen, {
+            childList: true, subtree: true, characterData: true, attributes: true
+        });
+        document.getElementById("crt-content").addEventListener("scroll", ScreenTexture.request);
+        fetch("index.css").then(function (res) {
+            return res.text();
+        }).then(function (css) {
+            ScreenTexture.css = css;
+            ScreenTexture.request();
+        });
+    },
+
+    request: function () {
+        if (ScreenTexture.timer) return;
+        ScreenTexture.timer = setTimeout(function () {
+            ScreenTexture.timer = null;
+            ScreenTexture.take();
+        }, ScreenTexture.DELAY_MS);
+    },
+
+    /**
+     * The screen as a standalone SVG document, in a data: URL. The page's stylesheet
+     * goes along (an image cannot load it), with the page-level rules neutralised.
+     */
+    url: function () {
+        if (!ScreenTexture.head) {
+            var css = ScreenTexture.css.replace(/]]>/g, "") +
+                "*, *::before, *::after { animation: none !important; transition: none !important; }" +
+                "body { display: block !important; position: static !important; width: 800px; height: 600px;" +
+                " min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden; background: none !important; }" +
+                ".crt-content { overflow: hidden !important; }";
+            ScreenTexture.head = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='" + SCREEN_W * ScreenTexture.SCALE + "' height='" + SCREEN_H * ScreenTexture.SCALE +
+                "' viewBox='0 0 " + SCREEN_W + " " + SCREEN_H + "'><foreignObject width='" + SCREEN_W + "' height='" + SCREEN_H + "'>" +
+                "<body xmlns='http://www.w3.org/1999/xhtml' class='is-3d'><style><![CDATA[" + css + "]]></style>"
+            );
+        }
+        var clone = ScreenTexture.screen.cloneNode(true);
+        clone.removeAttribute("style"); // its place in the 3D scene
+        // a clone forgets how far it was scrolled
+        var scrolled = document.getElementById("crt-content").scrollTop;
+        var consoleEl = clone.querySelector("#console");
+        if (consoleEl && scrolled) consoleEl.style.transform = "translateY(" + -scrolled + "px)";
+        return ScreenTexture.head + encodeURIComponent(new XMLSerializer().serializeToString(clone) + "</body></foreignObject></svg>");
+    },
+
+    take: function () {
+        if (!ScreenTexture.css || !Monitor3D.enabled) return;
+        if (ScreenTexture.busy) {
+            ScreenTexture.dirty = true; // take another one when this is done
+            return;
+        }
+        ScreenTexture.busy = true;
+        var done = function () {
+            ScreenTexture.busy = false;
+            if (ScreenTexture.dirty) {
+                ScreenTexture.dirty = false;
+                ScreenTexture.request();
+            }
+        };
+        var img = new Image();
+        img.onload = function () {
+            var canvas = ScreenTexture.canvas;
+            var ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#050505";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            ScreenTexture.texture.needsUpdate = true;
+            ScreenTexture.version++;
+            Monitor3D.requestRender();
+            done();
+        };
+        img.onerror = done;
+        img.src = ScreenTexture.url();
+    }
+};
 
 // --------------------------------------------------------------------- tower
 
@@ -776,6 +902,14 @@ var Monitor3D = {
     buttons: {},
     /** The models, by name: monitor, tower, desk. */
     parts: {},
+    /**
+     * True on GPUs whose driver cannot be trusted with the terminal's 3D-transformed
+     * HTML (nouveau: Chrome draws only pieces of the layer, even seen straight on).
+     * There the screen mesh draws ScreenTexture's picture of the terminal instead,
+     * and the real element stays in place, invisible, for the mouse.
+     */
+    brokenPerspective: false,
+    screenTexture: ScreenTexture,
 
     stage: function () {
         return document.getElementById("stage3d");
@@ -802,12 +936,13 @@ var Monitor3D = {
                 radius: Monitor3D.fitDistance(BEZEL_HW * 2 * 1.04, BEZEL_H * 1.04) + FRONT_Z - BODY_Z
             };
         }
-        // three-quarter view of the monitor with the tower next to it
+        // three-quarter view of the monitor with the tower next to it, close enough
+        // that the monitor dominates (the edges of the tower may run off the window)
         return {
             target: new THREE.Vector3(300, -70, BODY_Z - 80),
             theta: -0.44,
             phi: 1.4,
-            radius: Monitor3D.fitDistance(2200, 1420) * 1.18
+            radius: Monitor3D.fitDistance(2200, 1420) * 0.91
         };
     },
 
@@ -931,7 +1066,15 @@ var Monitor3D = {
         parts.monitor.name = "monitor";
         parts.tower = buildTower(Monitor3D.leds, Monitor3D.buttons);
         parts.desk = buildDesk();
-        scene.add(parts.monitor, parts.tower, parts.desk, buildScreen(), buildFloor());
+        ScreenTexture.init();
+        Monitor3D.screenMesh = buildScreen();
+        Monitor3D.screenMesh.material.uniforms.uMap.value = ScreenTexture.texture;
+        scene.add(parts.monitor, parts.tower, parts.desk, Monitor3D.screenMesh, buildFloor());
+
+        var gl = webgl.getContext();
+        var info = gl.getExtension("WEBGL_debug_renderer_info");
+        Monitor3D.gpu = info ? gl.getParameter(info.UNMASKED_VENDOR_WEBGL) + " " + gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
+        Monitor3D.brokenPerspective = Monitor3D.hasBrokenPerspective(Monitor3D.gpu);
 
         var camera = new THREE.PerspectiveCamera(FOV, 1, 20, 20000);
         var controls = new OrbitControls(camera, stage);
@@ -1162,10 +1305,28 @@ var Monitor3D = {
     },
 
     /** Draws a frame now (the loop calls it only when something changed). */
+    /**
+     * Whether a GPU (WebGL's unmasked vendor + renderer) is known to draw
+     * perspective-transformed HTML wrong: the open-source nouveau driver for NVIDIA
+     * cards, which names itself Mesa "NVxx"/"NVxxx", e.g. "ANGLE (Mesa, NV174, OpenGL 4.3)".
+     */
+    hasBrokenPerspective: function (gpu) {
+        return /nouveau/i.test(gpu) || (/mesa/i.test(gpu) && /\bNV[0-9A-F]{2,3}\b/.test(gpu));
+    },
+
+    /** Picks how the terminal reaches the screen: live through the glass, or as ScreenTexture's picture. */
+    syncScreenMode: function () {
+        var picture = Monitor3D.brokenPerspective;
+        if (picture) ScreenTexture.watch(Monitor3D.dom.screen);
+        Monitor3D.screenMesh.material.uniforms.uUseMap.value = picture ? 1 : 0;
+        Monitor3D.stage().classList.toggle("is-picture", picture);
+    },
+
     render: function () {
         if (!Monitor3D.enabled) return;
         Monitor3D.needsRender = false;
         Monitor3D.controls.update();
+        Monitor3D.syncScreenMode();
         Monitor3D.webgl.render(Monitor3D.scene, Monitor3D.camera);
         Monitor3D.css.render(Monitor3D.scene, Monitor3D.camera);
     },

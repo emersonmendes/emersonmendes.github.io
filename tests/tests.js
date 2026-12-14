@@ -800,6 +800,67 @@ test("3D monitor: narrow (mobile) windows get the CSS monitor back, wide ones th
     eq(run("pwd"), ["/home/emerson"]);
 });
 
+test("3D monitor: on GPUs that draw 3D HTML wrong, the screen shows a picture of the terminal instead", async () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const screen = w.document.querySelector(".crt-screen");
+    const uniforms = M.screenMesh.material.uniforms;
+    const tex = M.screenTexture;
+    /** Share of the picture's pixels that are lit (text), in a band of it. */
+    const lit = (y0, y1) => {
+        const c = tex.canvas, h = Math.round((y1 - y0) * c.height);
+        const d = c.getContext("2d").getImageData(0, Math.round(y0 * c.height), c.width, h).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) n++;
+        return n / (c.width * h);
+    };
+
+    // which GPUs: the nouveau driver, by the name WebGL reports
+    ok(M.hasBrokenPerspective("Google Inc. (Mesa) ANGLE (Mesa, NV174, OpenGL 4.3)"), "nouveau through ANGLE");
+    ok(M.hasBrokenPerspective("nouveau NVE4"), "nouveau by name");
+    ok(!M.hasBrokenPerspective("Google Inc. (NVIDIA Corporation) ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 3060/PCIe/SSE2, OpenGL 4.5.0)"), "NVIDIA's own driver");
+    ok(!M.hasBrokenPerspective("Google Inc. (Mesa) ANGLE (Mesa, llvmpipe (LLVM 19.1.7 256 bits), OpenGL ES 3.2)"), "Mesa software");
+    ok(!M.hasBrokenPerspective("Google Inc. (Intel) ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)"), "Mesa Intel");
+    ok(!M.hasBrokenPerspective(""), "unknown GPU");
+
+    // a healthy GPU: the real element shows through the glass at any angle
+    ok(!M.brokenPerspective, "the test browser's GPU is fine");
+    eq(uniforms.uUseMap.value, 0);
+    eq(w.getComputedStyle(screen).opacity, "1");
+
+    M.brokenPerspective = true;
+    try {
+        run("pwd");
+        M.render();
+        eq(uniforms.uUseMap.value, 1, "WebGL draws the picture");
+        ok(stage.classList.contains("is-picture"));
+        eq(w.getComputedStyle(screen).opacity, "0", "the real screen is hidden…");
+        const origin = M.toScreen(new M.THREE.Vector3(0, 0, 0));
+        ok(w.document.elementFromPoint(origin.x, origin.y).closest(".crt-screen") === screen, "…but still takes the mouse");
+
+        await waitFor(() => tex.version > 0, 5000, "first picture");
+        ok(uniforms.uMap.value === tex.texture, "the screen mesh uses it");
+        ok(lit(0, 0.2) > 0.002, "the picture has the terminal's text: " + lit(0, 0.2));
+        ok(lit(0.6, 1) < 0.0005, "and nothing below it yet: " + lit(0.6, 1));
+
+        // it follows the terminal
+        const before = tex.version;
+        for (let i = 0; i < 3; i++) run("help");
+        await waitFor(() => tex.version > before && lit(0.6, 1) > 0.002, 5000, "picture of the new output");
+
+        // the picture is used from every angle, the front view included
+        M.setView("front");
+        eq(uniforms.uUseMap.value, 1);
+        eq(w.getComputedStyle(screen).opacity, "0");
+        eq(run("pwd"), ["/home/emerson"], "the terminal underneath keeps working");
+    } finally {
+        M.brokenPerspective = false;
+        M.render();
+    }
+    eq(uniforms.uUseMap.value, 0);
+    eq(w.getComputedStyle(screen).opacity, "1");
+});
+
 // --------------------------------------------------------------- computer
 
 const pcPower = () => w.document.getElementById("pc-power");
