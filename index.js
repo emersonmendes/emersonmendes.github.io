@@ -1293,6 +1293,8 @@ var Mouse = {
  * record has turned. The record turns while the player is on and the needle is
  * over it; it takes a moment to get up to speed and to stop. It has nothing to do
  * with the computer. Nothing is drawn here: `onChange` tells whoever draws it.
+ * Nothing sounds here either: it keeps how much of the record's side has gone
+ * under the needle (`groove`), and Speaker makes that heard.
  */
 var Turntable = {
     isOn: false,
@@ -1310,11 +1312,47 @@ var Turntable = {
     /** How far the record has turned (rad, clockwise seen from above) and how fast it turns now (rad/ms). */
     angle: 0,
     speed: 0,
+    /**
+     * What is on the record's side, in ms of it at 33⅓ rpm: LEAD_IN of bare groove
+     * (only the crackle of the vinyl), then the first EXCERPT of the song, the last
+     * FADE of which fades out; after that the bare groove again, for as long as it turns.
+     */
+    LEAD_IN: 2500,
+    EXCERPT: 45000,
+    FADE: 6000,
+    /**
+     * How much of the side has gone under the needle since it came down (ms of the
+     * record at its full speed: a record that turns slower gets on slower).
+     */
+    groove: 0,
+    /** Whether the needle was on the record at the last change. */
+    down: false,
     /** Called after anything of it changed. */
     onChange: null,
 
     changed: function () {
+        var down = Turntable.needleDown(), landed = down && !Turntable.down;
+        if (landed) Turntable.groove = 0; // put down, it is at the beginning of the side
+        Turntable.down = down;
+        Speaker.sync(landed);
         if (Turntable.onChange) Turntable.onChange();
+    },
+
+    /** The speed the platter is driven at (rad/ms). */
+    fullSpeed: function () {
+        return Turntable.RPM * 2 * Math.PI / 60000;
+    },
+
+    /** The needle is on the record: the arm is over it, and nobody holds it up. */
+    needleDown: function () {
+        return !Turntable.held && Turntable.arm >= Turntable.EDGE;
+    },
+
+    /** How loud the song is at a place of the side (ms), from 0 to 1: see LEAD_IN. */
+    level: function (at) {
+        var into = at - Turntable.LEAD_IN;
+        if (!(into >= 0) || into >= Turntable.EXCERPT) return 0;
+        return Math.min(1, (Turntable.EXCERPT - into) / Turntable.FADE);
     },
 
     /** The needle is over the record of a player that is on: the platter is driven. */
@@ -1360,11 +1398,13 @@ var Turntable = {
     /** Time goes by (ms): the platter turns, gaining or losing speed as it has to. */
     turn: function (ms) {
         if (!(ms > 0) || !Turntable.turning()) return;
-        var full = Turntable.playing() ? Turntable.RPM * 2 * Math.PI / 60000 : 0;
+        var full = Turntable.playing() ? Turntable.fullSpeed() : 0;
         // the speed closes in on `full`, the faster the further from it
         var left = Math.exp(-ms / Turntable.SPIN_UP);
         var off = Turntable.speed - full;
-        Turntable.angle = (Turntable.angle + full * ms + off * Turntable.SPIN_UP * (1 - left)) % (2 * Math.PI);
+        var gone = full * ms + off * Turntable.SPIN_UP * (1 - left);
+        Turntable.angle = (Turntable.angle + gone) % (2 * Math.PI);
+        if (Turntable.needleDown()) Turntable.groove += gone / Turntable.fullSpeed();
         Turntable.speed = full + off * left;
         if (!full && Turntable.speed < 1e-5) Turntable.speed = 0; // (it does stop)
         Turntable.changed();
@@ -1373,8 +1413,261 @@ var Turntable = {
     /** Off, the arm on its rest, the record still. */
     reset: function () {
         Turntable.isOn = Turntable.held = false;
-        Turntable.arm = Turntable.angle = Turntable.speed = 0;
+        Turntable.arm = Turntable.angle = Turntable.speed = Turntable.groove = 0;
         Turntable.changed();
+    }
+};
+
+/**
+ * The loudspeaker of the record player: what the needle picks up from the record,
+ * made with Web Audio. Turntable says what happens (`sync`, after every change of
+ * it); here it is only made heard:
+ * - the bare groove: the crackle of the vinyl, with a scratch that comes round at
+ *   every turn (`surface`), and a thump as the needle lands (`landing`). Both are
+ *   worked out here, sample by sample: there is no file for them;
+ * - the song: FILE, of which only the beginning is put on the record's side, after
+ *   the lead-in and fading out at its end (`cut`, by Turntable.level).
+ * Everything sounds at the speed the record turns at: lower and softer while it
+ * gets going or comes to a stop (the rate and the loudness close in on their
+ * target as Turntable's speed does, on the audio clock: nothing is done per frame).
+ * A browser only lets a page sound after the visitor did something on it: the
+ * knob and the arm are that. Where there is no Web Audio the player is silent.
+ */
+var Speaker = {
+    /** The song on the record (any length: only Turntable.EXCERPT of it is used). */
+    FILE: "record.mp3",
+    /** How loud the song and the bare groove are (the two together stay under 1). */
+    VOLUME: 0.7,
+    NOISE: 0.9,
+    /** The browser's AudioContext, if it has one. */
+    Context: window.AudioContext || window.webkitAudioContext || null,
+    ctx: null,
+    /** Where everything goes out through. */
+    out: null,
+    /** Sounds, as AudioBuffers: the bare groove (a loop), the needle landing, the side with the song. */
+    noise: null,
+    thump: null,
+    side: null,
+    /** Whether FILE was asked for. */
+    asked: false,
+    /** What sounds now, while the needle is down: { gain, sources, song, driven }. */
+    voice: null,
+
+    /**
+     * Gets ready to sound: the audio context (made at the first call, woken up if
+     * the browser holds it back), the sounds worked out here, and the song on its
+     * way. False where there is no Web Audio.
+     */
+    wake: function () {
+        if (!Speaker.ctx) {
+            if (!Speaker.Context) return false;
+            try {
+                var ctx = new Speaker.Context();
+                var out = ctx.createGain();
+                out.gain.value = 1;
+                out.connect(ctx.destination);
+                Speaker.noise = Speaker.buffer(ctx, Speaker.surface(ctx.sampleRate));
+                Speaker.thump = Speaker.buffer(ctx, Speaker.landing(ctx.sampleRate));
+                Speaker.ctx = ctx;
+                Speaker.out = out;
+            } catch (err) {
+                Speaker.Context = null;
+                return false;
+            }
+        }
+        if (Speaker.ctx.state === "suspended" && Speaker.ctx.resume) {
+            var resumed = Speaker.ctx.resume();
+            if (resumed && resumed.then) resumed.then(null, function () {});
+        }
+        Speaker.load();
+        return true;
+    },
+
+    /** Follows Turntable: called after every change of it (`landed`: the needle has just come down). */
+    sync: function (landed) {
+        var T = Turntable, voice = Speaker.voice;
+        if (!T.needleDown()) {
+            if (voice) Speaker.hush();
+            // switched on: the song is fetched while the arm is still on its way
+            if (T.isOn && !Speaker.asked) Speaker.wake();
+            return;
+        }
+        if (!voice) {
+            if (!T.turning() || !Speaker.wake()) return; // (on a record that stands still there is nothing to hear)
+            voice = Speaker.start();
+            if (landed && T.isOn) Speaker.land();
+        }
+        if (voice.driven !== T.playing()) Speaker.drive(T.playing());
+    },
+
+    /** The needle is on a turning record: the groove is heard, from where the needle is. */
+    start: function () {
+        var T = Turntable, ctx = Speaker.ctx;
+        var gain = ctx.createGain();
+        gain.gain.setValueAtTime(T.speed / T.fullSpeed(), ctx.currentTime);
+        gain.gain.setTargetAtTime(T.playing() ? 1 : 0, ctx.currentTime, T.SPIN_UP / 1000);
+        gain.connect(Speaker.out);
+        Speaker.voice = { gain: gain, sources: [], song: null, driven: T.playing() };
+        var noise = Speaker.play(Speaker.noise, Speaker.NOISE, 0);
+        noise.loop = true;
+        Speaker.playSong();
+        return Speaker.voice;
+    },
+
+    /** The needle lands on the record with a thump (not a thing of the groove: whatever the record's speed). */
+    land: function () {
+        var thump = Speaker.ctx.createBufferSource();
+        thump.buffer = Speaker.thump;
+        thump.connect(Speaker.out);
+        thump.start(0);
+    },
+
+    /** The song of the side joins what sounds, at the place of the side the needle is at (if it is there yet, and not over). */
+    playSong: function () {
+        var voice = Speaker.voice, at = Turntable.groove / 1000;
+        if (!voice || voice.song || !Speaker.side || at >= Speaker.side.duration) return;
+        voice.song = Speaker.play(Speaker.side, Speaker.VOLUME, at);
+    },
+
+    /** A sound of the record starts, at the speed the record has and going where it goes. */
+    play: function (buffer, volume, offset) {
+        var T = Turntable, ctx = Speaker.ctx, voice = Speaker.voice;
+        var source = ctx.createBufferSource();
+        var level = ctx.createGain();
+        source.buffer = buffer;
+        level.gain.value = volume;
+        source.playbackRate.setValueAtTime(T.speed / T.fullSpeed(), ctx.currentTime);
+        source.playbackRate.setTargetAtTime(T.playing() ? 1 : 0, ctx.currentTime, T.SPIN_UP / 1000);
+        source.connect(level);
+        level.connect(voice.gain);
+        source.start(0, offset);
+        voice.sources.push(source);
+        return source;
+    },
+
+    /** The platter is driven, or no longer: pitch and loudness go the way of its speed. */
+    drive: function (driven) {
+        var voice = Speaker.voice, now = Speaker.ctx.currentTime;
+        var target = driven ? 1 : 0, lag = Turntable.SPIN_UP / 1000;
+        voice.driven = driven;
+        voice.gain.gain.setTargetAtTime(target, now, lag);
+        for (var i = 0; i < voice.sources.length; i++) voice.sources[i].playbackRate.setTargetAtTime(target, now, lag);
+    },
+
+    /** The needle comes off the record: silence. */
+    hush: function () {
+        var voice = Speaker.voice, now = Speaker.ctx.currentTime;
+        Speaker.voice = null;
+        voice.gain.gain.cancelScheduledValues(now);
+        voice.gain.gain.setTargetAtTime(0, now, 0.01); // (not at once: that would click)
+        for (var i = 0; i < voice.sources.length; i++) voice.sources[i].stop(now + 0.1);
+    },
+
+    /** Fetches the song, once, and puts its beginning on the side; without it the groove stays bare. */
+    load: function () {
+        if (Speaker.asked) return;
+        Speaker.asked = true;
+        Speaker.get(Speaker.FILE, function (bytes) {
+            var ctx = Speaker.ctx;
+            var decoded = ctx.decodeAudioData(bytes, function (song) {
+                Speaker.side = Speaker.cut(ctx, song);
+                Speaker.playSong(); // (the needle may be down already)
+            }, function () {});
+            // (browsers that also answer with a promise would report its failure as nobody's)
+            if (decoded && decoded.then) decoded.then(null, function () {});
+        });
+    },
+
+    /** A file's bytes, for `done`; never called if it cannot be had. */
+    get: function (url, done) {
+        var request = new XMLHttpRequest();
+        request.open("GET", url, true);
+        request.responseType = "arraybuffer";
+        request.onload = function () {
+            if (request.status === 200 && request.response) done(request.response);
+        };
+        request.send();
+    },
+
+    /** The record's side as a sound: the lead-in's silence, then the beginning of the song, fading out as Turntable.level says. */
+    cut: function (ctx, song) {
+        var T = Turntable, rate = song.sampleRate;
+        var lead = Math.round(T.LEAD_IN * rate / 1000);
+        var length = Math.min(song.length, Math.round(T.EXCERPT * rate / 1000));
+        var side = ctx.createBuffer(Math.min(song.numberOfChannels, 2), lead + length, rate);
+        for (var c = 0; c < side.numberOfChannels; c++) {
+            var from = song.getChannelData(c), to = side.getChannelData(c);
+            for (var i = 0; i < length; i++) to[lead + i] = from[i] * T.level(T.LEAD_IN + i * 1000 / rate);
+        }
+        return side;
+    },
+
+    /** Samples as a (mono) AudioBuffer. */
+    buffer: function (ctx, samples) {
+        var buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+        buffer.getChannelData(0).set(samples);
+        return buffer;
+    },
+
+    /** Numbers from 0 to 1 that look random and are the same at every load. */
+    dice: function (seed) {
+        return function () {
+            seed = (seed * 1664525 + 1013904223) % 4294967296;
+            return seed / 4294967296;
+        };
+    },
+
+    /** Adds a click to samples: a short ring that dies away (how loud, at what pitch in Hz, over how many s). */
+    click: function (samples, rate, at, loud, pitch, lasts) {
+        var length = Math.min(Math.ceil(lasts * 6 * rate), samples.length - at);
+        for (var i = 0; i < length; i++) {
+            var t = i / rate;
+            samples[at + i] += loud * Math.exp(-t / lasts) * Math.cos(2 * Math.PI * pitch * t);
+        }
+    },
+
+    /**
+     * The bare groove: TURNS turns of the record, to be played round and round. A
+     * faint hiss, dust (many tiny clicks, a few pops), and the scratch: two ticks
+     * at the same place of every turn.
+     */
+    TURNS: 2,
+    surface: function (rate) {
+        var turn = Math.round(rate * 60 / Turntable.RPM);
+        var samples = new Float32Array(turn * Speaker.TURNS);
+        var dice = Speaker.dice(33), i, last = 0;
+        for (i = 0; i < samples.length; i++) {
+            last = 0.5 * last + 0.5 * (dice() * 2 - 1); // (a little duller than white noise)
+            samples[i] = 0.012 * last;
+        }
+        var seconds = samples.length / rate;
+        var room = samples.length - Math.ceil(0.02 * rate); // (none cut short where the loop starts again)
+        for (i = 0; i < 40 * seconds; i++) {
+            Speaker.click(samples, rate, Math.floor(dice() * room), 0.01 + 0.05 * dice() * dice(), 2000 + 5000 * dice(), 0.0002);
+        }
+        for (i = 0; i < 1.5 * seconds; i++) {
+            Speaker.click(samples, rate, Math.floor(dice() * room), 0.08 + 0.1 * dice(), 900 + 1500 * dice(), 0.0008);
+        }
+        for (i = 0; i < Speaker.TURNS; i++) {
+            var at = i * turn + Math.round(0.31 * turn);
+            Speaker.click(samples, rate, at, 0.3, 1400, 0.001);
+            Speaker.click(samples, rate, at + Math.round(0.012 * rate), 0.18, 2100, 0.0008);
+        }
+        return samples;
+    },
+
+    /** The needle landing on the record: a thump, and the rustle of it finding the groove. */
+    landing: function (rate) {
+        var samples = new Float32Array(Math.round(0.4 * rate));
+        var dice = Speaker.dice(45), last = 0;
+        for (var i = 0; i < samples.length; i++) {
+            var t = i / rate;
+            last = 0.8 * last + 0.2 * (dice() * 2 - 1);
+            samples[i] = 0.45 * Math.exp(-t / 0.035) * Math.sin(2 * Math.PI * 95 * t) + 0.5 * Math.exp(-t / 0.06) * last;
+        }
+        Speaker.click(samples, rate, Math.round(0.004 * rate), 0.25, 1800, 0.0008);
+        Speaker.click(samples, rate, Math.round(0.09 * rate), 0.12, 2400, 0.0006);
+        return samples;
     }
 };
 

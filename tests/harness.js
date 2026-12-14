@@ -124,6 +124,67 @@ async function setViewport(width) {
 }
 
 /**
+ * Stands in for the page's AudioContext (see Speaker in index.js): nothing comes out
+ * of a test, and what would have is kept. `sources` are the sounds started, in order:
+ * { buffer, loop, playbackRate, to, started: { when, offset }, stopped }; a gain is
+ * { gain, to }; `to` = the nodes it is connected to; a param keeps its `value` and
+ * what was scheduled on it (`events`: ["set", value, time] / ["target", value, time, lag] /
+ * ["cancel", time]). `decodes` are the files given to decode: { bytes, done, fail }.
+ */
+class FakeAudio {
+    constructor() {
+        this.currentTime = 0;
+        this.sampleRate = 8000;
+        this.state = "running";
+        this.destination = { to: [] };
+        this.sources = [];
+        this.decodes = [];
+    }
+    param(value) {
+        return {
+            value, events: [],
+            setValueAtTime(v, t) { this.value = v; this.events.push(["set", v, t]); },
+            setTargetAtTime(v, t, lag) { this.events.push(["target", v, t, lag]); },
+            cancelScheduledValues(t) { this.events.push(["cancel", t]); }
+        };
+    }
+    node(more) {
+        return Object.assign({ to: [], connect(other) { this.to.push(other); return other; } }, more);
+    }
+    createGain() {
+        return this.node({ gain: this.param(1) });
+    }
+    createBufferSource() {
+        const source = this.node({
+            buffer: null, loop: false, playbackRate: this.param(1), started: null, stopped: null,
+            start(when, offset) { this.started = { when: when || 0, offset: offset || 0 }; },
+            stop(when) { this.stopped = when || 0; }
+        });
+        this.sources.push(source);
+        return source;
+    }
+    createBuffer(channels, length, sampleRate) {
+        const data = Array.from({ length: channels }, () => new Float32Array(length));
+        return { numberOfChannels: channels, length, sampleRate, duration: length / sampleRate, getChannelData: (c) => data[c] };
+    }
+    decodeAudioData(bytes, done, fail) {
+        this.decodes.push({ bytes, done, fail });
+    }
+    resume() {
+        this.state = "running";
+        return Promise.resolve();
+    }
+}
+
+/**
+ * What the record player's loudspeaker (Speaker in index.js) did in this test: `made` =
+ * the audio contexts it made (FakeAudio: at most one), `asked` = the files it asked
+ * for ({ url, done }: call `done(bytes)` for the file to arrive; none is fetched).
+ * `get` is the page's own way of fetching one.
+ */
+let sound = null;
+
+/**
  * How the 3D monitor was when the page had just loaded, before any test moved the camera:
  * { view, pose, pressed, steams } (pressed = the views whose menu button was down;
  * steams = whether the steam over the mug was left to move by itself).
@@ -188,6 +249,17 @@ function reset() {
     w.Keyboard.reset(); // no key left down, locks as the computer starts with
     w.Mouse.reset(); // in the middle of its pad, and no arrow on the screen yet
     w.Turntable.reset(); // the record player off, its arm on its rest, the record still
+    // and its loudspeaker as it was before it ever sounded, with nothing real behind it
+    const heard = sound = { made: [], asked: [], get: sound ? sound.get : w.Speaker.get };
+    Object.assign(w.Speaker, {
+        ctx: null, out: null, noise: null, thump: null, side: null, voice: null, asked: false,
+        Context: function () {
+            const ctx = new FakeAudio();
+            heard.made.push(ctx);
+            return ctx;
+        },
+        get: (url, done) => heard.asked.push({ url, done })
+    });
     T.init();
     // camera back to the three-quarter view, where everything on the desk can be seen and clicked
     // (the page itself starts in the front view: see `start`)

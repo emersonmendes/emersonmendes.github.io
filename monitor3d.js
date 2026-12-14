@@ -4243,6 +4243,8 @@ var Monitor3D = {
         // the CSS monitor has no tower to switch the computer back on with, and no mouse
         if (!window.Computer.isOn) window.Computer.turnOn();
         window.Mouse.hide();
+        // nor a record player: one left playing could not be stopped
+        window.Turntable.reset();
     },
 
     /** Turns 3D on or off to match the viewport, and keeps its size up to date. */

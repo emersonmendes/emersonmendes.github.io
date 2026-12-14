@@ -3179,6 +3179,344 @@ test("turntable: the arm stays between its rest and the label, and off, the reco
     ok(pose().target.distanceTo(start.target) > 1, "the scene went with it");
 });
 
+/** Puts the needle down at a share of the arm's travel, as a hand does: taken, swung, let go. */
+const needleTo = (share) => {
+    w.Turntable.take();
+    w.Turntable.moveArm(share);
+    w.Turntable.release();
+};
+/** A song for the fake audio context to "decode": so many seconds of a steady 1, in stereo. */
+const steadySong = (ctx, seconds) => {
+    const song = ctx.createBuffer(2, seconds * ctx.sampleRate, ctx.sampleRate);
+    song.getChannelData(0).fill(1);
+    song.getChannelData(1).fill(1);
+    return song;
+};
+/** The file the loudspeaker asked for arrives, and is decoded as that song. */
+const songArrives = (ctx, song) => {
+    sound.asked[0].done(new ArrayBuffer(8));
+    eq(ctx.decodes.length, 1, "the file is given to the browser to decode");
+    ctx.decodes[0].done(song);
+};
+/** The last thing scheduled on a param of the fake audio context. */
+const lastEvent = (param) => param.events[param.events.length - 1];
+
+test("turntable: the needle on the turning record is heard: the crackle of the vinyl, then the beginning of the song", () => {
+    const M = w.Monitor3D, T = w.Turntable, S = w.Speaker;
+    M.setView("turntable");
+    eq([sound.made.length, sound.asked.length], [0, 0], "nothing sounds, or is fetched, before the player is touched");
+    eq([T.LEAD_IN, T.EXCERPT, T.FADE], [2500, 45000, 6000], "what is on the side: a lead-in, then the beginning of the song");
+
+    // the knob: the visitor's click is what lets the page sound, and the song is on its way while the arm is not there yet
+    pointerAt("pointerdown", knobPoint());
+    ok(T.isOn, "on");
+    eq(sound.made.length, 1, "the audio context is made");
+    const ctx = sound.made[0];
+    ok(S.ctx === ctx && S.out.to[0] === ctx.destination, "with a way out");
+    eq(sound.asked.map((a) => a.url), ["record.mp3"], "and the song is asked for");
+    eq([ctx.sources.length, S.voice], [0, null], "but with the arm on its rest there is nothing to hear");
+    songArrives(ctx, steadySong(ctx, 60));
+
+    // only its beginning is put on the side, after the lead-in, and it fades out
+    const side = S.side, rate = ctx.sampleRate, left = side.getChannelData(0), right = side.getChannelData(1);
+    eq(side.duration, (T.LEAD_IN + T.EXCERPT) / 1000, "the side is the lead-in and the excerpt, not the whole song");
+    const at = (ms) => left[Math.round(ms * rate / 1000)];
+    eq([at(0), at(1000), at(T.LEAD_IN - 1)], [0, 0, 0], "silence in the lead-in");
+    eq([at(T.LEAD_IN), at(20000), at(T.LEAD_IN + T.EXCERPT - T.FADE)], [1, 1, 1], "then the song as it is");
+    near(at(T.LEAD_IN + T.EXCERPT - T.FADE / 2), 0.5, 0.001, "fading out");
+    near(left[left.length - 1], 0, 0.001, "to nothing at its end");
+    eq(right[Math.round(20 * rate)], 1, "on both channels");
+    eq([T.level(0), T.level(T.LEAD_IN), T.level(47000), T.level(T.LEAD_IN + T.EXCERPT), T.level(60000)], [0, 1, 0.5 / 6, 0, 0], "(as the player says)");
+
+    // the arm put down on the record, with the mouse
+    ctx.currentTime = 4;
+    pointerAt("pointerdown", M.toScreen(armSpot()));
+    pointerTo(M.toScreen(swung(armSpot(), 0.75)));
+    ok(T.held && T.playing() && !T.needleDown(), "over the record, still in the hand: the platter starts");
+    T.turn(5000);
+    eq([T.groove, ctx.sources.length], [0, 0], "and nothing is heard of a record the needle is not on");
+    pointerTo(M.toScreen(swung(armSpot(), 0.75)), "pointerup");
+    ok(T.needleDown(), "put down");
+    eq(T.groove, 0, "at the beginning of the side");
+    eq(ctx.sources.length, 3, "three sounds start");
+    const [noise, song, thump] = ctx.sources;
+    const voice = S.voice;
+    ok(noise.buffer === S.noise && noise.loop, "the bare groove, round and round");
+    ok(song.buffer === S.side && !song.loop, "the side with the song, once");
+    eq([noise.started, song.started], [{ when: 0, offset: 0 }, { when: 0, offset: 0 }], "both from the start, now");
+    ok(noise.to[0].to[0] === voice.gain && song.to[0].to[0] === voice.gain && voice.gain.to[0] === S.out, "through the record's own loudness");
+    eq([noise.to[0].gain.value, song.to[0].gain.value], [S.NOISE, S.VOLUME], "each as loud as it should be");
+    ok(S.NOISE * 0.31 + S.VOLUME <= 1, "(the two together do not clip)");
+    ok(thump.buffer === S.thump && thump.to[0] === S.out && thump.started, "and the thump of the needle landing, straight out");
+    // at the speed the record turns at (full by now)
+    near(T.speed, T.fullSpeed(), T.fullSpeed() / 1000);
+    for (const param of [noise.playbackRate, song.playbackRate, voice.gain.gain]) {
+        near(param.events[0][1], 1, 0.001, "at full speed");
+        eq(param.events[0][2], 4, "from now");
+    }
+    eq(lastEvent(song.playbackRate), ["target", 1, 4, T.SPIN_UP / 1000], "and staying there");
+
+    // the side goes by under the needle, a second of it every second at 33⅓ rpm
+    T.turn(1000);
+    near(T.groove, 1000, 1, "a second in");
+    ok(T.groove < T.LEAD_IN && T.level(T.groove) === 0, "still the crackle alone");
+    T.turn(9000);
+    near(T.groove, 10000, 10);
+    eq(T.level(T.groove), 1, "then the song");
+    T.turn(40000);
+    eq(T.level(T.groove), 0, "which is over after its beginning: the bare groove again");
+    eq(ctx.sources.length, 3, "none of it starts anything new");
+    ok(S.voice === voice && noise.stopped === null, "and the crackle goes on for as long as the record turns");
+
+    // the arm lifted: silence at once
+    ctx.currentTime = 60;
+    pointerAt("pointerdown", M.toScreen(armSpot()));
+    ok(T.held && !T.needleDown(), "lifted");
+    eq(S.voice, null, "nothing sounds");
+    ok(noise.stopped > 60 && noise.stopped < 60.5 && song.stopped === noise.stopped, "the sounds are stopped");
+    eq(lastEvent(voice.gain.gain).slice(0, 3), ["target", 0, 60], "faded quickly rather than cut (no click)");
+    const lifted = T.groove;
+    T.turn(2000);
+    eq(T.groove, lifted, "and the side does not go by under a needle in the air");
+    // put down again: from the beginning
+    ctx.currentTime = 63;
+    pointerTo(M.toScreen(armSpot()), "pointerup");
+    ok(T.needleDown());
+    eq(T.groove, 0, "the side starts again");
+    eq(ctx.sources.length, 6, "three new sounds");
+    eq(ctx.sources.slice(3).map((s) => s.started.offset), [0, 0, 0], "from their start");
+    ok(ctx.sources[3].buffer === S.noise && ctx.sources[4].buffer === S.side && ctx.sources[5].buffer === S.thump);
+    eq([sound.made.length, sound.asked.length, ctx.decodes.length], [1, 1, 1], "(with the same context and the same song: nothing is fetched twice)");
+
+    // back on its rest: silence, and the record stops
+    T.take();
+    T.moveArm(0);
+    T.release();
+    eq([S.voice, T.groove], [null, 0]);
+    ok(ctx.sources.every((s) => s === thump || s === ctx.sources[5] || s.stopped !== null), "every sound of the record is stopped");
+});
+
+test("turntable: switched off with the needle down, the song slows to a stop, and goes on from there when on again", () => {
+    const T = w.Turntable, S = w.Speaker;
+    const lag = T.SPIN_UP / 1000;
+    T.toggle();
+    const ctx = sound.made[0];
+    songArrives(ctx, steadySong(ctx, 60));
+    needleTo(0.7);
+    // put down the moment the platter starts: the sound comes up with it, low and soft at first
+    eq(T.speed, 0);
+    const [noise, song, thump] = ctx.sources;
+    const voice = S.voice;
+    ok(voice && thump, "sounding");
+    for (const param of [noise.playbackRate, song.playbackRate, voice.gain.gain]) {
+        eq(param.events, [["set", 0, 0], ["target", 1, 0, lag]], "from a standstill up to speed, as the platter does");
+    }
+    T.turn(600);
+    near(T.groove, 600 - 600 * (1 - Math.exp(-1)), 1, "the side gets on slower while the record does");
+    T.turn(9400);
+    near(T.groove, 10000 - 600, 2, "then at its own pace");
+    ok(T.level(T.groove) === 1, "the song is on");
+
+    // off: the platter runs down, and so do pitch and loudness
+    ctx.currentTime = 10;
+    T.toggle();
+    ok(!T.isOn && T.needleDown() && T.turning(), "off, the needle still on the turning record");
+    ok(S.voice === voice && song.stopped === null, "it still sounds");
+    for (const param of [noise.playbackRate, song.playbackRate, voice.gain.gain]) {
+        eq(lastEvent(param), ["target", 0, 10, lag], "running down with the platter");
+    }
+    const before = T.groove;
+    T.turn(300);
+    ok(T.groove > before + 100 && T.groove < before + 300, "the side still gets on, slower: " + (T.groove - before));
+    T.turn(20000);
+    ok(!T.turning(), "stopped");
+    near(T.groove, before + 600, 1, "some more of the side went by on the way");
+    const stopped = T.groove;
+    T.turn(5000);
+    eq(T.groove, stopped, "and no more of it once it stands still");
+    ok(S.voice === voice && song.stopped === null, "the needle is where it was, in the groove");
+    eq(noise.playbackRate.events.length, 3, "(nothing is scheduled while nothing changes)");
+
+    // on again: it picks up from there, without the needle landing again
+    ctx.currentTime = 40;
+    T.toggle();
+    for (const param of [noise.playbackRate, song.playbackRate, voice.gain.gain]) {
+        eq(lastEvent(param), ["target", 1, 40, lag], "back up to speed");
+    }
+    eq(ctx.sources.length, 3, "the same sounds go on: nothing starts again, no thump");
+    T.turn(5000);
+    near(T.groove, stopped + 5000 - 600, 2, "the side goes on from where it stopped");
+
+    // a needle laid on the record of a player that is off: silent until it is switched on, and then no thump
+    T.reset();
+    eq(S.voice, null);
+    const sofar = ctx.sources.length;
+    needleTo(0.6);
+    ok(T.needleDown() && !T.turning(), "on a record that stands still");
+    eq([ctx.sources.length, S.voice], [sofar, null], "nothing to hear");
+    T.toggle();
+    eq(ctx.sources.length, sofar + 2, "switched on: the groove and the song");
+    ok(ctx.sources[sofar].buffer === S.noise && ctx.sources[sofar + 1].buffer === S.side, "and no landing");
+    eq(ctx.sources[sofar + 1].started.offset, 0, "from the beginning of the side");
+});
+
+test("turntable: the song may come late or not at all, and a browser without sound breaks nothing", () => {
+    const T = w.Turntable, S = w.Speaker;
+    T.toggle();
+    const ctx = sound.made[0];
+    needleTo(0.7);
+    // no song yet: the bare groove alone
+    eq(ctx.sources.map((s) => s.buffer === S.noise || s.buffer === S.thump), [true, true], "only the crackle and the thump");
+    T.turn(4000);
+    near(T.groove, 3400, 2);
+    // it arrives with the needle already in the song: it joins at that place of the side, at the record's speed
+    ctx.currentTime = 4;
+    songArrives(ctx, steadySong(ctx, 50));
+    eq(ctx.sources.length, 3, "the song joins");
+    const song = ctx.sources[2];
+    ok(song.buffer === S.side && S.voice.song === song);
+    near(song.started.offset, T.groove / 1000, 1e-9, "where the needle is");
+    near(song.playbackRate.events[0][1], T.speed / T.fullSpeed(), 1e-9, "at the speed the record has");
+    ok(song.to[0].to[0] === S.voice.gain, "through the same loudness as the groove");
+    // and stops with the rest
+    T.take();
+    ok(song.stopped !== null && S.voice === null);
+    // a needle put down after the excerpt would be over (a song decoded late): no song to start
+    T.release();
+    T.turn(50000);
+    const sofar = ctx.sources.length;
+    S.voice.song = null;
+    S.playSong();
+    eq(ctx.sources.length, sofar, "nothing of the song past its end");
+
+    // a song shorter than the excerpt: the side ends with it
+    eq(S.cut(ctx, steadySong(ctx, 10)).duration, T.LEAD_IN / 1000 + 10);
+    // one channel stays one
+    const mono = ctx.createBuffer(1, 8000, 8000);
+    eq(S.cut(ctx, mono).numberOfChannels, 1);
+
+    // the file never arrives, or cannot be decoded: the record crackles on
+    T.reset();
+    Object.assign(S, { side: null, asked: false });
+    sound.asked.length = 0;
+    T.toggle();
+    eq(sound.asked.length, 1, "asked again");
+    sound.asked[0].done(new ArrayBuffer(8));
+    ctx.decodes[1].fail(new Error("not a sound"));
+    needleTo(0.7);
+    T.turn(10000);
+    eq(S.side, null);
+    ok(S.voice && S.voice.song === null && S.voice.sources.length === 1, "the bare groove alone");
+    eq(sound.asked.length, 1, "and the file is not asked for again and again");
+
+    // a browser that holds the sound back is asked to let it through
+    T.reset();
+    let resumed = 0;
+    ctx.state = "suspended";
+    ctx.resume = () => { resumed++; return Promise.reject(new Error("not allowed")); };
+    T.toggle();
+    needleTo(0.7);
+    ok(resumed > 0, "the context is woken up");
+    ok(S.voice, "and the player goes on as if it sounded");
+
+    // no Web Audio at all, or one that fails: a silent record player, which still works
+    for (const Context of [null, function () { throw new Error("no audio device"); }]) {
+        T.reset();
+        Object.assign(S, { ctx: null, out: null, noise: null, thump: null, side: null, voice: null, asked: false, Context });
+        T.toggle();
+        needleTo(0.7);
+        T.turn(3000);
+        ok(T.needleDown() && T.playing() && T.groove > 2000, "the record turns under the needle");
+        eq([S.ctx, S.voice, S.Context], [null, null, null], "in silence");
+        T.take();
+        T.moveArm(0);
+        T.release();
+        T.toggle();
+    }
+});
+
+test("turntable: the bare groove crackles, with a scratch at every turn; the needle lands with a thump", () => {
+    const T = w.Turntable, S = w.Speaker;
+    const rate = 44100;
+    const peak = (a, from, to) => a.subarray(from, to).reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    const loudest = (a, from, to) => a.subarray(from, to).reduce((best, v, i) => (Math.abs(v) > Math.abs(a[from + best]) ? i : best), 0);
+
+    const groove = S.surface(rate);
+    const turn = rate * 60 / T.RPM;
+    eq(groove.length, 2 * turn, "two turns of the record (1.8 s each), to go round and round");
+    eq(Array.from(S.surface(rate).subarray(0, 2000)), Array.from(groove.subarray(0, 2000)), "the same at every load");
+    ok(groove.every((v) => isFinite(v)), "all of it is sound");
+    // the scratch: the loudest thing of each turn, at the same place of it
+    const first = loudest(groove, 0, turn), second = loudest(groove, turn, 2 * turn);
+    eq(first, second, "the scratch comes round once a turn");
+    near(first / turn, 0.31, 0.001, "at its place of the record");
+    near(peak(groove, 0, groove.length), 0.3, 0.05, "clearly heard, far from clipping");
+    // dust: clicks all over, well under the scratch, over a faint hiss that never stops
+    const quiet = 0.03;
+    let clicks = 0, hissing = true;
+    for (let from = 0; from + 441 <= groove.length; from += 441) {
+        const p = peak(groove, from, from + 441);
+        if (p > quiet) clicks++;
+        if (!(p > 0.002)) hissing = false;
+    }
+    ok(hissing, "the hiss is there in every 10 ms of it");
+    ok(clicks > 20 && clicks < 180, "some of every 10 ms have a click, most have not: " + clicks + " of 360");
+    const rms = Math.sqrt(groove.reduce((m, v) => m + v * v, 0) / groove.length);
+    ok(rms > 0.003 && rms < 0.02, "it is a faint sound: " + rms);
+    // the loop closes without a click of its own: nothing rings on at its end
+    ok(peak(groove, groove.length - 220, groove.length) < quiet, "quiet where it starts again");
+    // any sample rate
+    eq(S.surface(8000).length, 2 * 8000 * 1.8);
+
+    const thump = S.landing(rate);
+    eq(thump.length, 0.4 * rate, "the landing is short");
+    ok(thump.every((v) => isFinite(v)));
+    const top = peak(thump, 0, thump.length);
+    ok(top > 0.3 && top < 0.9, "a thump, not a bang: " + top);
+    ok(loudest(thump, 0, thump.length) < 0.03 * rate, "loudest as it lands");
+    ok(peak(thump, 0.3 * rate, thump.length) < 0.01, "and gone by its end");
+    ok(S.NOISE * peak(groove, 0, groove.length) + top <= 1, "(with the crackle it does not clip)");
+});
+
+test("turntable: the record's file is only the beginning of the song", async () => {
+    const T = w.Turntable, S = w.Speaker;
+    eq(S.FILE, "record.mp3");
+    let bytes = null;
+    sound.get(S.FILE, (got) => { bytes = got; });
+    await waitFor(() => bytes, 10000, "the record's song to load");
+    ok(bytes instanceof w.ArrayBuffer, "its bytes");
+    const head = new Uint8Array(bytes, 0, 2);
+    ok(head[0] === 0xff && (head[1] & 0xe0) === 0xe0, "an MP3, with no tags in front");
+    // a whole song would be some megabytes: this is the excerpt, and little more
+    ok(bytes.byteLength > 200e3 && bytes.byteLength < 900e3, "about " + T.EXCERPT / 1000 + " s of it: " + bytes.byteLength + " bytes");
+    ok(T.EXCERPT <= 45000 && T.FADE > 0 && T.FADE < T.EXCERPT, "and no more than that is played");
+    // a file that is not there calls nobody back, and breaks nothing
+    let called = false;
+    sound.get("no-such-record.mp3", () => { called = true; });
+    await sleep(500);
+    ok(!called, "no file, no song");
+});
+
+test("turntable: a record left playing stops when the page goes to the CSS monitor", async () => {
+    const T = w.Turntable, S = w.Speaker;
+    T.toggle();
+    const ctx = sound.made[0];
+    songArrives(ctx, steadySong(ctx, 50));
+    needleTo(0.7);
+    T.turn(5000);
+    ok(S.voice && T.turning(), "playing");
+    await setViewport(400);
+    try {
+        // no frames turn it there, and there is no knob to stop it with
+        eq([T.isOn, T.arm, T.speed, T.groove], [false, 0, 0, 0], "the player is off, its arm on its rest");
+        eq(S.voice, null, "and silent");
+        ok(ctx.sources.filter((s) => s.buffer !== S.thump).every((s) => s.stopped !== null), "every sound of the record is stopped");
+    } finally {
+        await setViewport(1000);
+    }
+    ok(!T.isOn && !T.turning() && S.voice === null, "back in 3D it stays so until someone switches it on");
+});
+
 test("turntable: the last record of the row under the player shows its cover to the room", async () => {
     const M = w.Monitor3D;
     const u = player();
