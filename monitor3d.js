@@ -38,9 +38,25 @@ var BEZEL_BOTTOM = -(OPEN_HH + CHIN);
 var BEZEL_H = BEZEL_TOP - BEZEL_BOTTOM;
 var FRONT_Z = RECESS;
 var FRAME_DEPTH = 100;
-var GROUND_Y = BEZEL_BOTTOM - 92;
+var GROUND_Y = BEZEL_BOTTOM - 92; // the desk top: monitor and tower stand on it
 var CHIN_Y = -(OPEN_HH + CHIN / 2);
 var BODY_Z = -200;       // depth the camera orbits around
+
+// PC tower, to the right of the monitor with its front roughly level with the bezel
+var TOWER_W = 500;
+var TOWER_H = 1180;
+var TOWER_D = 1050;
+var TOWER_X = BEZEL_HW + 140 + TOWER_W / 2;
+var TOWER_Z = 0;
+
+// Office desk under both (about 110 × 64 cm at the monitor's scale) and the floor below it
+var DESK_X0 = -1250;
+var DESK_X1 = 1850;
+var DESK_Z0 = -1160;
+var DESK_Z1 = 620;
+var DESK_H = 2060;
+var DESK_TOP = 70;
+var FLOOR_Y = GROUND_Y - DESK_H;
 
 var LANG_X = { en: 70, pt: 150, es: 230 };
 var POWER_X = 420;
@@ -455,7 +471,253 @@ function buildScreen() {
     );
 }
 
-/** A pool of light on the floor plus the monitor's shadow (the page background shows around it). */
+// --------------------------------------------------------------------- tower
+
+/** Front of the tower, drawn flat: drive bays, floppy drive, power button plate and USB ports. */
+function towerFascia(w, h) {
+    return canvasTexture(w, h, 3, function (ctx) {
+        var LINE = "rgba(70, 70, 64, 0.55)";
+        ctx.fillStyle = "#d9d9d5";
+        ctx.fillRect(0, 0, w, h);
+        // gap between two panels: a dark line with a lit edge under it
+        var seam = function (x0, y, x1) {
+            ctx.fillStyle = LINE;
+            ctx.fillRect(x0, y - 1, x1 - x0, 2);
+            ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+            ctx.fillRect(x0, y + 1, x1 - x0, 1.2);
+        };
+        var frame = function (x, y, fw, fh, r) {
+            ctx.strokeStyle = LINE;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.roundRect(x, y, fw, fh, r);
+            ctx.stroke();
+        };
+        var blob = function (x, y, rx, ry, color) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+        };
+
+        // CD-ROM drive: tray, two holes and the eject button
+        frame(12, 14, w - 24, 100, 3);
+        frame(18, 20, w - 36, 52, 2);
+        blob(148, 92, 2.6, 2.6, "#4a4a45");
+        blob(216, 92, 2.6, 2.6, "#4a4a45");
+        frame(336, 84, 50, 16, 2);
+        // three blank 5.25" covers
+        [124, 242, 360, 478].forEach(function (y) {
+            seam(0, y, w);
+        });
+        // 3.5" bay cover and the floppy drive
+        frame(30, 498, w - 60, 78, 2);
+        frame(30, 582, w - 60, 112, 2);
+        ctx.fillStyle = "#c3c3be";
+        ctx.beginPath();
+        ctx.ellipse(w / 2, 610, 38, 28, 0, 0, Math.PI);
+        ctx.fill();
+        ctx.fillStyle = "#262624";
+        ctx.beginPath();
+        ctx.roundRect(56, 598, w - 112, 12, 3);
+        ctx.fill();
+        blob(132, 646, 9, 4, "#44604a");
+        blob(296, 646, 20, 6, "#2d2f36");
+        // lower door: the power button sits on a dark plate across its top edge
+        seam(30, 764, w - 30);
+        ctx.fillStyle = "#1f2128";
+        ctx.beginPath();
+        ctx.roundRect(w / 2 - 100, 734, 200, 60, 30);
+        ctx.fill();
+        // USB ports
+        ctx.fillStyle = "#c6c6c1";
+        ctx.fillRect(w / 2 - 25, 930, 50, 50);
+        frame(w / 2 - 25, 930, 50, 50, 2);
+        ctx.fillStyle = "#3a3a38";
+        ctx.fillRect(w / 2 - 15, 941, 30, 9);
+        ctx.fillRect(w / 2 - 15, 960, 30, 9);
+    });
+}
+
+/** Back of the tower: power supply with its fan, the I/O plate and the expansion slots. */
+function towerBack(w, h) {
+    return canvasTexture(w, h, 2, function (ctx) {
+        ctx.fillStyle = "#b9bbb8";
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "rgba(60, 62, 60, 0.6)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(30, 40, w - 60, 250); // power supply
+        for (var r = 90; r > 10; r -= 16) {
+            ctx.beginPath();
+            ctx.arc(w / 2 - 60, 165, r, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        ctx.fillStyle = "#2c2d2c";
+        ctx.fillRect(w - 130, 110, 70, 55);  // power socket
+        ctx.fillRect(w - 120, 200, 50, 30);  // switch
+        ctx.fillStyle = "#8f9290";
+        ctx.fillRect(40, 340, 120, 330);     // I/O plate
+        ctx.fillStyle = "#2c2d2c";
+        [370, 420, 480, 540, 600].forEach(function (y) {
+            ctx.fillRect(60, y, 80, 28);
+        });
+        for (var y = 720; y < 1020; y += 44) { // expansion slot covers
+            ctx.strokeRect(40, y, w - 80, 34);
+        }
+    });
+}
+
+/**
+ * Beige-box PC tower, purely decorative. Built around its own origin: x centred,
+ * y up from the base, z = 0 at the front of the case (the fascia sticks out a little).
+ */
+function buildTower() {
+    var group = new THREE.Group();
+    group.name = "tower";
+    var plastic = new THREE.MeshStandardMaterial({ color: 0xd9d9d5, roughness: 0.6 });
+    var metal = new THREE.MeshStandardMaterial({ color: 0xcdcdc8, roughness: 0.5, metalness: 0.15 });
+    var add = function (mesh, x, y, z) {
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        return mesh;
+    };
+    var BEZEL = 50;                    // depth of the plastic front
+    var PANEL_W = 420, PANEL_H = 1040; // the raised centre of the front
+    var PANEL_Y = 60;                  // its bottom edge
+    var PANEL_Z = 22;                  // how far it sticks out
+
+    add(new THREE.Mesh(new THREE.BoxGeometry(TOWER_W - 20, TOWER_H - 30, TOWER_D - BEZEL), metal),
+        0, (TOWER_H - 30) / 2, -BEZEL - (TOWER_D - BEZEL) / 2);
+    add(new THREE.Mesh(new THREE.BoxGeometry(TOWER_W, TOWER_H - 50, BEZEL), plastic), 0, (TOWER_H - 50) / 2, -BEZEL / 2);
+
+    // ribbed strips down both sides of the front
+    var rib = new THREE.BoxGeometry(4, TOWER_H - 70, 6);
+    [-1, 1].forEach(function (side) {
+        for (var i = 0; i < 5; i++) {
+            add(new THREE.Mesh(rib, plastic), side * (TOWER_W / 2 - 6 - i * 8), (TOWER_H - 50) / 2, 3);
+        }
+    });
+
+    add(new THREE.Mesh(new THREE.BoxGeometry(PANEL_W, PANEL_H, PANEL_Z), plastic), 0, PANEL_Y + PANEL_H / 2, PANEL_Z / 2);
+    var fascia = add(new THREE.Mesh(
+        new THREE.PlaneGeometry(PANEL_W, PANEL_H),
+        new THREE.MeshStandardMaterial({ map: towerFascia(PANEL_W, PANEL_H), roughness: 0.6 })
+    ), 0, PANEL_Y + PANEL_H / 2, PANEL_Z + 0.4);
+    fascia.castShadow = false;
+
+    // arched cap over the front, running back along the top
+    var cap = new THREE.Shape();
+    cap.moveTo(-230, 0);
+    cap.lineTo(230, 0);
+    cap.lineTo(230, 34);
+    cap.quadraticCurveTo(0, 116, -230, 34);
+    cap.closePath();
+    add(new THREE.Mesh(new THREE.ExtrudeGeometry(cap, {
+        depth: TOWER_D + PANEL_Z + 2, bevelEnabled: true, bevelThickness: 3, bevelSize: 3, bevelSegments: 2, curveSegments: 20
+    }), plastic), 0, PANEL_Y + PANEL_H - 4, -TOWER_D);
+
+    // rounded skirt under the front
+    var skirt = new THREE.Shape();
+    skirt.moveTo(-PANEL_W / 2, 0);
+    skirt.lineTo(PANEL_W / 2, 0);
+    skirt.lineTo(PANEL_W / 2, -18);
+    skirt.quadraticCurveTo(0, -62, -PANEL_W / 2, -18);
+    skirt.closePath();
+    add(new THREE.Mesh(new THREE.ExtrudeGeometry(skirt, { depth: PANEL_Z, bevelEnabled: false, curveSegments: 20 }), plastic),
+        0, PANEL_Y + 2, 0);
+
+    // round power button on its dark plate (drawn on the fascia)
+    var button = add(new THREE.Mesh(
+        new THREE.SphereGeometry(1, 32, 16),
+        new THREE.MeshStandardMaterial({ color: 0xe4e4df, roughness: 0.3 })
+    ), 0, PANEL_Y + PANEL_H - 764, PANEL_Z);
+    button.scale.set(44, 44, 20);
+
+    var back = add(new THREE.Mesh(
+        new THREE.PlaneGeometry(TOWER_W - 40, TOWER_H - 60),
+        new THREE.MeshStandardMaterial({ map: towerBack(TOWER_W - 40, TOWER_H - 60), roughness: 0.5, metalness: 0.2 })
+    ), 0, (TOWER_H - 30) / 2, -TOWER_D - 0.5);
+    back.rotation.y = Math.PI;
+    back.castShadow = false;
+
+    group.position.set(TOWER_X, GROUND_Y, TOWER_Z);
+    return group;
+}
+
+// ---------------------------------------------------------------------- desk
+
+/** Office desk: laminate top on two metal legs, a modesty panel and a two-drawer unit. */
+function buildDesk() {
+    var group = new THREE.Group();
+    group.name = "desk";
+    var laminate = new THREE.MeshStandardMaterial({ color: 0xc3c7cd, roughness: 0.5 });
+    var steel = new THREE.MeshStandardMaterial({ color: 0x8d9197, roughness: 0.45, metalness: 0.35 });
+    var pale = new THREE.MeshStandardMaterial({ color: 0xdfe2e6, roughness: 0.45 });
+    var chrome = new THREE.MeshStandardMaterial({ color: 0xd0d2d4, roughness: 0.2, metalness: 0.9 });
+    var add = function (mesh, x, y, z) {
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        return mesh;
+    };
+    var box = function (w, h, d) {
+        return new THREE.BoxGeometry(w, h, d);
+    };
+    var w = DESK_X1 - DESK_X0, d = DESK_Z1 - DESK_Z0;
+    var cx = (DESK_X0 + DESK_X1) / 2, cz = (DESK_Z0 + DESK_Z1) / 2;
+    var under = GROUND_Y - DESK_TOP; // underside of the top
+
+    // top: a slab with softened edges, laid flat
+    var top = add(new THREE.Mesh(new THREE.ExtrudeGeometry(
+        roundedRect(new THREE.Shape(), -w / 2 + 4, -d / 2 + 4, w / 2 - 4, d / 2 - 4, 14),
+        { depth: DESK_TOP - 8, bevelEnabled: true, bevelThickness: 4, bevelSize: 4, bevelSegments: 3, curveSegments: 8 }
+    ), laminate), cx, under + 4, cz);
+    top.rotation.x = -Math.PI / 2;
+
+    // legs: a flat column on a long foot, with a rail under the top
+    var FOOT_H = 80;
+    var legH = under - FLOOR_Y - FOOT_H;
+    var legXs = [DESK_X0 + 240, DESK_X1 - 240];
+    legXs.forEach(function (x) {
+        add(new THREE.Mesh(box(110, legH, 560), steel), x, FLOOR_Y + FOOT_H + legH / 2, cz - 80);
+        add(new THREE.Mesh(box(110, 50, d - 320), steel), x, under - 25, cz);
+        add(new THREE.Mesh(box(150, FOOT_H, d - 260), steel), x, FLOOR_Y + FOOT_H / 2, cz);
+        [-1, 1].forEach(function (end) { // plastic tips
+            add(new THREE.Mesh(box(158, FOOT_H + 6, 130), pale), x, FLOOR_Y + FOOT_H / 2 + 3, cz + end * (d - 260) / 2);
+        });
+    });
+    add(new THREE.Mesh(box(legXs[1] - legXs[0] - 110, 430, 22), steel), cx, under - 215, cz - 300);
+
+    // drawer unit hanging under the right side
+    var DW = 880, DH = 520, DD = 1250;
+    var dx = legXs[1] - 75 - DW / 2;
+    var dFront = cz + 120 + DD / 2;
+    add(new THREE.Mesh(box(DW, DH, DD), steel), dx, under - DH / 2, dFront - DD / 2);
+    [0, 1].forEach(function (i) {
+        var y = under - 10 - 120 - i * 250;
+        add(new THREE.Mesh(box(DW - 24, 240, 24), pale), dx, y, dFront + 12);
+        // handle: a bar with a bow hanging under it
+        var bar = add(new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 300, 12), pale), dx + 60, y + 30, dFront + 52);
+        bar.rotation.z = Math.PI / 2;
+        var bow = add(new THREE.Mesh(new THREE.TorusGeometry(150, 13, 10, 32, Math.PI), pale), dx + 60, y + 30, dFront + 52);
+        bow.rotation.z = Math.PI;
+        bow.scale.y = 0.42;
+        [-1, 1].forEach(function (side) {
+            add(new THREE.Mesh(box(26, 26, 30), pale), dx + 60 + side * 150, y + 30, dFront + 38);
+        });
+    });
+    var lock = add(new THREE.Mesh(new THREE.CylinderGeometry(17, 17, 12, 20), chrome), dx - 250, under - 110, dFront + 28);
+    lock.rotation.x = Math.PI / 2;
+
+    return group;
+}
+
+// --------------------------------------------------------------------- floor
+
+/** A pool of light on the floor plus the desk's shadow (the page background shows around it). */
 function buildFloor() {
     var group = new THREE.Group();
     var glow = canvasTexture(256, 256, 1, function (ctx) {
@@ -467,15 +729,15 @@ function buildFloor() {
         ctx.fillRect(0, 0, 256, 256);
     });
     var pool = new THREE.Mesh(
-        new THREE.PlaneGeometry(5200, 5200),
+        new THREE.PlaneGeometry(14000, 14000),
         new THREE.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false })
     );
-    var shadow = new THREE.Mesh(new THREE.PlaneGeometry(5200, 5200), new THREE.ShadowMaterial({ opacity: 0.42 }));
+    var shadow = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), new THREE.ShadowMaterial({ opacity: 0.42 }));
     shadow.receiveShadow = true;
     shadow.renderOrder = 1;
     group.add(pool, shadow);
     group.rotation.x = -Math.PI / 2;
-    group.position.set(0, GROUND_Y, BODY_Z);
+    group.position.set((DESK_X0 + DESK_X1) / 2, FLOOR_Y, (DESK_Z0 + DESK_Z1) / 2);
     return group;
 }
 
@@ -496,6 +758,8 @@ var Monitor3D = {
     controls: null,
     leds: {},
     buttons: {},
+    /** The models, by name: monitor, tower, desk. */
+    parts: {},
 
     stage: function () {
         return document.getElementById("stage3d");
@@ -522,11 +786,12 @@ var Monitor3D = {
                 radius: Monitor3D.fitDistance(BEZEL_HW * 2 * 1.04, BEZEL_H * 1.04) + FRONT_Z - BODY_Z
             };
         }
+        // three-quarter view of the monitor with the tower next to it
         return {
-            target: new THREE.Vector3(0, -105, BODY_Z),
+            target: new THREE.Vector3(300, -70, BODY_Z - 80),
             theta: -0.44,
-            phi: 1.44,
-            radius: Monitor3D.fitDistance(1330, 1080) * 1.2
+            phi: 1.4,
+            radius: Monitor3D.fitDistance(2200, 1420) * 1.18
         };
     },
 
@@ -626,16 +891,17 @@ var Monitor3D = {
 
         // Key light from the upper right, like the reference picture
         var key = new THREE.DirectionalLight(0xfff4e6, 1.7);
-        key.position.set(700, 1700, 1000);
-        key.target.position.set(0, -200, BODY_Z);
+        // (the shadow has to reach from the top of the tower down to the floor under the desk)
+        key.target.position.set(300, -900, BODY_Z - 100);
+        key.position.copy(key.target.position).add(new THREE.Vector3(700, 1900, 1200).setLength(5200));
         key.castShadow = true;
-        key.shadow.mapSize.set(1024, 1024);
-        key.shadow.camera.left = -1200;
-        key.shadow.camera.right = 1200;
-        key.shadow.camera.top = 1200;
-        key.shadow.camera.bottom = -1200;
-        key.shadow.camera.near = 200;
-        key.shadow.camera.far = 4200;
+        key.shadow.mapSize.set(2048, 2048);
+        key.shadow.camera.left = -2900;
+        key.shadow.camera.right = 2900;
+        key.shadow.camera.top = 2900;
+        key.shadow.camera.bottom = -2900;
+        key.shadow.camera.near = 500;
+        key.shadow.camera.far = 10500;
         key.shadow.bias = -0.0006;
         key.shadow.normalBias = 4;
         key.shadow.radius = 9;
@@ -644,7 +910,12 @@ var Monitor3D = {
         fill.position.set(-900, 300, 700);
         scene.add(key, key.target, fill);
 
-        scene.add(buildMonitor(Monitor3D.leds, Monitor3D.buttons), buildScreen(), buildFloor());
+        var parts = Monitor3D.parts;
+        parts.monitor = buildMonitor(Monitor3D.leds, Monitor3D.buttons);
+        parts.monitor.name = "monitor";
+        parts.tower = buildTower();
+        parts.desk = buildDesk();
+        scene.add(parts.monitor, parts.tower, parts.desk, buildScreen(), buildFloor());
 
         var camera = new THREE.PerspectiveCamera(FOV, 1, 20, 20000);
         var controls = new OrbitControls(camera, stage);
@@ -653,7 +924,7 @@ var Monitor3D = {
         controls.dampingFactor = 0.09;
         controls.rotateSpeed = 0.75;
         controls.minDistance = 700;
-        controls.maxDistance = 5200;
+        controls.maxDistance = 7000; // far enough to take in the whole desk
         controls.minPolarAngle = 0.3;
         controls.maxPolarAngle = 1.62; // just below eye level, never under the floor
 

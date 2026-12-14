@@ -568,6 +568,43 @@ test("3D monitor: on desktop the real terminal sits on the screen of a WebGL mod
     ok(pose().theta < -0.2, "seen from the side");
 });
 
+test("3D monitor: one PC tower stands beside the monitor, both on an office desk", () => {
+    const M = w.Monitor3D;
+    const box = (part) => new M.THREE.Box3().setFromObject(part);
+    const monitor = box(M.parts.monitor), tower = box(M.parts.tower), desk = box(M.parts.desk);
+
+    let towers = 0;
+    M.scene.traverse((o) => { if (o.name === "tower") towers++; });
+    eq(towers, 1, "a single tower");
+
+    // side by side: a small gap, no overlap, fronts roughly level
+    const gap = tower.min.x - monitor.max.x;
+    ok(gap > 0 && gap < 300, "tower right next to the monitor, gap " + gap);
+    near(tower.max.z, monitor.max.z, 60, "tower front level with the monitor's");
+    ok(tower.max.y > monitor.max.y, "tower is taller than the monitor");
+
+    // both stand on the desk top, which reaches past them on every side
+    near(monitor.min.y, desk.max.y, 2, "monitor on the desk top");
+    near(tower.min.y, desk.max.y, 2, "tower on the desk top");
+    ok(desk.min.x < monitor.min.x && desk.max.x > tower.max.x, "desk is wider than both");
+    ok(desk.min.z < Math.min(monitor.min.z, tower.min.z) && desk.max.z > Math.max(monitor.max.z, tower.max.z), "desk is deeper than both");
+    ok(desk.max.y - desk.min.y > 1500, "the desk stands on legs");
+
+    // the tower never covers the terminal in the two named views: the near edge of
+    // its front is drawn to the right of the screen (the rest of it is further back)
+    const edge = [tower.min.y, tower.max.y].map((y) => new M.THREE.Vector3(tower.min.x, y, tower.max.z));
+    for (const view of ["free", "front"]) {
+        M.setView(view);
+        const left = Math.min(...edge.map((c) => M.toScreen(c).x));
+        const screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
+        ok(left > screen.right, view + ": tower (from x=" + left.toFixed(0) + ") is to the right of the screen (" + screen.right.toFixed(0) + ")");
+    }
+    M.setView("free");
+    const towerAt = M.toScreen(new M.THREE.Vector3((tower.min.x + tower.max.x) / 2, (tower.min.y + tower.max.y) / 2, tower.max.z));
+    const stage = w.document.getElementById("stage3d");
+    ok(towerAt.x > 0 && towerAt.x < stage.clientWidth && towerAt.y > 0 && towerAt.y < stage.clientHeight, "the starting view shows the tower too");
+});
+
 test("3D monitor: the floating menu's front view centres the monitor and shows it straight", () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
