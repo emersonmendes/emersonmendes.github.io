@@ -1773,6 +1773,130 @@ test("scenery: a double click on the shelves, the poster, the medal, the guitar 
     eq(M.controls.minDistance, M.poseOf("free").min, "a named view puts the limit back");
 });
 
+test("scenery: the shelves' books are a boxed set on the top board and programming books lower down, one showing its cover", async () => {
+    const M = w.Monitor3D;
+    const CM = 28; // (model units to the centimetre)
+    const shelf = M.parts.shelf, u = shelf.userData;
+    const books = u.books;
+    ok(books && books.isMesh && books.parent === shelf, "the books' prints are one mesh of the shelves");
+
+    // one picture for all of them
+    await waitFor(() => u.loaded, 5000, "the books' picture to load");
+    const picture = books.material.map.image;
+    ok(/\/books\.jpg$/.test(picture.src), "the picture is books.jpg: " + picture.src);
+    ok(picture.naturalWidth > 800 && picture.naturalHeight > 800, "big enough to read the spines: " + picture.naturalWidth + " x " + picture.naturalHeight);
+
+    // every print: where it is in the scene, and which piece of the picture it shows
+    const at = books.geometry.attributes.position, uv = books.geometry.attributes.uv;
+    eq(at.count, u.prints.length * 6, "a plane per print");
+    const prints = u.prints.map((p, i) => {
+        const corners = [];
+        for (let k = i * 6; k < i * 6 + 6; k++) corners.push({ u: uv.getX(k), v: uv.getY(k), at: books.localToWorld(vec(at.getX(k), at.getY(k), at.getZ(k))) });
+        const us = corners.map((c) => c.u), vs = corners.map((c) => c.v);
+        const cut = { u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs) };
+        const corner = (cu, cv) => corners.find((c) => c.u === cu && c.v === cv).at;
+        return {
+            name: p.name, w: p.w, h: p.h, cut,
+            at: shelf.localToWorld(p.at.clone()),
+            facing: p.facing,
+            tl: corner(cut.u0, cut.v1), tr: corner(cut.u1, cut.v1), bl: corner(cut.u0, cut.v0), br: corner(cut.u1, cut.v0)
+        };
+    });
+    const named = (name) => prints.filter((p) => p.name === name);
+    const one = (name) => {
+        eq(named(name).length, 1, "one " + name);
+        return named(name)[0];
+    };
+    prints.forEach((p) => {
+        ok(p.cut.u0 > 0 && p.cut.u1 < 1 && p.cut.v0 > 0 && p.cut.v1 < 1 && p.cut.u1 > p.cut.u0 && p.cut.v1 > p.cut.v0, p.name + ": a piece of the picture");
+        // upright and not mirrored: seen from where it faces, the picture's top is up and its right on the right
+        near(p.tl.distanceTo(p.tr), p.w, 0.01, p.name + ": as wide as its print");
+        near(p.tl.distanceTo(p.bl), p.h, 0.01, p.name + ": and as high");
+        ok(p.tl.y > p.bl.y + p.h * 0.99, p.name + ": upright");
+        const normal = p.tr.clone().sub(p.tl).cross(p.tl.clone().sub(p.bl)).normalize();
+        near(normal.dot(p.facing), 1, 1e-6, p.name + ": not mirrored");
+    });
+    prints.forEach((a, i) => prints.slice(i + 1).forEach((b) => {
+        if (a.name === b.name) return eq(a.cut, b.cut, a.name + ": the same piece both times");
+        ok(a.cut.u1 <= b.cut.u0 || b.cut.u1 <= a.cut.u0 || a.cut.v1 <= b.cut.v0 || b.cut.v1 <= a.cut.v0, a.name + " and " + b.name + " are different pieces");
+    }));
+    // (the pieces are what they should be: the Perl book's spine is light blue, the last one of the set dark red)
+    const canvas = document.createElement("canvas");
+    canvas.width = picture.naturalWidth;
+    canvas.height = picture.naturalHeight;
+    canvas.getContext("2d").drawImage(picture, 0, 0);
+    const px = (p, x, y) => [...canvas.getContext("2d").getImageData(
+        Math.floor(canvas.width * (p.cut.u0 + (p.cut.u1 - p.cut.u0) * x)), Math.floor(canvas.height * (1 - p.cut.v1 + (p.cut.v1 - p.cut.v0) * y)), 1, 1).data];
+    const blue = px(one("perl"), 0.5, 0.9), red = px(one("crows"), 0.08, 0.38), white = px(one("headfirst"), 0.5, 0.25);
+    ok(blue[2] > 150 && blue[2] > blue[0] + 80, "the Perl book's spine is blue: " + blue);
+    ok(red[0] > 80 && red[0] > red[1] + 40 && red[0] > red[2] + 40, "the set's last spine is red: " + red);
+    ok(white[0] > 200 && white[1] > 200 && white[2] > 200, "the cover that shows is white under its title: " + white);
+
+    // lower down: thirteen programming books in a row, spines to the front
+    const ROW = ["c", "cpp", "dylan", "java", "mler", "ml", "miranda", "perl", "python", "modula", "scheme", "squeak", "pi"];
+    const SET = ["thrones", "kings", "swords1", "swords2", "crows"];
+    eq(prints.map((p) => p.name).sort(), ROW.concat(SET, ["headfirst", "box", "box"]).sort(), "the prints");
+    const row = ROW.map(one), set = SET.map(one), facing = one("headfirst"), sides = named("box");
+    const box = boxOf(shelf);
+    const floorOf = (p) => p.at.y - p.h / 2;
+    const rowFloor = floorOf(row[0]);
+    row.concat([facing]).forEach((p, i, all) => {
+        near(floorOf(p), rowFloor, 0.01, p.name + ": stands on the same board as the others");
+        near(p.facing.z, 1, 1e-6, p.name + ": faces the front of the room");
+        ok(p.at.x - p.w / 2 > box.min.x && p.at.x + p.w / 2 < box.max.x, p.name + ": between the posts");
+        if (i) ok(p.at.x - p.w / 2 >= all[i - 1].at.x + all[i - 1].w / 2, p.name + ": right of " + all[i - 1].name);
+    });
+    row.forEach((p, i) => {
+        ok(p.h > 20 * CM && p.h < 25 * CM, p.name + ": as high as a book: " + p.h / CM);
+        ok(p.w > 1 * CM && p.w < 5 * CM, p.name + ": a spine's width: " + p.w / CM);
+        near(p.w / p.h, (p.cut.u1 - p.cut.u0) * picture.naturalWidth / ((p.cut.v1 - p.cut.v0) * picture.naturalHeight), 0.005, p.name + ": its print is not stretched");
+        if (i) ok(p.at.x - p.w / 2 - (row[i - 1].at.x + row[i - 1].w / 2) < 0.3 * CM, p.name + ": next to " + row[i - 1].name);
+    });
+    ok(new Set(row.map((p) => Math.round(p.h))).size > 6, "not all of one height");
+    // and the one that shows its cover
+    ok(facing.w > 18 * CM && facing.h > facing.w, "a whole cover: " + facing.w / CM + " x " + facing.h / CM);
+    near(facing.w / facing.h, 294 / 340, 0.02, "in the proportions of its picture");
+
+    // top board: the set in its slipcase
+    const setFloor = floorOf(set[0]);
+    ok(setFloor > rowFloor + 70 * CM, "two boards further up: " + (setFloor - rowFloor) / CM);
+    ok(set[0].at.y + set[0].h / 2 < box.max.y - 10 * CM, "under the top of the shelves");
+    set.forEach((p, i) => {
+        near(floorOf(p), setFloor, 0.01, p.name + ": on the same board");
+        near(p.h, set[0].h, 0.01, p.name + ": as high as the others of the set");
+        near(p.facing.z, 1, 1e-6, p.name + ": its spine faces the front of the room");
+        if (i) near(p.at.x - p.w / 2, set[i - 1].at.x + set[i - 1].w / 2, 0.1 * CM, p.name + ": against " + set[i - 1].name);
+    });
+    sides.sort((a, b) => a.at.x - b.at.x);
+    eq(sides.map((p) => Math.round(p.facing.x)), [-1, 1], "the slipcase has its cover on both sides, each facing out");
+    ok(sides[0].at.x < set[0].at.x - set[0].w / 2 && sides[0].at.x > set[0].at.x - set[0].w / 2 - 0.5 * CM, "the left one just outside the first book");
+    ok(sides[1].at.x > set[4].at.x + set[4].w / 2 && sides[1].at.x < set[4].at.x + set[4].w / 2 + 0.5 * CM, "the right one just outside the last");
+    sides.forEach((p) => {
+        ok(p.h > set[0].h && p.h < set[0].h + 1 * CM, "the slipcase is just higher than its books");
+        ok(p.at.z + p.w / 2 >= set[0].at.z, "and they stand inside it");
+        ok(floorOf(p) < setFloor && floorOf(p) > setFloor - 0.5 * CM, "on its bottom");
+    });
+
+    // seen from in front of the shelves: the prints are what is there
+    const ray = new M.THREE.Raycaster();
+    [facing, set[2], row[7], row[12]].forEach((p) => {
+        M.applyPose({ target: p.at, theta: 0.2, phi: 1.45, radius: 1500 });
+        M.markView("custom");
+        M.render();
+        ok(inWindow(M.toScreen(p.at)), p.name + ": in the window");
+        ray.set(M.camera.position, p.at.clone().sub(M.camera.position).normalize());
+        const first = ray.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0];
+        ok(first.object === books, p.name + ": its print is what is seen there");
+        near(first.point.distanceTo(p.at), 0, 1, p.name + ": at its middle");
+        eq(M.hitAt(M.toScreen(p.at).x, M.toScreen(p.at).y), { part: "shelf", code: null }, p.name + ": part of the shelves");
+    });
+    // the slipcase's right side, from the desk's side
+    M.applyPose({ target: sides[1].at, theta: 0.6, phi: 1.45, radius: 1500 });
+    M.render();
+    ray.set(M.camera.position, sides[1].at.clone().sub(M.camera.position).normalize());
+    ok(ray.intersectObjects([shelf], true)[0].object === books, "the set's cover is seen on the side of its slipcase");
+});
+
 // --------------------------------------------------------------- computer
 
 const pcPower = () => w.document.getElementById("pc-power");

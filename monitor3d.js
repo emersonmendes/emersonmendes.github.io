@@ -165,6 +165,33 @@ var SHELF_W = 104 * CM;
 var SHELF_D = 32 * CM;
 var SHELF_H = 172 * CM;
 var SHELF_BOARDS = [10 * CM, 55.5 * CM, 96 * CM, 137 * CM]; // top of each board, above the floor
+// The books on them: every spine and cover is a piece of one picture, SHELF_BOOKS
+// (SHELF_ATLAS px); SHELF_PRINTS = where each piece is in it: x, y, width, height
+var SHELF_BOOKS = "books.jpg";
+var SHELF_ATLAS = { w: 909, h: 1099 };
+var SHELF_PRINTS = {
+    c: [6, 6, 50, 645], cpp: [62, 6, 95, 636], dylan: [163, 6, 68, 640], java: [237, 6, 66, 642], mler: [309, 6, 35, 633],
+    ml: [350, 6, 44, 644], miranda: [400, 6, 68, 644], perl: [474, 6, 122, 640], python: [602, 6, 59, 637],
+    modula: [667, 6, 33, 636], scheme: [706, 6, 48, 636], squeak: [760, 6, 54, 632], pi: [820, 6, 83, 627],
+    thrones: [6, 657, 57, 436], kings: [69, 657, 48, 436], swords1: [123, 657, 48, 436], swords2: [177, 657, 49, 436],
+    crows: [232, 657, 46, 436], box: [284, 657, 240, 436], headfirst: [530, 657, 294, 340]
+};
+// Second board from the floor, from the left: the programming books, spines to the
+// front (piece of the picture, height in cm, colour of the covers), then SHELF_FACING,
+// the one that shows its cover to the room (cm)
+var SHELF_ROW = [
+    ["c", 23, 0xd3d2ca], ["cpp", 24.2, 0x23384a], ["dylan", 23.4, 0xd7d6cf], ["java", 23.8, 0xd6d4ca], ["mler", 20.6, 0xa5c4d6],
+    ["ml", 23, 0xe0ded9], ["miranda", 24, 0x1b1b1c], ["perl", 23.2, 0x299ebc], ["python", 23.4, 0xb03f9c],
+    ["modula", 21.6, 0x44a6a2], ["scheme", 22.8, 0xd8d8d5], ["squeak", 24.6, 0x2f7fb5], ["pi", 22.4, 0x26678d]
+];
+var SHELF_FACING = { name: "headfirst", w: 20.3, h: 23.5, t: 3.4, color: 0xf1f1ee };
+// Top board: a boxed set. The slipcase (its middle at `x`, a share of SHELF_W; `name` =
+// the picture on its two sides) and the paperbacks in it, each h × d cm: piece of the
+// picture, thickness in cm, colour of the covers
+var SHELF_SET = {
+    name: "box", x: 0.27, h: 17.8, d: 10.4, color: 0x0e0e10,
+    books: [["thrones", 3.7, 0xaf8f4a], ["kings", 3.1, 0x8e938c], ["swords1", 3.1, 0x8c9fa7], ["swords2", 3.2, 0x968797], ["crows", 3, 0x783727]]
+};
 var POSTER_X = 300;
 var POSTER_Y = GROUND_Y + 2460;         // its centre: the tower must not cover it seen from the front
 var POSTER_W = 60 * CM;                 // the print; the moulding goes around it
@@ -2705,7 +2732,8 @@ function penguinFigure() {
 
 /**
  * The shelves: black steel posts, wooden boards with a strip of warm light under the
- * upper ones, and on them books, a trailing plant, a penguin, a cage lamp, a small
+ * upper ones, and on them books (a boxed set on the top board, a row of programming
+ * books lower down: SHELF_BOOKS), a trailing plant, a penguin, a cage lamp, a small
  * plant and two storage boxes. Built from the floor up, x centred, z = 0 at the back.
  */
 function buildShelf() {
@@ -2755,31 +2783,109 @@ function buildShelf() {
         group.add(onWall, onBoard);
     });
 
-    /** A row of books standing on a board from x0 to x1, spines to the front. */
-    var books = function (x0, x1, y, palette) {
-        var x = x0;
-        while (true) {
-            var t = (2 + rand() * 2.6) * CM, h = (19 + rand() * 7) * CM, d = (14 + rand() * 4) * CM;
-            if (x + t > x1) break;
-            var color = palette[Math.floor(rand() * palette.length)];
-            var front = D - 4 * CM - rand() * 1.2 * CM;
-            var COVER = 7;
-            matte.push(
-                boxAt(COVER, h, d, x + COVER / 2, y + h / 2, front - d / 2, color),
-                boxAt(COVER, h, d, x + t - COVER / 2, y + h / 2, front - d / 2, color),
-                boxAt(t, h, COVER, x + t / 2, y + h / 2, front - COVER / 2, color),
-                boxAt(t - 2 * COVER, h - 16, d - 14, x + t / 2, y + h / 2, front - COVER - (d - 14) / 2, 0xe6dfcc)
-            );
-            // a band across the spine, where the title goes
-            if (rand() < 0.7) matte.push(boxAt(t * 0.8, (1 + rand() * 3) * CM, 2, x + t / 2, y + h * (0.55 + rand() * 0.3), front + 0.5, rand() < 0.5 ? 0xd9c48a : 0xefeadb));
-            x += t + 3;
-        }
-    };
+    // The books. All their spines and covers are one picture, SHELF_BOOKS, cut up by
+    // the places below; every piece of it is a plane just over the book's own side,
+    // and the planes are one mesh (`userData.books`), as a fused mesh has no texture.
     var board = function (i) {
         return SHELF_BOARDS[i];
     };
-    books(0.1 * W, 0.44 * W, board(3), [0x1b1b1e, 0xe2dccb, 0x3a3a3d, 0x8c2a22, 0xb7a078, 0x27272b]);
-    books(-0.45 * W, -0.1 * W, board(1), [0xc9a23c, 0xe2dccb, 0xa83a2a, 0x2f6f7a, 0x26354f, 0x6b6b68, 0x74803c, 0x8c2a22]);
+    var PAPER = 0xe6dfcc, BOARDS = 7, OVER = 0.6; // the pages; how thick a book's covers are; a print over its side
+    var FRONT = D - 4 * CM;                        // how far out the books stand
+    var prints = [], printed = [];
+    /** A piece of the picture on a w × h plane around (x, y, z), turned by `turn` around y (0 = facing the front). */
+    var print = function (name, w, h, x, y, z, turn) {
+        var cut = SHELF_PRINTS[name], INSET = 0.75;
+        var geo = new THREE.PlaneGeometry(w, h).toNonIndexed();
+        var uv = geo.attributes.uv;
+        for (var i = 0; i < uv.count; i++) {
+            uv.setXY(i,
+                (cut[0] + INSET + uv.getX(i) * (cut[2] - 2 * INSET)) / SHELF_ATLAS.w,
+                1 - (cut[1] + INSET + (1 - uv.getY(i)) * (cut[3] - 2 * INSET)) / SHELF_ATLAS.h);
+        }
+        prints.push(geo.rotateY(turn || 0).translate(x, y, z));
+        printed.push({ name: name, w: w, h: h, at: new V(x, y, z), facing: new V(0, 0, 1).applyAxisAngle(UP, turn || 0) });
+    };
+    /** A book standing on `y` with its spine to the front, from x on: covers, pages, and the print on its spine. */
+    var book = function (name, x, y, t, h, d, front, color) {
+        matte.push(
+            boxAt(BOARDS, h, d, x + BOARDS / 2, y + h / 2, front - d / 2, color),
+            boxAt(BOARDS, h, d, x + t - BOARDS / 2, y + h / 2, front - d / 2, color),
+            boxAt(t, h, BOARDS, x + t / 2, y + h / 2, front - BOARDS / 2, color),
+            boxAt(t - 2 * BOARDS, h - 16, d - 14, x + t / 2, y + h / 2, front - BOARDS - (d - 14) / 2, PAPER)
+        );
+        print(name, t, h, x + t / 2, y + h / 2, front + OVER);
+    };
+
+    // second board from the floor: the programming books, as thick as their spines are
+    // wide in the picture, and after them one that shows its cover to the room
+    var x = -0.39 * W;
+    SHELF_ROW.forEach(function (b) {
+        var cut = SHELF_PRINTS[b[0]];
+        var h = b[1] * CM, t = h * cut[2] / cut[3];
+        book(b[0], x, board(1), t, h, (15 + rand() * 4) * CM, FRONT - rand() * 1.2 * CM, b[2]);
+        x += t + 3;
+    });
+    var F = SHELF_FACING, fw = F.w * CM, fh = F.h * CM, ft = F.t * CM;
+    var fx = x + 1.6 * CM + fw / 2, fy = board(1) + fh / 2;
+    matte.push(
+        boxAt(fw, fh, BOARDS, fx, fy, FRONT - BOARDS / 2, F.color),
+        boxAt(fw, fh, BOARDS, fx, fy, FRONT - ft + BOARDS / 2, F.color),
+        boxAt(BOARDS, fh, ft, fx - fw / 2 + BOARDS / 2, fy, FRONT - ft / 2, F.color),
+        boxAt(fw - BOARDS - 14, fh - 16, ft - 2 * BOARDS, fx + BOARDS / 2 - 7, fy, FRONT - ft / 2, PAPER)
+    );
+    print(F.name, fw, fh, fx, fy, FRONT + OVER);
+
+    // top board: the boxed set, five paperbacks in their slipcase, which is open to the
+    // front (the spines) and has the set's cover on both its sides
+    var S = SHELF_SET, WALL = 0.25 * CM;
+    var sh = S.h * CM, sd = S.d * CM;
+    var inner = S.books.reduce(function (sum, b) {
+        return sum + b[1] * CM;
+    }, 0);
+    var sw = inner + 2 * WALL, sx = S.x * W, sy = board(3);
+    var caseH = sh + 2 * WALL, caseD = sd + WALL + 0.3 * CM;        // the books stand a little inside it
+    var caseZ = FRONT - caseD / 2;
+    [-1, 1].forEach(function (side) {
+        matte.push(boxAt(WALL, caseH, caseD, sx + side * (sw - WALL) / 2, sy + caseH / 2, caseZ, S.color));
+        print(S.name, caseD, caseH, sx + side * (sw / 2 + OVER), sy + caseH / 2, caseZ, side * Math.PI / 2);
+    });
+    matte.push(
+        boxAt(sw, WALL, caseD, sx, sy + WALL / 2, caseZ, S.color),
+        boxAt(sw, WALL, caseD, sx, sy + caseH - WALL / 2, caseZ, S.color),
+        boxAt(sw, caseH, WALL, sx, sy + caseH / 2, FRONT - caseD + WALL / 2, S.color)
+    );
+    x = sx - inner / 2;
+    S.books.forEach(function (b) {
+        var t = b[1] * CM;
+        book(b[0], x, sy + WALL, t - 1, sh, sd, FRONT - 0.3 * CM, b[2]);
+        x += t;
+    });
+
+    var bookMaterial = new THREE.MeshStandardMaterial({ color: 0x77736b, roughness: 0.62 });
+    var uvs = new Float32Array(prints.length * 12), places = new Float32Array(prints.length * 18), normals = new Float32Array(prints.length * 18);
+    prints.forEach(function (g, i) {
+        places.set(g.attributes.position.array, i * 18);
+        normals.set(g.attributes.normal.array, i * 18);
+        uvs.set(g.attributes.uv.array, i * 12);
+    });
+    var printGeo = new THREE.BufferGeometry();
+    printGeo.setAttribute("position", new THREE.BufferAttribute(places, 3));
+    printGeo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    printGeo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    var bookPrints = new THREE.Mesh(printGeo, bookMaterial);
+    bookPrints.receiveShadow = true;
+    group.add(bookPrints);
+    group.userData.books = bookPrints;
+    group.userData.prints = printed;
+    new THREE.TextureLoader().load(SHELF_BOOKS, function (tex) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        bookMaterial.map = tex;
+        bookMaterial.color.setHex(0xffffff);
+        bookMaterial.needsUpdate = true;
+        group.userData.loaded = true;
+        Monitor3D.requestRender();
+    });
 
     // two storage boxes with their lids on the bottom board
     [[-0.22 * W, 40 * CM], [0.24 * W, 36 * CM]].forEach(function (b) {
