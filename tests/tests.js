@@ -530,7 +530,12 @@ test("switching language while the monitor is off keeps it off; next boot uses i
 // ------------------------------------------------------------- 3D monitor
 
 const near = (a, b, tol, msg) => ok(Math.abs(a - b) <= tol, (msg || "value") + ": expected ~" + b + ", got " + a);
-const pressed = () => [...w.document.querySelectorAll("#view-menu .view-btn")].map((b) => b.getAttribute("data-view") + "=" + b.getAttribute("aria-pressed"));
+/** Views of the floating menu, in its order, and the ones whose button is pressed. */
+const menuViews = () => [...w.document.querySelectorAll("#view-menu .view-btn")].map((b) => b.getAttribute("data-view"));
+const pressed = () => [...w.document.querySelectorAll("#view-menu .view-btn")].filter((b) => {
+    eq(b.classList.contains("is-active"), b.getAttribute("aria-pressed") === "true", "looks pressed when it is");
+    return b.getAttribute("aria-pressed") === "true";
+}).map((b) => b.getAttribute("data-view"));
 /** Element under the point where a part of the 3D model is drawn. */
 const elementAt = (part) => {
     const p = w.Monitor3D.toScreen(part);
@@ -564,8 +569,29 @@ test("3D monitor: on desktop the real terminal sits on the screen of a WebGL mod
 
     // the same terminal as ever
     eq(run("pwd"), ["/home/emerson"]);
-    eq(M.view, "free", "starts in the three-quarter view");
+    eq(M.view, "free", "the tests run in the three-quarter view");
     ok(pose().theta < -0.2, "seen from the side");
+});
+
+test("3D monitor: the page starts in the front view, with the monitor centred and straight", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const screen = w.document.querySelector(".crt-screen");
+    // (the harness moves the camera before each test: `start` is how the page loaded)
+    eq(start.view, "front");
+    eq(start.pressed, ["front"], "its button of the menu is the one down");
+    const front = M.poseOf("front");
+    near(start.pose.theta, 0, 1e-6, "no rotation");
+    near(start.pose.phi, Math.PI / 2, 1e-6, "eye level");
+    near(start.pose.radius, front.radius, 1e-3, "fitted to the window");
+    near(start.pose.target.distanceTo(front.target), 0, 1e-6, "looking at the monitor");
+
+    // and that is the monitor in the middle of the window, undistorted
+    M.setView(start.view);
+    const r = screen.getBoundingClientRect();
+    near(r.left + r.width / 2, stage.clientWidth / 2, 1, "horizontally centred");
+    near(r.width / r.height, 800 / 600, 0.005, "screen is an undistorted 4:3 rectangle");
+    ok(r.top > 0 && r.bottom < stage.clientHeight, "the whole screen is inside the window");
 });
 
 test("3D monitor: one PC tower stands beside the monitor, both on an office desk", () => {
@@ -602,7 +628,7 @@ test("3D monitor: one PC tower stands beside the monitor, both on an office desk
     M.setView("free");
     const towerAt = M.toScreen(new M.THREE.Vector3((tower.min.x + tower.max.x) / 2, (tower.min.y + tower.max.y) / 2, tower.max.z));
     const stage = w.document.getElementById("stage3d");
-    ok(towerAt.x > 0 && towerAt.x < stage.clientWidth && towerAt.y > 0 && towerAt.y < stage.clientHeight, "the starting view shows the tower too");
+    ok(towerAt.x > 0 && towerAt.x < stage.clientWidth && towerAt.y > 0 && towerAt.y < stage.clientHeight, "the three-quarter view shows the tower too");
 });
 
 test("3D monitor: a picture frame with the photo stands on the desk, right of the tower", async () => {
@@ -646,7 +672,7 @@ test("3D monitor: a picture frame with the photo stands on the desk, right of th
         const screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
         ok(left > screen.right, view + ": frame (from x=" + left.toFixed(0) + ") is to the right of the screen (" + screen.right.toFixed(0) + ")");
     }
-    // the starting view shows the whole photo: inside the window, with nothing but the frame's own glass in front
+    // the three-quarter view shows the whole photo: inside the window, with nothing but the frame's own glass in front
     M.setView("free");
     for (const corner of corners) {
         const pt = M.toScreen(corner);
@@ -663,12 +689,13 @@ test("3D monitor: the floating menu's front view centres the monitor and shows i
     const stage = w.document.getElementById("stage3d");
     const screen = w.document.querySelector(".crt-screen");
     const tilted = screen.getBoundingClientRect();
-    eq(pressed(), ["front=false", "free=true"]);
+    eq(menuViews(), ["front", "keyboard", "tower", "frame", "free"]);
+    eq(pressed(), ["free"]);
     ok(!stage.contains(w.document.getElementById("view-menu")), "menu is outside the monitor");
 
     w.document.getElementById("view-front").click();
     eq(M.view, "front");
-    eq(pressed(), ["front=true", "free=false"]);
+    eq(pressed(), ["front"]);
     const p = pose();
     near(p.theta, 0, 1e-6, "no rotation");
     near(p.phi, Math.PI / 2, 1e-6, "eye level");
@@ -687,10 +714,10 @@ test("3D monitor: the floating menu's front view centres the monitor and shows i
 
     w.document.getElementById("view-free").click();
     eq(M.view, "free");
-    eq(pressed(), ["front=false", "free=true"]);
+    eq(pressed(), ["free"]);
     const free = M.poseOf("free");
-    near(pose().theta, free.theta, 1e-6, "back to the starting angle");
-    near(pose().radius, free.radius, 1e-3, "back to the starting distance");
+    near(pose().theta, free.theta, 1e-6, "back to the three-quarter angle");
+    near(pose().radius, free.radius, 1e-3, "back to the three-quarter distance");
 });
 
 test("3D monitor: view changes ease the camera to the target", () => {
@@ -712,6 +739,244 @@ test("3D monitor: view changes ease the camera to the target", () => {
     }
 });
 
+/** The eight corners of a box, given two opposite ones. */
+const boxCorners = (min, max) => [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new w.Monitor3D.THREE.Vector3(x, y, z))));
+/**
+ * The models that have a view of their own: `shown` is what the view is about, and
+ * `corners()` the points of the scene that have to fit in the window in it.
+ */
+const zoomItems = () => {
+    const M = w.Monitor3D;
+    M.scene.updateMatrixWorld();
+    const around = (object) => () => {
+        const b = new M.THREE.Box3().setFromObject(object);
+        return boxCorners(b.min, b.max);
+    };
+    const deck = M.parts.keyboard.userData.deck; // (the keyboard's cable goes on to the tower)
+    const frame = M.parts.frame;
+    return [
+        { view: "keyboard", part: M.parts.keyboard, shown: deck, corners: around(deck) },
+        { view: "tower", part: M.parts.tower, shown: M.parts.tower, corners: around(M.parts.tower) },
+        // the frame is turned and leans: its own corners, not those of a box around it (and not the easel behind)
+        { view: "frame", part: frame, shown: frame, corners: () => {
+            const body = frame.userData.photo.parent, size = frame.userData.size;
+            return boxCorners({ x: -size.w / 2, y: 0, z: 0 }, { x: size.w / 2, y: size.h, z: 30 }).map((c) => body.localToWorld(c));
+        } },
+    ];
+};
+/** Where points of the scene are drawn, as the rectangle of the page around them. */
+const drawnBox = (points) => {
+    const pts = points.map((pt) => w.Monitor3D.toScreen(pt));
+    const xs = pts.map((pt) => pt.x), ys = pts.map((pt) => pt.y);
+    return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+};
+/** Name of the model the camera sees first when it looks at a point of the scene. */
+const firstSeen = (point) => {
+    const M = w.Monitor3D;
+    const ray = new M.THREE.Raycaster();
+    ray.set(M.camera.position, point.clone().sub(M.camera.position).normalize());
+    let first = ray.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0].object;
+    while (first.parent && first.parent !== M.scene) first = first.parent;
+    return first.name;
+};
+const dblclickAt = (pt) => {
+    const el = w.document.elementFromPoint(pt.x, pt.y);
+    ok(el, "point outside the window: " + JSON.stringify(pt));
+    el.dispatchEvent(new w.MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0, clientX: pt.x, clientY: pt.y }));
+};
+
+test("3D monitor: the menu zooms in on the keyboard, the tower and the picture frame", async () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    await waitFor(() => M.parts.frame.userData.loaded, 5000, "the photo to load");
+    const size = (r) => Math.max(r.right - r.left, r.bottom - r.top);
+    const check = (item, where) => {
+        const r = drawnBox(item.corners());
+        ok(r.left > 0 && r.right < stage.clientWidth && r.top > 0 && r.bottom < stage.clientHeight,
+            item.view + where + ": all of it is in the window: " + JSON.stringify(r));
+        ok(size(r) > 0.6 * Math.min(stage.clientWidth, stage.clientHeight), item.view + where + ": it fills the window: " + size(r));
+        const box = new M.THREE.Box3().setFromObject(item.shown);
+        ok(box.containsPoint(pose().target), item.view + where + ": the camera turns around it");
+        eq(firstSeen(pose().target), item.view === "frame" ? "frame" : item.part.name, item.view + where + ": nothing stands in front of it");
+    };
+
+    for (const item of zoomItems()) {
+        M.setView("free");
+        const centre = new M.THREE.Box3().setFromObject(item.shown).getCenter(new M.THREE.Vector3());
+        const before = M.camera.position.distanceTo(centre);
+        w.document.getElementById("view-" + item.view).click();
+        eq(M.view, item.view);
+        eq(pressed(), [item.view]);
+        check(item, "");
+        const after = M.camera.position.distanceTo(centre);
+        ok(after < before, item.view + ": nearer to it than in the three-quarter view: " + after + " vs " + before);
+        ok(w.document.activeElement !== w.document.getElementById("view-" + item.view), "button does not keep focus");
+    }
+    // the photo is looked at straight on, the keys from above
+    M.setView("frame");
+    const facing = M.parts.frame.userData.photo.getWorldDirection(new M.THREE.Vector3());
+    const toCamera = M.camera.position.clone().sub(pose().target).normalize();
+    near(facing.dot(toCamera), 1, 1e-6, "camera right in front of the photo");
+    M.setView("keyboard");
+    ok(pose().phi < 1 && Math.abs(pose().theta) < 1e-6, "keyboard seen from the typist's side, from above");
+    click("KeyL", "KeyS");
+    eq(line(), "ls|", "its keys still type from up close");
+    clearLine();
+
+    // a named view is framed to the window: still whole in a narrower one
+    try {
+        for (const item of zoomItems()) {
+            M.setView(item.view);
+            await setViewport(800);
+            eq(M.view, item.view);
+            check(item, " (narrow window)");
+            await setViewport(1000);
+        }
+    } finally {
+        await setViewport(1000);
+    }
+
+    w.document.getElementById("view-free").click();
+    const free = M.poseOf("free");
+    near(pose().target.distanceTo(free.target), 0, 1e-6, "the three-quarter view looks at the monitor again");
+    near(pose().radius, free.radius, 1e-3, "from the three-quarter distance");
+});
+
+test("3D monitor: zoomed in on an item, the wheel and the drag stay on it", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const free = M.poseOf("free");
+    for (const item of zoomItems()) {
+        M.setView(item.view);
+        const start = pose();
+        const target = start.target.clone();
+        ok(M.poseOf(item.view).min < start.radius, item.view + ": room to zoom in further");
+        for (let i = 0; i < 80; i++) wheel(stage, -100);
+        near(pose().radius, M.poseOf(item.view).min, 1e-3, item.view + ": stops at its own closest distance");
+        eq(M.view, "custom");
+        near(pose().target.distanceTo(target), 0, 1e-6, item.view + ": zooming keeps looking at it");
+        const drawn = drawnBox(item.corners());
+        ok(drawn.right - drawn.left > stage.clientWidth || drawn.bottom - drawn.top > stage.clientHeight, item.view + ": closer than the window can show whole");
+        // as close as it gets, the camera is still outside the item, whichever side it is on
+        const box = new M.THREE.Box3().setFromObject(item.shown);
+        const closest = pose();
+        for (let theta = -Math.PI; theta < Math.PI; theta += Math.PI / 8) {
+            for (const phi of [M.controls.minPolarAngle, 0.8, 1.2, M.controls.maxPolarAngle]) {
+                M.applyPose({ target, theta, phi, radius: closest.radius });
+                ok(!box.containsPoint(M.camera.position), item.view + ": the camera stays out of it (theta " + theta.toFixed(2) + ", phi " + phi + ")");
+            }
+        }
+        M.applyPose(closest);
+        M.render();
+
+        drag(stage, 150, 0);
+        ok(Math.abs(pose().theta - start.theta) > 0.05, item.view + ": dragging turns the camera");
+        near(pose().target.distanceTo(target), 0, 1e-6, item.view + ": around the item");
+    }
+    // back at the monitor the camera may not come that close
+    M.setView("free");
+    eq(M.controls.minDistance, free.min);
+    ok(M.poseOf("frame").min < free.min && M.poseOf("keyboard").min < free.min, "small items let the camera closer than the monitor does");
+    for (let i = 0; i < 80; i++) wheel(stage, -100);
+    near(pose().radius, free.min, 1e-3, "the monitor's closest distance");
+});
+
+test("3D monitor: an eased move between views only tightens the zoom limit on arrival", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const frame = M.poseOf("frame"), free = M.poseOf("free");
+    M.setView("frame");
+    for (let i = 0; i < 80; i++) wheel(stage, -100);
+    near(pose().radius, frame.min, 1e-3, "as close to the photo as it gets");
+    M.animate = true;
+    try {
+        M.setView("free");
+        M.stepTween(M.tween.start + 1);
+        M.render();
+        ok(pose().radius < free.min, "still closer than the monitor allows, without a jump: " + pose().radius);
+        M.stepTween(M.tween.start + M.MOVE_MS + 1);
+        M.render();
+        ok(!M.tween, "move finished");
+        eq(M.controls.minDistance, free.min, "the three-quarter view's limit");
+        near(pose().radius, free.radius, 1e-3, "at the three-quarter distance");
+
+        // and the other way: the limit loosens as soon as the move starts
+        M.setView("frame");
+        M.stepTween(M.tween.start + M.MOVE_MS + 1);
+        M.render();
+        eq(M.controls.minDistance, frame.min);
+        near(pose().radius, frame.radius, 1e-3, "at the photo");
+    } finally {
+        M.tween = null;
+        M.animate = false;
+    }
+});
+
+test("3D monitor: a double click on an item zooms in on it", async () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const K = w.Keyboard;
+    await waitFor(() => M.parts.frame.userData.loaded, 5000, "the photo to load");
+    M.scene.updateMatrixWorld();
+    const box = (part) => new M.THREE.Box3().setFromObject(part);
+    const tower = box(M.parts.tower), monitor = box(M.parts.monitor), desk = box(M.parts.desk);
+    // a point of each model, away from its buttons and keys
+    const points = {
+        frame: () => M.parts.frame.userData.photo.getWorldPosition(new V()),
+        tower: () => new V((tower.min.x + tower.max.x) / 2, tower.min.y + 520, tower.max.z),
+        monitor: () => new V(0, monitor.max.y - 35, 38),
+        // the strip of the case behind the keys, where its brand is
+        keyboard: () => M.parts.keyboard.userData.deck.localToWorld(new V(0, K.ROWS * K.UNIT / 2 + 25, 15)),
+    };
+    const views = { frame: "frame", tower: "tower", monitor: "front", keyboard: "keyboard" };
+    for (const part of Object.keys(points)) {
+        M.setView("free");
+        const pt = M.toScreen(points[part]());
+        eq(M.hitAt(pt.x, pt.y), { part, code: null }, part + " is what is drawn there");
+        dblclickAt(pt);
+        eq(M.view, views[part], "double click on the " + part);
+        eq(pressed(), [views[part]]);
+        near(pose().radius, M.poseOf(views[part]).radius, 1e-3, part + ": at its view's distance");
+    }
+    // from one item straight to the next: the frame is in sight in the tower's view
+    M.setView("tower");
+    const beside = M.toScreen(points.frame());
+    eq(M.hitAt(beside.x, beside.y).part, "frame");
+    dblclickAt(beside);
+    eq(M.view, "frame", "from the tower to the frame");
+
+    // not where a double click is two clicks, or selects text, or hits nothing with a view
+    M.setView("free");
+    const key = keyPoint("KeyG");
+    eq(M.hitAt(key.x, key.y), { part: "keyboard", code: "KeyG" });
+    dblclickAt(key);
+    eq(M.view, "free", "a key typed twice does not move the camera");
+    for (const el of [w.document.getElementById("crt-content"), w.document.getElementById("power-btn"), w.document.getElementById("pc-reset")]) {
+        const r = el.getBoundingClientRect();
+        const pt = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        ok(el.contains(w.document.elementFromPoint(pt.x, pt.y)), "the element is what is there");
+        dblclickAt(pt);
+        eq(M.view, "free", "double click on " + (el.id || el.className) + " is left alone");
+    }
+    ok(w.Power.isOn && w.Terminal.isActive, "nothing was switched");
+    // (the desk top between the keyboard and the tower)
+    const top = M.toScreen(new V((K.COLS * K.UNIT / 2 + tower.max.x) / 2, desk.max.y, M.parts.keyboard.position.z));
+    eq(M.hitAt(top.x, top.y), { part: "desk", code: null });
+    dblclickAt(top);
+    eq(M.view, "free", "the desk has no view of its own");
+    eq(M.hitAt(3, 3), null, "nothing of the scene in the corner of the window");
+    dblclickAt({ x: 3, y: 3 });
+    eq(M.view, "free");
+
+    // no scene, nothing to hit
+    await setViewport(400);
+    try {
+        eq(M.hitAt(key.x, key.y), null, "no models without the 3D scene");
+    } finally {
+        await setViewport(1000);
+    }
+});
+
 test("3D monitor: the mouse wheel zooms, within limits", () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
@@ -722,7 +987,7 @@ test("3D monitor: the mouse wheel zooms, within limits", () => {
     const closer = pose().radius;
     ok(closer < start, "wheel up zooms in: " + closer + " < " + start);
     eq(M.view, "custom");
-    eq(pressed(), ["front=false", "free=false"], "no named view once the camera was moved");
+    eq(pressed(), [], "no named view once the camera was moved");
     ok(w.document.getElementById("view-hint").classList.contains("is-hidden"), "hint goes away after the first move");
 
     wheel(stage, 100);
@@ -809,17 +1074,27 @@ test("3D monitor: the model's power button and language keys are the real button
 
 test("3D monitor: view menu and hint are translated", async () => {
     const front = w.document.getElementById("view-front");
+    /** Title of the buttons of the three items, which is also their label. */
+    const titles = () => ["keyboard", "tower", "frame"].map((view) => {
+        const b = w.document.getElementById("view-" + view);
+        eq(b.getAttribute("aria-label"), b.title);
+        return b.title;
+    });
     eq(front.title, "Front view (centered)");
+    eq(titles(), ["Zoom in on the keyboard", "Zoom in on the computer", "Zoom in on the picture frame"]);
+    eq(w.document.getElementById("view-hint").textContent, "Drag to rotate · Scroll to zoom · Double-click an item to zoom in on it");
     try {
         await switchLang("pt");
         eq(front.title, "Vista frontal (centralizar)");
         eq(front.getAttribute("aria-label"), "Vista frontal (centralizar)");
         eq(w.document.getElementById("view-free").title, "Vista 3D");
+        eq(titles(), ["Aproximar do teclado", "Aproximar do computador", "Aproximar do porta-retrato"]);
         eq(w.document.getElementById("view-menu").getAttribute("aria-label"), "Vista do monitor");
-        eq(w.document.getElementById("view-hint").textContent, "Arraste para girar · Role para dar zoom");
+        eq(w.document.getElementById("view-hint").textContent, "Arraste para girar · Role para dar zoom · Clique duas vezes em um item para aproximar");
         await switchLang("es");
         eq(front.title, "Vista frontal (centrar)");
-        eq(w.document.getElementById("view-hint").textContent, "Arrastra para girar · Desplaza para hacer zoom");
+        eq(titles(), ["Acercar al teclado", "Acercar al ordenador", "Acercar al portarretratos"]);
+        eq(w.document.getElementById("view-hint").textContent, "Arrastra para girar · Desplaza para hacer zoom · Haz doble clic en un objeto para acercarlo");
     } finally {
         await switchLang("en");
     }
@@ -1113,7 +1388,7 @@ test("keyboard: a 101-key keyboard in the monitor's beige lies on the desk, in f
     for (const code of ["KeyA", "Digit1", "Enter", "ArrowUp", "Numpad7", "NumpadAdd"]) ok(ink(code) > 50, code + " has its legend: " + ink(code));
     eq(ink("Space"), 0, "nothing on the space bar");
 
-    // the starting view shows all of it, and each key is hit where it is drawn
+    // the three-quarter view shows all of it, and each key is hit where it is drawn
     const stage = w.document.getElementById("stage3d");
     for (const k of w.Keyboard.keys) {
         const pt = keyPoint(k.code);

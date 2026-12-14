@@ -62,7 +62,7 @@ var DESK_TOP = 70;
 var FLOOR_Y = GROUND_Y - DESK_H;
 
 // Picture frame on the desk, right of the tower and turned towards whoever sits at it.
-// Further back (or closer to the tower) and the tower hides it in the starting view
+// Further back (or closer to the tower) and the tower hides it in the three-quarter view
 var FRAME_X = 1440;
 var FRAME_Z = 0;
 var FRAME_TURN = -0.6;                  // towards the middle of the desk
@@ -120,6 +120,9 @@ var LED_AMBER = 0xffa000;
 var LED_OFF = 0x6f726a;
 
 var FOV = 35;
+var MIN_DISTANCE = 700;  // closest the camera gets to the monitor's centre
+/** Double-click on a model → the view that zooms in on it. */
+var PART_VIEW = { monitor: "front", keyboard: "keyboard", tower: "tower", frame: "frame" };
 var CORNER_SEGMENTS = 8;
 
 // ------------------------------------------------------------------ geometry
@@ -1271,8 +1274,12 @@ var Monitor3D = {
     enabled: false,
     /** Animate camera moves; off with prefers-reduced-motion (and in the tests). */
     animate: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches),
-    /** "free" (the starting three-quarter view), "front", or "custom" once the user moved the camera. */
-    view: "free",
+    /**
+     * "front" (the monitor alone, centred and straight: how the page starts), "free" (the
+     * three-quarter view of the whole desk), one of the other items up close ("keyboard",
+     * "tower", "frame"), or "custom" once the user moved the camera.
+     */
+    view: "front",
     MOVE_MS: 800,
     THREE: THREE,
     camera: null,
@@ -1306,15 +1313,74 @@ var Monitor3D = {
         return Math.max(h / 2 / t, w / 2 / (t * Monitor3D.camera.aspect));
     },
 
-    /** Camera poses: orbit centre plus spherical coordinates around it (theta 0 = straight ahead). */
+    /** How far a model reaches from a point: the distance to the furthest corner of its bounding box. */
+    reach: function (object, from) {
+        Monitor3D.scene.updateMatrixWorld();
+        var b = new THREE.Box3().setFromObject(object);
+        var far = new THREE.Vector3(
+            Math.max(from.x - b.min.x, b.max.x - from.x),
+            Math.max(from.y - b.min.y, b.max.y - from.y),
+            Math.max(from.z - b.min.z, b.max.z - from.z)
+        );
+        return far.length();
+    },
+
+    /**
+     * Camera poses: orbit centre plus spherical coordinates around it (theta 0 = straight
+     * ahead), and `min`, how close the wheel may then bring the camera to that centre.
+     * The views of an item orbit the item itself, so zooming and turning stay on it;
+     * `min` keeps the camera out of it, whichever side it is on.
+     */
     poseOf: function (view) {
+        var parts = Monitor3D.parts;
+        var target;
+        var CLEAR = 30; // between the camera and the item, at the closest
         if (view === "front") {
             var centerY = (BEZEL_TOP + BEZEL_BOTTOM) / 2;
             return {
                 target: new THREE.Vector3(0, centerY, BODY_Z),
                 theta: 0,
                 phi: Math.PI / 2,
-                radius: Monitor3D.fitDistance(BEZEL_HW * 2 * 1.04, BEZEL_H * 1.04) + FRONT_Z - BODY_Z
+                radius: Monitor3D.fitDistance(BEZEL_HW * 2 * 1.04, BEZEL_H * 1.04) + FRONT_Z - BODY_Z,
+                min: MIN_DISTANCE
+            };
+        }
+        if (view === "keyboard") {
+            // from the typist's side and above, so that the legends read
+            var K = window.Keyboard;
+            var kw = K.COLS * K.UNIT + 2 * KB_MARGIN.side;
+            var kd = K.ROWS * K.UNIT + KB_MARGIN.front + KB_MARGIN.back;
+            var deck = parts.keyboard.userData.deck; // (the keyboard without its cable)
+            target = deck.getWorldPosition(new THREE.Vector3());
+            return {
+                target: target,
+                theta: 0,
+                phi: 0.72,
+                radius: Monitor3D.fitDistance(kw * 1.18, kd * 1.4),
+                min: Monitor3D.reach(deck, target) + CLEAR
+            };
+        }
+        if (view === "tower") {
+            // its front, a little from the monitor's side and from above
+            target = new THREE.Vector3(TOWER_X, GROUND_Y + TOWER_H / 2, TOWER_Z - TOWER_D / 2);
+            return {
+                target: target,
+                theta: -0.2,
+                phi: 1.45,
+                radius: Monitor3D.fitDistance(TOWER_W * 1.6, TOWER_H * 1.22) + TOWER_D / 2,
+                min: Monitor3D.reach(parts.tower, target) + CLEAR
+            };
+        }
+        if (view === "frame") {
+            // straight at the photo: the frame is turned and leans back
+            var size = parts.frame.userData.size;
+            target = parts.frame.userData.photo.getWorldPosition(new THREE.Vector3());
+            return {
+                target: target,
+                theta: FRAME_TURN,
+                phi: Math.PI / 2 - FRAME_LEAN,
+                radius: Monitor3D.fitDistance(size.w * 1.2, size.h * 1.2),
+                min: Monitor3D.reach(parts.frame, target) + CLEAR
             };
         }
         // three-quarter view, a little from above, of the monitor with the keyboard in
@@ -1325,7 +1391,8 @@ var Monitor3D = {
             target: new THREE.Vector3(420, -330, BODY_Z + 50),
             theta: -0.44,
             phi: 1.28,
-            radius: Monitor3D.fitDistance(2600, 1850) * 0.91
+            radius: Monitor3D.fitDistance(2600, 1850) * 0.91,
+            min: MIN_DISTANCE
         };
     },
 
@@ -1335,6 +1402,7 @@ var Monitor3D = {
     },
 
     applyPose: function (p) {
+        if (p.min) Monitor3D.controls.minDistance = p.min;
         Monitor3D.controls.target.copy(p.target);
         Monitor3D.camera.position.setFromSphericalCoords(p.radius, p.phi, p.theta).add(p.target);
         Monitor3D.camera.lookAt(p.target);
@@ -1350,7 +1418,7 @@ var Monitor3D = {
         }
     },
 
-    /** Moves the camera to a named view ("front" or "free"); animated unless told otherwise. */
+    /** Moves the camera to a named view (see poseOf); animated unless told otherwise. */
     setView: function (view, animated) {
         if (!Monitor3D.enabled) return;
         var c = Monitor3D.controls;
@@ -1369,6 +1437,8 @@ var Monitor3D = {
             return;
         }
         var from = Monitor3D.pose();
+        // (on the way, the stricter of the two limits could hold the camera back)
+        c.minDistance = Math.min(c.minDistance, to.min);
         // go round the short way
         to.theta = from.theta + (((to.theta - from.theta + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
         Monitor3D.tween = { from: from, to: to, start: performance.now() };
@@ -1383,7 +1453,8 @@ var Monitor3D = {
             target: tw.from.target.clone().lerp(tw.to.target, k),
             theta: tw.from.theta + (tw.to.theta - tw.from.theta) * k,
             phi: tw.from.phi + (tw.to.phi - tw.from.phi) * k,
-            radius: tw.from.radius + (tw.to.radius - tw.from.radius) * k
+            radius: tw.from.radius + (tw.to.radius - tw.from.radius) * k,
+            min: t >= 1 ? tw.to.min : null
         });
         if (t >= 1) Monitor3D.tween = null;
         Monitor3D.needsRender = true;
@@ -1399,10 +1470,11 @@ var Monitor3D = {
     },
 
     /**
-     * Code of the key of the keyboard that is drawn at a point of the page, or null:
-     * also where something else of the scene stands in front of it.
+     * What the scene draws at a point of the page: { part, code } with the name of the
+     * model in front there ("monitor", "keyboard"...) and, on a key of the keyboard,
+     * the key's code. Null where there is none (the floor, the background).
      */
-    keyAt: function (clientX, clientY) {
+    hitAt: function (clientX, clientY) {
         if (!Monitor3D.enabled) return null;
         var r = Monitor3D.stage().getBoundingClientRect();
         var point = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2);
@@ -1412,7 +1484,19 @@ var Monitor3D = {
         var solids = [Monitor3D.screenMesh];
         for (var name in Monitor3D.parts) solids.push(Monitor3D.parts[name]);
         var hit = Monitor3D.raycaster.intersectObjects(solids, true)[0];
-        return (hit && hit.object.userData.code) || null;
+        if (!hit) return null;
+        var top = hit.object;
+        while (top.parent && top.parent !== Monitor3D.scene) top = top.parent;
+        return { part: top === Monitor3D.screenMesh ? "monitor" : top.name, code: hit.object.userData.code || null };
+    },
+
+    /**
+     * Code of the key of the keyboard that is drawn at a point of the page, or null:
+     * also where something else of the scene stands in front of it.
+     */
+    keyAt: function (clientX, clientY) {
+        var hit = Monitor3D.hitAt(clientX, clientY);
+        return hit ? hit.code : null;
     },
 
     /** The keys and lock LEDs of the keyboard follow Keyboard (index.js). */
@@ -1498,7 +1582,7 @@ var Monitor3D = {
         controls.enableDamping = true;
         controls.dampingFactor = 0.09;
         controls.rotateSpeed = 0.75;
-        controls.minDistance = 700;
+        controls.minDistance = MIN_DISTANCE; // each view sets its own (poseOf)
         controls.maxDistance = 7000; // far enough to take in the whole desk
         controls.minPolarAngle = 0.3;
         controls.maxPolarAngle = 1.62; // just below eye level, never under the floor
@@ -1586,6 +1670,15 @@ var Monitor3D = {
         });
         window.addEventListener("pointerup", lift, true);
         window.addEventListener("pointercancel", lift, true);
+
+        // A double click on one of the models zooms in on it. Not on the terminal (it
+        // selects a word there), on a button or on a key: those were two clicks
+        stage.addEventListener("dblclick", function (e) {
+            if (e.target.closest(".crt-screen, button")) return;
+            var hit = Monitor3D.hitAt(e.clientX, e.clientY);
+            var view = hit && !hit.code && PART_VIEW[hit.part];
+            if (view) Monitor3D.setView(view);
+        });
 
         // Push the 3D button in while its (invisible) DOM button is held down
         var press = function (el, name, travel) {

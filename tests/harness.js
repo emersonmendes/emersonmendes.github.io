@@ -123,6 +123,12 @@ async function setViewport(width) {
     w.$(w).trigger("resize");
 }
 
+/**
+ * How the 3D monitor was when the page had just loaded, before any test moved the camera:
+ * { view, pose, pressed } (pressed = the views whose menu button was down).
+ */
+let start = null;
+
 /** Camera of the 3D monitor: { theta, phi, radius, target } (theta 0 = straight in front). */
 function pose() {
     return w.Monitor3D.pose();
@@ -173,7 +179,9 @@ function reset() {
     w.$("#console").html("");
     w.Keyboard.reset(); // no key left down, locks as the computer starts with
     T.init();
-    if (w.Monitor3D.enabled) w.Monitor3D.setView("free"); // camera back to the starting view
+    // camera back to the three-quarter view, where everything on the desk can be seen and clicked
+    // (the page itself starts in the front view: see `start`)
+    if (w.Monitor3D.enabled) w.Monitor3D.setView("free");
 }
 
 // ------------------------------------------------------------------- runner
@@ -192,6 +200,13 @@ async function runTests() {
         // The 3D monitor (monitor3d.js) loads after the page: wait until it is on (or has fallen back to CSS)
         await waitFor(() => w.Monitor3D && w.Monitor3D.ready, 20000, "3D monitor");
         w.Monitor3D.animate = false; // camera moves are driven by requestAnimationFrame: jump instead
+        if (w.Monitor3D.enabled) {
+            start = {
+                view: w.Monitor3D.view,
+                pose: w.Monitor3D.pose(),
+                pressed: [...w.document.querySelectorAll("#view-menu .view-btn[aria-pressed='true']")].map((b) => b.getAttribute("data-view"))
+            };
+        }
         // CSS transitions never advance in headless Chrome with virtual time; make styles apply instantly
         const noTransitions = w.document.createElement("style");
         noTransitions.textContent = "*, *::before, *::after { transition: none !important; }";
