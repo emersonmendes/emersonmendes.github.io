@@ -2981,6 +2981,75 @@ test("turntable: the arm stays between its rest and the label, and off, the reco
     ok(pose().target.distanceTo(start.target) > 1, "the scene went with it");
 });
 
+test("turntable: the last record of the row under the player shows its cover to the room", async () => {
+    const M = w.Monitor3D;
+    const u = player();
+    const cover = u.cover;
+    ok(cover && cover.isMesh, "the cover is a piece of its own");
+    let part = cover;
+    while (part.parent && part.parent !== M.scene) part = part.parent;
+    eq(part.name, "turntable", "of the record player");
+
+    // the picture
+    await waitFor(() => M.parts.turntable.userData.loaded, 5000, "the pictures to load");
+    const picture = cover.material.map.image;
+    ok(/\/cover\.jpg$/.test(picture.src), "the picture is cover.jpg: " + picture.src);
+    near(picture.naturalWidth, picture.naturalHeight, 2, "a square picture, as an LP's cover is");
+    ok(/\/record\.jpg$/.test(u.label.material.map.image.src), "the label of the record on the platter is still its own");
+    const canvas = document.createElement("canvas");
+    canvas.width = picture.naturalWidth;
+    canvas.height = picture.naturalHeight;
+    canvas.getContext("2d").drawImage(picture, 0, 0);
+    const px = (x, y) => [...canvas.getContext("2d").getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * y), 1, 1).data];
+    const band = px(0.04, 0.04), name = px(0.14, 0.12);
+    ok(band[0] > 130 && band[0] > band[1] + 80 && band[0] > band[2] + 60, "red at the top of the picture: " + band);
+    ok(name[0] > 190 && name[1] > 170 && name[2] < name[0] - 40, "with the band's name in yellow on it: " + name);
+
+    // where it is: the corners of the picture (top left, top right, bottom left, bottom right)
+    const at = cover.geometry.attributes.position, uv = cover.geometry.attributes.uv;
+    const corner = (x, y) => {
+        for (let i = 0; i < at.count; i++) {
+            if (uv.getX(i) === x && uv.getY(i) === y) return cover.localToWorld(vec(at.getX(i), at.getY(i), at.getZ(i)));
+        }
+        throw new Error("no corner of the cover at " + x + ", " + y);
+    };
+    const tl = corner(0, 1), tr = corner(1, 1), bl = corner(0, 0), br = corner(1, 0);
+    near(tl.distanceTo(tr) / TT_CM, 31.5, 0.1, "as wide as a sleeve");
+    near(tl.distanceTo(bl) / TT_CM, 31.5, 0.1, "and as high");
+    // on the last sleeve of the row: the one nearest to the room's front, leaning on the others
+    const sleeves = boxOf(u.sleeves), table = boxOf(u.table);
+    near(bl.y, sleeves.min.y, 0.3 * TT_CM, "it stands on the board the records stand on");
+    near(bl.z, sleeves.max.z, 0.2 * TT_CM, "on the side of the row's last record");
+    ok(tl.z < bl.z - 5 * TT_CM, "which leans on the others: " + (bl.z - tl.z) / TT_CM);
+    ok(tl.y > bl.y + 28 * TT_CM, "not lying down: " + (tl.y - bl.y) / TT_CM);
+    ok(bl.z < table.max.z - 5 * TT_CM, "clear of the table's side: " + (table.max.z - bl.z) / TT_CM);
+    // it faces the front of the room (where the views look from), upright and not mirrored
+    const normal = tr.clone().sub(tl).cross(tl.clone().sub(bl)).normalize();
+    ok(normal.z > 0.9 && normal.y > 0, "the picture faces the room's front, and a little up: " + normal.toArray());
+    near(tl.y, tr.y, 0.1, "level");
+    ok(tr.x > tl.x + 30 * TT_CM, "its right side is on the right, seen from there");
+
+    // seen from the room: nothing stands in front of it, not even the records it leans on
+    M.applyPose({ target: tl.clone().lerp(br, 0.5), theta: 1.0, phi: 1.2, radius: 2500 });
+    M.markView("custom");
+    M.render();
+    const ray = new M.THREE.Raycaster();
+    [[0.5, 0.5], [0.15, 0.85], [0.85, 0.85], [0.15, 0.15], [0.85, 0.15]].forEach(([x, y]) => {
+        const point = bl.clone().lerp(br, x).add(tl.clone().sub(bl).multiplyScalar(y));
+        ok(inWindow(M.toScreen(point)), "in the window (" + x + ", " + y + ")");
+        ray.set(M.camera.position, point.clone().sub(M.camera.position).normalize());
+        const first = ray.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0];
+        ok(first.object === cover, "the cover is what is seen there (" + x + ", " + y + ")");
+        near(first.point.distanceTo(point), 0, 1, "at that point of it");
+        eq(M.hitAt(M.toScreen(point).x, M.toScreen(point).y), { part: "turntable", code: null }, "and it is part of the record player");
+    });
+    // from behind the row it is not: the other records are
+    M.applyPose({ target: tl.clone().lerp(br, 0.5), theta: 2.2, phi: 1.2, radius: 2500 });
+    M.render();
+    ray.set(M.camera.position, tl.clone().lerp(br, 0.5).sub(M.camera.position).normalize());
+    ok(ray.intersectObjects([M.parts.turntable], true)[0].object !== cover, "from the other side the row hides it");
+});
+
 test("turntable: a double click on it zooms in on the player, with the record, the arm and the knob at hand", () => {
     const M = w.Monitor3D, T = w.Turntable;
     const stage = w.document.getElementById("stage3d");

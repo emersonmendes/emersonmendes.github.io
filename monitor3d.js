@@ -175,6 +175,7 @@ var TT_PLINTH = { w: 43, d: 32, h: 9, feet: 1 }; // the player's case
 var TT_RECORD_R = 15.1;                 // a 12" record
 var TT_LABEL = "record.jpg";            // the picture in the middle of it,
 var TT_LABEL_R = 5.2;                   // and how far that goes
+var TT_COVER = "cover.jpg";             // the cover of the one record under it whose front is in sight
 var TT_GROOVES = { first: 14.6, last: 6 }; // the needle plays between these radii
 var TT_SPINDLE = { x: -5.5, z: 0.3 };   // middle of the platter, from the middle of the case
 var TT_PIVOT = { x: 15.5, z: -11 };     // where the arm turns
@@ -2867,7 +2868,8 @@ function speakerCloth(w, h) {
  * legs, its sides rising past the player. The player: a wooden case with the
  * loudspeaker's cloth and the knob that switches it on in its front, a black plate
  * with the platter and the arm on top, and a clear dust cover standing open behind.
- * On the platter a record with TT_LABEL in the middle. Both the knob and the arm
+ * On the platter a record with TT_LABEL in the middle; under the player, the last
+ * record of the row leans on the others and shows its cover, TT_COVER. Both the knob and the arm
  * work (meshes with userData.control = "knob" / "arm"; Turntable in index.js keeps
  * the state, and `userData.pose` puts the arm where it says).
  *
@@ -2916,16 +2918,24 @@ function buildTurntable(leds) {
         boxAt(inner, T.h - T.deck - 1.5, T.board, 0, (T.h - 1.5 + T.deck) / 2, T.board / 2, oak())
     );
 
-    // records: sleeves standing on the lower board, their spines to the front; the
-    // last few lean on the rest, each one on the corner of the one before
-    var SLEEVE = 31.5;
+    // records: sleeves standing on the lower board, in a row that starts at the table's
+    // right side (seen from in front of it: the side of the back wall); the last few
+    // lean on the rest, each one on the corner of the one before. So the very last one
+    // shows a whole side to the room, and that one has a cover (TT_COVER): a picture on
+    // a mesh of its own, as a fused mesh has no texture. `x` here = how far along the
+    // row, from the middle of the board; ROW = which way that is on the table
+    var SLEEVE = 31.5, ROW = -1;
     var COVERS = [0xe7dfca, 0xd6ccb2, 0x1d1c1c, 0xefe9dc, 0x2b2826, 0xc7bb9c, 0xb2432b, 0xe3dccb, 0x38342f, 0xd8a31f,
         0x2a5c8c, 0x8b8f6b, 0x6a3a29, 0xf1ede2];
     var paper = [];
+    /** Stands a sleeve in the row; returns what puts a piece made at its foot (y up, z to the table's front) where it is. */
     var sleeve = function (x, thick, lean, color) {
         var front = T.d - 2.2 - rand() * 1.3;
-        paper.push(tint(new THREE.BoxGeometry(thick, SLEEVE, SLEEVE).translate(thick / 2, SLEEVE / 2, 0).rotateZ(lean)
-            .translate(x, T.floor, front - SLEEVE / 2), color));
+        var put = function (geo) {
+            return geo.rotateZ(ROW * lean).translate(ROW * x, T.floor, front - SLEEVE / 2);
+        };
+        paper.push(tint(put(new THREE.BoxGeometry(thick, SLEEVE, SLEEVE).translate(ROW * thick / 2, SLEEVE / 2, 0)), color));
+        return put;
     };
     var x = -inner / 2 + 0.25;
     while (x < -inner / 2 + 21) {
@@ -2934,12 +2944,21 @@ function buildTurntable(leds) {
         x += thick + 0.04;
     }
     var corner = { x: x, y: SLEEVE }; // what the next one leans on
-    [[0.05, 0xe3dccb], [0.1, 0xb2432b], [0.16, 0xd8a31f], [0.22, 0xefe9dc], [0.28, 0x2a5c8c]].forEach(function (s) {
-        var lean = s[0], thick = 0.4;
+    var LAST = { lean: 0.28, thick: 0.4, color: 0xa6234b }; // the one with the cover: its edges in the cover's red
+    var last;
+    [[0.05, 0xe3dccb], [0.1, 0xb2432b], [0.16, 0xd8a31f], [0.22, 0xefe9dc], [LAST.lean, LAST.color]].forEach(function (s) {
+        var lean = s[0], thick = LAST.thick;
         var foot = corner.x + corner.y * Math.tan(lean) + 0.03;
-        sleeve(foot, thick, lean, s[1]);
+        last = sleeve(foot, thick, lean, s[1]);
         corner = { x: foot + thick * Math.cos(lean) - SLEEVE * Math.sin(lean), y: thick * Math.sin(lean) + SLEEVE * Math.cos(lean) };
     });
+    // its cover: on the side that faces away from the row
+    var coverMaterial = new THREE.MeshStandardMaterial({ color: LAST.color, roughness: 0.6 }); // until the picture arrives
+    var cover = new THREE.Mesh(
+        last(new THREE.PlaneGeometry(SLEEVE, SLEEVE).rotateY(ROW * Math.PI / 2).translate(ROW * (LAST.thick + 0.015), SLEEVE / 2, 0)),
+        coverMaterial
+    );
+    cover.receiveShadow = true;
 
     // player: everything of it is in `deck`, whose origin is on the board, under the middle of the case
     var deck = new THREE.Group();
@@ -3031,14 +3050,18 @@ function buildTurntable(leds) {
         light.position.set(TT_SPINDLE.x, y0 + PLATTER_H + VINYL + 0.03, TT_SPINDLE.z);
         deck.add(light);
     }
-    new THREE.TextureLoader().load(TT_LABEL, function (tex) {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 8;
-        labelMaterial.map = tex;
-        labelMaterial.color.setHex(0xffffff);
-        labelMaterial.needsUpdate = true;
-        group.userData.loaded = true;
-        Monitor3D.requestRender();
+    // the two pictures: the record's label and the cover of the record under the player
+    var due = 2;
+    [[TT_LABEL, labelMaterial], [TT_COVER, coverMaterial]].forEach(function (picture) {
+        new THREE.TextureLoader().load(picture[0], function (tex) {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = 8;
+            picture[1].map = tex;
+            picture[1].color.setHex(0xffffff);
+            picture[1].needsUpdate = true;
+            if (--due === 0) group.userData.loaded = true;
+            Monitor3D.requestRender();
+        });
     });
 
     // arm: it turns around its pivot (`swing`) and tips there (`tip`): up in the hand
@@ -3145,10 +3168,11 @@ function buildTurntable(leds) {
     );
     var table = fuse(wood, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }));
     var sleeves = fuse(paper, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
-    group.add(table, sleeves, deck);
+    group.add(table, sleeves, cover, deck);
 
     group.userData.table = table;
     group.userData.sleeves = sleeves;
+    group.userData.cover = cover;
     group.userData.deck = deck;
     group.userData.platter = platter;
     group.userData.record = record;
