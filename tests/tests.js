@@ -603,27 +603,27 @@ test("3D monitor: one PC tower stands beside the monitor, both on an office desk
     M.scene.traverse((o) => { if (o.name === "tower") towers++; });
     eq(towers, 1, "a single tower");
 
-    // side by side: a small gap, no overlap, fronts roughly level
-    const gap = tower.min.x - monitor.max.x;
-    ok(gap > 0 && gap < 300, "tower right next to the monitor, gap " + gap);
+    // side by side, the tower on the left: a small gap, no overlap, fronts roughly level
+    const gap = monitor.min.x - tower.max.x;
+    ok(gap > 0 && gap < 300, "tower right next to the monitor, on its left, gap " + gap);
     near(tower.max.z, monitor.max.z, 60, "tower front level with the monitor's");
     ok(tower.max.y > monitor.max.y, "tower is taller than the monitor");
 
     // both stand on the desk top, which reaches past them on every side
     near(monitor.min.y, desk.max.y, 2, "monitor on the desk top");
     near(tower.min.y, desk.max.y, 2, "tower on the desk top");
-    ok(desk.min.x < monitor.min.x && desk.max.x > tower.max.x, "desk is wider than both");
+    ok(desk.min.x < tower.min.x && desk.max.x > monitor.max.x, "desk is wider than both");
     ok(desk.min.z < Math.min(monitor.min.z, tower.min.z) && desk.max.z > Math.max(monitor.max.z, tower.max.z), "desk is deeper than both");
     ok(desk.max.y - desk.min.y > 1500, "the desk stands on legs");
 
     // the tower never covers the terminal in the two named views: the near edge of
-    // its front is drawn to the right of the screen (the rest of it is further back)
-    const edge = [tower.min.y, tower.max.y].map((y) => new M.THREE.Vector3(tower.min.x, y, tower.max.z));
+    // its front is drawn to the left of the screen (the rest of it is further back)
+    const edge = [tower.min.y, tower.max.y].map((y) => new M.THREE.Vector3(tower.max.x, y, tower.max.z));
     for (const view of ["free", "front"]) {
         M.setView(view);
-        const left = Math.min(...edge.map((c) => M.toScreen(c).x));
+        const right = Math.max(...edge.map((c) => M.toScreen(c).x));
         const screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
-        ok(left > screen.right, view + ": tower (from x=" + left.toFixed(0) + ") is to the right of the screen (" + screen.right.toFixed(0) + ")");
+        ok(right < screen.left, view + ": tower (up to x=" + right.toFixed(0) + ") is to the left of the screen (" + screen.left.toFixed(0) + ")");
     }
     M.setView("free");
     const towerAt = M.toScreen(new M.THREE.Vector3((tower.min.x + tower.max.x) / 2, (tower.min.y + tower.max.y) / 2, tower.max.z));
@@ -631,7 +631,7 @@ test("3D monitor: one PC tower stands beside the monitor, both on an office desk
     ok(towerAt.x > 0 && towerAt.x < stage.clientWidth && towerAt.y > 0 && towerAt.y < stage.clientHeight, "the three-quarter view shows the tower too");
 });
 
-test("3D monitor: a picture frame with the photo stands on the desk, right of the tower", async () => {
+test("3D monitor: a picture frame with the photo stands at the right end of the desk, behind the mouse pad", async () => {
     const M = w.Monitor3D;
     const V = M.THREE.Vector3;
     const box = (part) => new M.THREE.Box3().setFromObject(part);
@@ -650,12 +650,17 @@ test("3D monitor: a picture frame with the photo stands on the desk, right of th
     near(size.width / size.height, img.naturalWidth / img.naturalHeight, 0.01, "photo keeps its proportions");
     ok(frame.userData.size.w > size.width + 100 && frame.userData.size.h > size.height + 100, "mat and moulding around the photo");
 
-    // on the desk top beside the tower, smaller than it, without touching it
-    const f = box(frame), tower = box(M.parts.tower), desk = box(M.parts.desk);
+    // on the desk top, on the other side of the monitor from the tower and smaller than it;
+    // a little further back than the monitor's front, clear of the mouse pad before it
+    const f = box(frame), tower = box(M.parts.tower), desk = box(M.parts.desk), monitor = box(M.parts.monitor);
+    const pad = box(M.parts.mouse.userData.pad);
     near(f.min.y, desk.max.y, 2, "frame on the desk top");
-    ok(f.min.x > tower.max.x, "right of the tower: " + f.min.x + " vs " + tower.max.x);
+    ok(f.min.x > monitor.max.x + 500, "right of the monitor, away from it: " + f.min.x + " vs " + monitor.max.x);
     ok(f.max.x < desk.max.x && f.min.z > desk.min.z && f.max.z < desk.max.z, "within the desk top");
     ok(f.max.y < tower.max.y, "lower than the tower");
+    const stands = frame.getWorldPosition(new V());
+    ok(stands.z < monitor.max.z - 100 && stands.z > monitor.max.z - 400, "a little behind the monitor's front: " + stands.z + " vs " + monitor.max.z);
+    ok(stands.x > pad.max.x && stands.z < pad.min.z, "beyond the mouse pad, behind its far edge: " + JSON.stringify(stands) + " vs " + JSON.stringify(pad));
     // leaning back on its easel and turned towards the middle of the desk
     const facing = photo.getWorldDirection(new V());
     ok(facing.z > 0.5 && facing.x < -0.2 && facing.y > 0.05, "faces the front, the monitor's side and a little up: " + JSON.stringify(facing));
@@ -663,7 +668,7 @@ test("3D monitor: a picture frame with the photo stands on the desk, right of th
     const stage = w.document.getElementById("stage3d");
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]].map((c) =>
         photo.localToWorld(new V(c[0] * size.width * 0.46, c[1] * size.height * 0.46, 0)));
-    const solids = [M.parts.monitor, M.parts.tower, M.parts.desk, frame];
+    const solids = [M.parts.monitor, M.parts.tower, M.parts.desk, M.parts.keyboard, M.parts.mouse, frame];
     const ray = new M.THREE.Raycaster();
     for (const view of ["free", "front"]) {
         M.setView(view);
@@ -752,10 +757,12 @@ const zoomItems = () => {
         const b = new M.THREE.Box3().setFromObject(object);
         return boxCorners(b.min, b.max);
     };
-    const deck = M.parts.keyboard.userData.deck; // (the keyboard's cable goes on to the tower)
+    const deck = M.parts.keyboard.userData.deck; // (the keyboard's cable goes on to the tower,
+    const set = M.parts.mouse.userData.set;      // and so does the mouse's, from its pad)
     const frame = M.parts.frame;
     return [
         { view: "keyboard", part: M.parts.keyboard, shown: deck, corners: around(deck) },
+        { view: "mouse", part: M.parts.mouse, shown: set, corners: around(set) },
         { view: "tower", part: M.parts.tower, shown: M.parts.tower, corners: around(M.parts.tower) },
         // the frame is turned and leans: its own corners, not those of a box around it (and not the easel behind)
         { view: "frame", part: frame, shown: frame, corners: () => {
@@ -785,7 +792,7 @@ const dblclickAt = (pt) => {
     el.dispatchEvent(new w.MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0, clientX: pt.x, clientY: pt.y }));
 };
 
-test("3D monitor: the keyboard, the tower and the picture frame have a view each, which shows them whole", async () => {
+test("3D monitor: the keyboard, the mouse, the tower and the picture frame have a view each, which shows them whole", async () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
     await waitFor(() => M.parts.frame.userData.loaded, 5000, "the photo to load");
@@ -920,23 +927,27 @@ test("3D monitor: a double click on an item zooms in on it", async () => {
         monitor: () => new V(0, monitor.max.y - 35, 38),
         // the strip of the case behind the keys, where its brand is
         keyboard: () => M.parts.keyboard.userData.deck.localToWorld(new V(0, K.ROWS * K.UNIT / 2 + 25, 15)),
+        // a corner of the pad, and the mouse itself
+        mouse: () => padPoint(0.06, 0.94),
+        "the mouse": () => mouseSpot(),
     };
-    const views = { frame: "frame", tower: "tower", monitor: "front", keyboard: "keyboard" };
+    const views = { frame: "frame", tower: "tower", monitor: "front", keyboard: "keyboard", mouse: "mouse", "the mouse": "mouse" };
     for (const part of Object.keys(points)) {
         M.setView("free");
         const pt = M.toScreen(points[part]());
-        eq(M.hitAt(pt.x, pt.y), { part, code: null }, part + " is what is drawn there");
+        eq(M.hitAt(pt.x, pt.y), { part: part.replace("the ", ""), code: null }, part + " is what is drawn there");
         dblclickAt(pt);
         eq(M.view, views[part], "double click on the " + part);
         eq(pressed(), part === "monitor" ? ["front"] : [], "only the monitor's view has a button of the menu");
         near(pose().radius, M.poseOf(views[part]).radius, 1e-3, part + ": at its view's distance");
     }
-    // from one item straight to the next: the frame is in sight in the tower's view
-    M.setView("tower");
-    const beside = M.toScreen(points.frame());
-    eq(M.hitAt(beside.x, beside.y).part, "frame");
+    // from one item straight to the next: the keyboard is in sight in the mouse's view
+    M.setView("mouse");
+    // (the edge of its case, beside the numeric pad)
+    const beside = M.toScreen(M.parts.keyboard.userData.deck.localToWorld(new V(K.COLS * K.UNIT / 2 + 20, 0, 15)));
+    eq(M.hitAt(beside.x, beside.y), { part: "keyboard", code: null });
     dblclickAt(beside);
-    eq(M.view, "frame", "from the tower to the frame");
+    eq(M.view, "keyboard", "from the mouse to the keyboard");
 
     // not where a double click is two clicks, or selects text, or hits nothing with a view
     M.setView("free");
@@ -952,8 +963,8 @@ test("3D monitor: a double click on an item zooms in on it", async () => {
         eq(M.view, "free", "double click on " + (el.id || el.className) + " is left alone");
     }
     ok(w.Power.isOn && w.Terminal.isActive, "nothing was switched");
-    // (the desk top between the keyboard and the tower)
-    const top = M.toScreen(new V((K.COLS * K.UNIT / 2 + tower.max.x) / 2, desk.max.y, M.parts.keyboard.position.z));
+    // (the desk top in front of the tower, left of the keyboard)
+    const top = M.toScreen(new V((desk.min.x - K.COLS * K.UNIT / 2) / 2, desk.max.y, M.parts.keyboard.position.z));
     eq(M.hitAt(top.x, top.y), { part: "desk", code: null });
     dblclickAt(top);
     eq(M.view, "free", "the desk has no view of its own");
@@ -1349,6 +1360,12 @@ test("3D monitor: on GPUs that draw 3D HTML wrong, the screen shows a picture of
         ok(lit(0, 0.2) > 0.002, "the picture has the terminal's text: " + lit(0, 0.2));
         ok(lit(0.6, 1) < 0.0005, "and nothing below it yet: " + lit(0.6, 1));
 
+        // the mouse's arrow is part of the picture
+        ok(lit(0.45, 0.58) < 0.0001, "no arrow before the mouse moves: " + lit(0.45, 0.58));
+        const taken = tex.version;
+        w.Mouse.moveTo(0.9, 0.5);
+        await waitFor(() => tex.version > taken && lit(0.45, 0.58) > 0.0001, 5000, "picture with the arrow");
+
         // it follows the terminal
         const before = tex.version;
         for (let i = 0; i < 3; i++) run("help");
@@ -1439,9 +1456,10 @@ test("scenery: the desk stands in a room, against the back wall; from outside, t
             b.min.y > walls.floor - 1 && b.max.y < walls.ceiling, "the " + name + " is inside the room");
     }
     // in the views the page offers, the room is all there is behind the desk
+    // (over the monitor: the tower reaches the top of the window, in its corner)
     for (const view of ["free", "front", "room"]) {
         M.setView(view);
-        eq(M.hitAt(3, 3), { part: "room", code: null }, view + ": a wall in the corner of the window");
+        eq(M.hitAt(stage.clientWidth / 2, 3), { part: "room", code: null }, view + ": a wall at the top of the window");
     }
 
     // every surface faces inwards only: looking in from outside, the first one met is the far one
@@ -1993,7 +2011,8 @@ test("keyboard: a 101-key keyboard in the monitor's beige lies on the desk, in f
     near(board.min.y, desk.max.y, 1, "lies on the desk top");
     ok(board.min.z > monitor.max.z, "in front of the monitor");
     ok(board.max.z < desk.max.z && board.min.x > desk.min.x && board.max.x < desk.max.x, "within the desk top");
-    ok(board.max.x < box(M.parts.tower).max.x && board.max.x - board.min.x > 1000, "a full-size board");
+    ok(board.max.x - board.min.x > 1000, "a full-size board");
+    ok(board.min.x > box(M.parts.tower).max.x && board.max.x < box(M.parts.mouse.userData.pad).min.x, "between the tower and the mouse pad");
     const height = (code) => M.keys[code].getWorldPosition(new M.THREE.Vector3()).y;
     ok(height("F1") > height("Space") + 20, "the back rows stand higher than the front ones");
     near(box(M.parts.keyboard).min.y, desk.max.y, 1, "its cable lies on the desk too");
@@ -2309,7 +2328,304 @@ test("keyboard: keys hidden behind the monitor are not pressed, and only exist i
     eq(line(), "g|", "back with the 3D scene");
 });
 
-test("3D monitor: shadows are kept between frames, and worked out again when a key or a button moves", () => {
+// ------------------------------------------------------------------ mouse
+
+/** A point of the scene on the mouse pad: u from its left edge to the right one, v from the far edge to the near one. */
+const padPoint = (u, v) => {
+    const M = w.Monitor3D;
+    M.scene.updateMatrixWorld();
+    const b = boxOf(M.parts.mouse.userData.pad);
+    return new M.THREE.Vector3(b.min.x + (b.max.x - b.min.x) * u, b.max.y, b.min.z + (b.max.z - b.min.z) * v);
+};
+/** A point of the scene on the mouse's back (the top of it, under the palm). */
+const mouseSpot = () => {
+    const M = w.Monitor3D;
+    M.scene.updateMatrixWorld();
+    const b = boxOf(M.parts.mouse.userData.body);
+    return new M.THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2 + 34);
+};
+/** Where the mouse stands on the desk (its centre). */
+const mouseAt = () => w.Monitor3D.parts.mouse.userData.body.getWorldPosition(new w.Monitor3D.THREE.Vector3());
+/**
+ * Drags the mouse of the 3D scene with the pointer, held by its back: to where that
+ * spot would be (dx, dz) further over the desk (x to the right, z towards the user).
+ */
+const dragMouse = (dx, dz) => {
+    const M = w.Monitor3D;
+    const spot = mouseSpot();
+    const from = M.toScreen(spot), to = M.toScreen(spot.clone().add(new M.THREE.Vector3(dx, 0, dz)));
+    ok(M.mouseAt(from.x, from.y), "the mouse is what the scene shows at " + JSON.stringify(from));
+    drag(w.document.elementFromPoint(from.x, from.y), to.x - from.x, to.y - from.y, from);
+};
+const arrow = () => w.document.getElementById("mouse-pointer");
+const arrowShown = () => {
+    eq(arrow().classList.contains("is-on"), w.Mouse.shown, "the arrow's class follows Mouse.shown");
+    const style = w.getComputedStyle(arrow());
+    return style.display !== "none" && style.visibility !== "hidden";
+};
+/** Where the arrow's tip is on the screen, in the screen's own pixels (800 × 600). */
+const arrowTip = () => ({ x: arrow().offsetLeft + 1, y: arrow().offsetTop + 1 });
+
+test("mouse: a beige mouse lies on a black pad on the desk, right of the keyboard", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const mouse = M.parts.mouse;
+    let found = 0;
+    M.scene.traverse((o) => { if (o.name === "mouse") found++; });
+    eq(found, 1, "a single mouse");
+
+    // the pad: flat on the desk top, between the keyboard and the desk's right end, black
+    const pad = boxOf(mouse.userData.pad), desk = boxOf(M.parts.desk);
+    const board = new M.THREE.Box3().setFromObject(M.parts.keyboard.userData.deck, true);
+    near(pad.min.y, desk.max.y, 1, "the pad lies on the desk top");
+    ok(pad.max.y - pad.min.y < 15, "a thin one");
+    ok(pad.min.x > board.max.x && pad.min.x - board.max.x < 150, "right of the keyboard, next to it: " + pad.min.x + " vs " + board.max.x);
+    ok(pad.max.x < desk.max.x && pad.min.z > desk.min.z && pad.max.z < desk.max.z, "within the desk top");
+    ok(pad.min.z > 0 && Math.abs((pad.min.z + pad.max.z) / 2 - (board.min.z + board.max.z) / 2) < 100, "beside the keyboard, in front of the monitor");
+    const black = mouse.userData.pad.material.color;
+    ok(black.r < 0.05 && black.g < 0.05 && black.b < 0.05, "a black pad: " + black.getHexString());
+    ok(boxOf(M.parts.tower).max.x < boxOf(M.parts.monitor).min.x, "(the tower made room for it: it is on the monitor's left)");
+
+    // the mouse: on the pad, in the middle of it, in the monitor's two beiges
+    const body = boxOf(mouse.userData.body);
+    near(body.min.y, pad.max.y, 1, "the mouse lies on the pad");
+    ok(body.max.y - body.min.y > 60 && body.max.z - body.min.z > 1.4 * (body.max.x - body.min.x), "a mouse's shape, pointing away from the user");
+    near(mouseAt().x, (pad.min.x + pad.max.x) / 2, 1, "in the middle of the pad (x)");
+    near(mouseAt().z, (pad.min.z + pad.max.z) / 2, 1, "in the middle of the pad (z)");
+    const bezel = M.parts.monitor.children[0].material.color.getHex();
+    const meshes = mouse.userData.body.children;
+    const back = meshes[0].material.map.image;
+    const px = back.getContext("2d").getImageData(3, back.height - 3, 1, 1).data;
+    eq((px[0] << 16) | (px[1] << 8) | px[2], bezel, "its back in the bezel's colour");
+    const theirs = new Set();
+    M.parts.monitor.traverse((o) => { if (o.isMesh && o.material.color && !o.material.map) theirs.add(o.material.color.getHex()); });
+    ok(theirs.has(meshes[1].material.color.getHex()) && meshes[1].material.color.getHex() !== bezel, "its bottom shell in the housing's");
+    // two buttons: the gaps around them are drawn on its back
+    const dark = (x, y) => { const d = back.getContext("2d").getImageData(Math.round(back.width * x), Math.round(back.height * y), 1, 1).data; return d[0] < 150; };
+    ok(dark(0.5, 0.2) && !dark(0.25, 0.2) && !dark(0.75, 0.2), "a gap between the two buttons");
+    ok(!dark(0.5, 0.6), "and none down the palm rest");
+
+    // its cable goes to the back of the tower, lying on the desk
+    const all = boxOf(mouse), tower = boxOf(M.parts.tower);
+    ok(all.min.x < tower.max.x && all.min.z < tower.min.z + 5, "the cable reaches the tower's back");
+    near(all.min.y, desk.max.y, 1, "and lies on the desk");
+
+    // the three-quarter view shows all of the pad, and the mouse is taken where it is drawn
+    for (const c of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+        const pt = M.toScreen(padPoint(c[0], c[1]));
+        ok(pt.x > 0 && pt.x < stage.clientWidth && pt.y > 0 && pt.y < stage.clientHeight, "pad inside the window: " + JSON.stringify(pt));
+    }
+    const on = M.toScreen(mouseSpot());
+    eq(M.hitAt(on.x, on.y), { part: "mouse", code: null });
+    ok(M.mouseAt(on.x, on.y), "the mouse under its own picture");
+    near(M.mouseAt(on.x, on.y).distanceTo(mouseSpot()), 0, 3, "at the point of it that is drawn there");
+    const beside = M.toScreen(padPoint(0.06, 0.94));
+    eq(M.hitAt(beside.x, beside.y), { part: "mouse", code: null }, "the pad belongs to it");
+    eq(M.mouseAt(beside.x, beside.y), null, "but is not the mouse");
+    const key = keyPoint("KeyG");
+    eq(M.mouseAt(key.x, key.y), null, "nor is a key");
+    const screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
+    eq(M.mouseAt(screen.left + screen.width / 2, screen.top + screen.height / 2), null, "nor the terminal");
+
+    // no arrow on the screen until it moves
+    eq([w.Mouse.x, w.Mouse.y, w.Mouse.shown], [0.5, 0.5, false]);
+    ok(w.document.querySelector(".crt-screen").contains(arrow()), "the arrow is part of the screen");
+    ok(!arrowShown(), "not shown yet");
+});
+
+test("mouse: dragging it over the pad moves the arrow on the screen", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const inner = w.document.querySelector(".crt-inner");
+    const start = pose(), was = mouseAt();
+    const pad = boxOf(M.parts.mouse.userData.pad), body = boxOf(M.parts.mouse.userData.body);
+    // how far its centre can go: the pad less the mouse itself and a margin
+    const travel = { x: pad.max.x - pad.min.x - (body.max.x - body.min.x), z: pad.max.z - pad.min.z - (body.max.z - body.min.z) };
+
+    // over it the pointer shows that it can be taken
+    const spot = M.toScreen(mouseSpot());
+    pointerAt("pointermove", spot);
+    ok(stage.classList.contains("is-over-mouse"), "pointer over the mouse");
+    pointerAt("pointermove", keyPoint("KeyG"));
+    ok(!stage.classList.contains("is-over-mouse") && stage.classList.contains("is-over-key"), "and no longer on a key");
+
+    // held and moved: to the left and away from the user
+    pointerAt("pointerdown", spot);
+    ok(stage.classList.contains("is-holding-mouse"), "held");
+    eq([w.Mouse.x, w.Mouse.y, w.Mouse.shown], [0.5, 0.5, false], "taking it does not move it");
+    const to = M.toScreen(mouseSpot().add(new M.THREE.Vector3(-100, 0, -60)));
+    w.document.dispatchEvent(new w.PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: to.x, clientY: to.y, buttons: 1 }));
+    near(mouseAt().x, was.x - 100, 1.5, "the mouse went with the pointer (x)");
+    near(mouseAt().z, was.z - 60, 1.5, "the mouse went with the pointer (z)");
+    near(mouseAt().y, was.y, 1e-6, "flat on the pad");
+    const held = M.toScreen(mouseSpot());
+    near(held.x, to.x, 1, "the spot it is held by stays under the pointer (x)");
+    near(held.y, to.y, 1, "the spot it is held by stays under the pointer (y)");
+    w.document.dispatchEvent(new w.PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: to.x, clientY: to.y }));
+    ok(!stage.classList.contains("is-holding-mouse"), "let go");
+    w.document.dispatchEvent(new w.PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: to.x + 80, clientY: to.y }));
+    near(mouseAt().x, was.x - 100, 1.5, "and it stays where it was left");
+
+    // the arrow is where the mouse is: the pad stands for the screen
+    ok(w.Mouse.shown && arrowShown(), "the arrow appeared");
+    ok(w.Mouse.x < 0.5 && w.Mouse.y < 0.5, "left of the middle and above it: " + w.Mouse.x + ", " + w.Mouse.y);
+    near(w.Mouse.x, 0.5 - 100 / travel.x, 0.05, "as far across the pad…");
+    near(w.Mouse.y, 0.5 - 60 / travel.z, 0.05, "…and along it");
+    near(arrowTip().x, w.Mouse.x * (inner.clientWidth - w.Mouse.EDGE), 1, "…as the arrow is across the screen");
+    near(arrowTip().y, w.Mouse.y * (inner.clientHeight - w.Mouse.EDGE), 1, "…and down it");
+    // (the same push moves the arrow as far one way as the other: the travel has the screen's proportions)
+    near(travel.x / travel.z, 800 / 600, 0.15, "pad travel in the screen's proportions: " + JSON.stringify(travel));
+    near((0.5 - w.Mouse.x) * 800 / 100, (0.5 - w.Mouse.y) * 600 / 60, 0.1, "the arrow's pixels per unit of the desk, both ways");
+    // it is drawn on the model's screen, over the terminal's text, and takes no clicks
+    const r = arrow().getBoundingClientRect(), screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
+    ok(r.left > screen.left && r.right < screen.right && r.top > screen.top && r.bottom < screen.bottom, "inside the screen of the model");
+    eq(w.getComputedStyle(arrow()).pointerEvents, "none");
+    ok(!w.document.getElementById("console").contains(arrow()), "not part of what the terminal prints");
+    run("clear");
+    ok(arrowShown(), "it stays when the terminal clears the screen");
+
+    // dragging on: right and towards the user = right and down on the screen
+    const before = arrowTip();
+    dragMouse(150, 90);
+    near(mouseAt().x, was.x + 50, 2, "to the right");
+    near(mouseAt().z, was.z + 30, 2, "towards the user");
+    ok(arrowTip().x > before.x + 200 && arrowTip().y > before.y + 100, "the arrow went right and down: " + JSON.stringify(arrowTip()));
+
+    // none of it is a drag of the scene, or anything typed
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().target.distanceTo(start.target), 0, 1e-9, "nor move");
+    eq(M.view, "free");
+    eq(line(), "|");
+    drag(stage, 120, 0);
+    ok(pose().theta < start.theta, "a drag beside it still rotates");
+});
+
+test("mouse: it stays on its pad, and the arrow on the screen", () => {
+    const M = w.Monitor3D;
+    const inner = w.document.querySelector(".crt-inner");
+    const pad = boxOf(M.parts.mouse.userData.pad);
+    const onPad = (where) => {
+        const b = boxOf(M.parts.mouse.userData.body);
+        ok(b.min.x > pad.min.x && b.max.x < pad.max.x && b.min.z > pad.min.z && b.max.z < pad.max.z,
+            where + ": all of the mouse is on the pad: " + JSON.stringify(b) + " in " + JSON.stringify(pad));
+    };
+    // pushed well past the near right corner
+    dragMouse(900, 700);
+    eq([w.Mouse.x, w.Mouse.y], [1, 1], "at the end of its travel");
+    onPad("near right corner");
+    const corner = mouseAt();
+    ok(arrowShown());
+    ok(arrowTip().x < inner.clientWidth && arrowTip().x > inner.clientWidth - 8, "arrow at the right edge, still in sight: " + arrowTip().x);
+    ok(arrowTip().y < inner.clientHeight && arrowTip().y > inner.clientHeight - 8, "and at the bottom edge: " + arrowTip().y);
+    // and past the far left one
+    dragMouse(-1500, -1200);
+    eq([w.Mouse.x, w.Mouse.y], [0, 0]);
+    onPad("far left corner");
+    eq(arrowTip(), { x: 0, y: 0 }, "arrow in the top left corner of the screen");
+    ok(corner.x - mouseAt().x > 300 && corner.z - mouseAt().z > 200, "it went all the way across the pad");
+    // the cable follows it without leaving the desk
+    near(boxOf(M.parts.mouse).min.y, boxOf(M.parts.desk).max.y, 1, "the cable still lies on the desk");
+
+    // a pointer over the horizon points at no place of the desk: the mouse waits
+    const low = M.poseOf("free");
+    low.phi = 1.56;
+    M.applyPose(low);
+    M.render();
+    w.Mouse.moveTo(0.5, 0.5);
+    const spot = M.toScreen(mouseSpot());
+    ok(M.mouseAt(spot.x, spot.y), "the mouse is in sight from down here");
+    pointerAt("pointerdown", spot);
+    w.document.dispatchEvent(new w.PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: spot.x, clientY: 2, buttons: 1 }));
+    eq([w.Mouse.x, w.Mouse.y], [0.5, 0.5], "not moved by a pointer in the sky");
+    w.document.dispatchEvent(new w.PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: spot.x + 30, clientY: spot.y, buttons: 1 }));
+    ok(w.Mouse.x > 0.5, "and it goes on when the pointer comes back down");
+    w.document.dispatchEvent(new w.PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: spot.x, clientY: spot.y }));
+
+    // only the left button takes it
+    M.setView("free");
+    w.Mouse.moveTo(0.5, 0.5);
+    const from = M.toScreen(mouseSpot());
+    drag(w.document.elementFromPoint(from.x, from.y), 60, 0, from, 2);
+    eq([w.Mouse.x, w.Mouse.y], [0.5, 0.5], "the right button drags the scene, as anywhere");
+});
+
+test("mouse: its arrow goes with the computer, and with the monitor's picture", async () => {
+    const M = w.Monitor3D;
+    try {
+        dragMouse(-80, 40);
+        const at = [w.Mouse.x, w.Mouse.y], stands = mouseAt();
+        ok(arrowShown(), "arrow on the screen");
+
+        // reset: the computer starts again without an arrow, until the mouse moves
+        w.document.getElementById("pc-reset").click();
+        ok(!arrowShown(), "no arrow while it restarts");
+        eq([w.Mouse.x, w.Mouse.y], at, "the mouse itself stays where it is");
+        await waitFor(() => w.Terminal.isActive, 20000, "boot");
+        ok(!arrowShown(), "nor after it, untouched");
+        dragMouse(30, 0);
+        ok(arrowShown(), "back with the first move");
+        ok(w.Mouse.x > at[0], "where the mouse now is");
+
+        // off: the mouse moves, nothing on the screen
+        pcPower().click();
+        eq(screenText(), "NO SIGNAL");
+        ok(!arrowShown(), "no arrow without the computer");
+        dragMouse(60, 30);
+        ok(mouseAt().x > stands.x + 60, "the mouse still moves on its pad");
+        ok(!arrowShown(), "but no arrow comes of it");
+        pcPower().click();
+        await waitFor(() => w.Terminal.isActive, 20000, "boot");
+        ok(!arrowShown(), "on again: none until it moves");
+        dragMouse(-20, 0);
+        ok(arrowShown());
+
+        // monitor off: the arrow goes dark with the rest of the picture, and comes back with it
+        const power = w.document.getElementById("power-btn");
+        power.click();
+        await waitFor(() => !w.Power.busy, 5000, "monitor off");
+        ok(w.Mouse.shown && !arrowShown(), "not seen on a dark screen");
+        power.click();
+        await waitFor(() => w.Terminal.isActive, 20000, "reboot");
+        ok(arrowShown(), "seen again");
+    } finally {
+        await computerBackOn();
+    }
+});
+
+test("mouse: it exists in the 3D scene only", async () => {
+    const M = w.Monitor3D;
+    dragMouse(-80, 40);
+    const at = [w.Mouse.x, w.Mouse.y];
+    const spot = M.toScreen(mouseSpot());
+    ok(arrowShown());
+    await setViewport(400);
+    try {
+        ok(!arrowShown(), "no arrow on the CSS monitor: there is no mouse to move it");
+        eq(M.mouseAt(spot.x, spot.y), null, "no mouse without the 3D scene");
+    } finally {
+        await setViewport(1000);
+    }
+    eq([w.Mouse.x, w.Mouse.y], at, "back in the 3D scene, the mouse is where it was");
+    near(mouseAt().x, boxOf(M.parts.mouse.userData.pad).getCenter(new M.THREE.Vector3()).x - 80, 2);
+    ok(!arrowShown(), "and its arrow waits for the next move");
+    dragMouse(20, 0);
+    ok(arrowShown());
+
+    // hidden behind the picture frame, it is not taken: the drag turns the scene instead
+    const behind = M.poseOf("free");
+    behind.theta = 2.1;
+    behind.phi = 1.5;
+    M.applyPose(behind);
+    M.render();
+    const hidden = M.toScreen(mouseSpot());
+    eq(M.mouseAt(hidden.x, hidden.y), null, "something stands in front of it: " + JSON.stringify(M.hitAt(hidden.x, hidden.y)));
+    const was = [w.Mouse.x, w.Mouse.y];
+    drag(w.document.elementFromPoint(hidden.x, hidden.y), 150, 0, hidden);
+    eq([w.Mouse.x, w.Mouse.y], was, "a hidden mouse is not moved");
+    ok(Math.abs(pose().theta - 2.1) > 0.05, "the drag turns the scene instead: " + pose().theta);
+});
+
+test("3D monitor: shadows are kept between frames, and worked out again when a key, a button or the mouse moves", () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
     const shadows = M.webgl.shadowMap;
@@ -2334,6 +2650,11 @@ test("3D monitor: shadows are kept between frames, and worked out again when a k
     realKey("keyup", "KeyB", "b");
     M.render();
     clearLine();
+
+    dragMouse(-60, 40);
+    ok(shadows.needsUpdate, "the mouse moved over its pad");
+    M.render();
+    ok(!shadows.needsUpdate);
 
     const reset = w.document.getElementById("pc-reset");
     const fire = (type) => reset.dispatchEvent(new w.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0 }));

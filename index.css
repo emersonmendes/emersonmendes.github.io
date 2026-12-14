@@ -263,6 +263,34 @@ body {
     left: -0.5ch;
 }
 
+/* Arrow of the PC's mouse (Mouse in index.js): its tip is the element's top left corner.
+   Only the 3D scene has a mouse to move it with; under the scanlines, like the text */
+.mouse-pointer {
+    display: none;
+    position: absolute;
+    z-index: 5;
+    width: 16px;
+    height: 24px;
+    margin: -1px 0 0 -1px;
+    pointer-events: none;
+}
+
+.mouse-pointer.is-on {
+    display: block;
+}
+
+.mouse-pointer svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: #f4f6f4;
+    stroke: #050505;
+    stroke-width: 1.2;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.35));
+}
+
 /* Monitor on, computer off: the monitor's own on-screen message */
 .no-signal {
     position: absolute;
@@ -835,6 +863,17 @@ body.is-3d .stage3d.is-dragging {
 body.is-3d .stage3d.is-over-key,
 body.is-3d .stage3d.is-over-key * {
     cursor: pointer;
+}
+
+/* Over the 3D mouse, which is dragged about its pad (Monitor3D.mouseAt), and while holding it */
+body.is-3d .stage3d.is-over-mouse,
+body.is-3d .stage3d.is-over-mouse * {
+    cursor: move;
+}
+
+body.is-3d .stage3d.is-holding-mouse,
+body.is-3d .stage3d.is-holding-mouse * {
+    cursor: grabbing;
 }
 
 .stage3d-dom,

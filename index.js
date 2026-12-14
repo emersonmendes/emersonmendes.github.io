@@ -1206,6 +1206,7 @@ var Computer = {
         Computer.syncButton();
         Computer.halt();
         Keyboard.reset();
+        Mouse.hide();
         // (a monitor that is off, or still animating, gets its picture from Power.turnOn)
         if (Computer.screenReady()) Computer.showNoSignal();
     },
@@ -1222,7 +1223,67 @@ var Computer = {
         if (!Computer.isOn || !Computer.screenReady()) return;
         Computer.halt();
         Keyboard.reset();
+        Mouse.hide();
         Boot.start();
+    }
+};
+
+/**
+ * The PC's mouse (the 3D scene draws it on its pad, right of the keyboard, see
+ * monitor3d.js, where it is dragged about with the pointer): where it is on the
+ * pad, and the arrow on the screen that goes with it (`#mouse-pointer`). The pad
+ * stands for the screen: the mouse in a corner of it is the arrow in that corner.
+ * The arrow shows up the first time the mouse moves after the computer started,
+ * and goes with the computer. The mouse itself is not drawn here: `onChange`
+ * tells whoever draws it that it moved.
+ */
+var Mouse = {
+    /** Where it is on its pad, from 0 to 1: x from the left edge to the right one, y from the far edge to the near one. */
+    x: 0.5,
+    y: 0.5,
+    /** Whether the arrow is on the screen. */
+    shown: false,
+    /** What stays in sight of the arrow at the right and bottom edges of the screen (px). */
+    EDGE: 4,
+    /** Called after the mouse moved. */
+    onChange: null,
+
+    el: function () {
+        return document.getElementById("mouse-pointer");
+    },
+
+    /** Puts the mouse at a place of its pad (it does not leave it). A running computer shows its arrow there. */
+    moveTo: function (x, y) {
+        Mouse.x = Math.min(Math.max(x, 0), 1);
+        Mouse.y = Math.min(Math.max(y, 0), 1);
+        if (Computer.isOn) Mouse.shown = true;
+        Mouse.sync();
+        if (Mouse.onChange) Mouse.onChange();
+    },
+
+    /** The computer stopped or restarted: no arrow until the mouse moves again. */
+    hide: function () {
+        Mouse.shown = false;
+        Mouse.sync();
+    },
+
+    /** Back in the middle of the pad, untouched. */
+    reset: function () {
+        Mouse.x = Mouse.y = 0.5;
+        Mouse.hide();
+        if (Mouse.onChange) Mouse.onChange();
+    },
+
+    /** The arrow follows: its tip is at the same place of the screen as the mouse is of its pad. */
+    sync: function () {
+        var el = Mouse.el();
+        if (!el) return;
+        var at = function (share) {
+            return "calc(" + (share * 100).toFixed(3) + "% - " + (share * Mouse.EDGE).toFixed(2) + "px)";
+        };
+        el.style.left = at(Mouse.x);
+        el.style.top = at(Mouse.y);
+        el.className = "mouse-pointer" + (Mouse.shown ? " is-on" : "");
     }
 };
 

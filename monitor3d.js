@@ -42,11 +42,11 @@ var GROUND_Y = BEZEL_BOTTOM - 92; // the desk top: monitor and tower stand on it
 var CHIN_Y = -(OPEN_HH + CHIN / 2);
 var BODY_Z = -200;       // depth the camera orbits around
 
-// PC tower, to the right of the monitor with its front roughly level with the bezel
+// PC tower, to the left of the monitor with its front roughly level with the bezel
 var TOWER_W = 500;
 var TOWER_H = 1180;
 var TOWER_D = 1050;
-var TOWER_X = BEZEL_HW + 140 + TOWER_W / 2;
+var TOWER_X = -(BEZEL_HW + 140 + TOWER_W / 2);
 var TOWER_Z = 0;
 var TOWER_PANEL_Z = 22;                 // how far the raised centre of its front sticks out
 var TOWER_BUTTONS_Y = 336;              // height of the power button, reset and LED above the desk
@@ -61,10 +61,10 @@ var DESK_H = 2060;
 var DESK_TOP = 70;
 var FLOOR_Y = GROUND_Y - DESK_H;
 
-// Picture frame on the desk, right of the tower and turned towards whoever sits at it.
-// Further back (or closer to the tower) and the tower hides it in the three-quarter view
+// Picture frame on the desk, at its right end, beyond the mouse pad and a little behind
+// the monitor's front, turned towards whoever sits at the desk
 var FRAME_X = 1440;
-var FRAME_Z = 0;
+var FRAME_Z = -140;
 var FRAME_TURN = -0.6;                  // towards the middle of the desk
 var FRAME_LEAN = 0.2;                   // leaning back on its stand
 var FRAME_PHOTO = "portrait.jpg";
@@ -83,7 +83,7 @@ var KB_FRONT_H = 30;                    // height of the bottom shell at the fro
 var KB_FRAME_H = 15;                    // top shell: the keys stand in wells this deep
 var KB_KEY_H = 30;                      // keycap, from the bottom of its well
 var KB_TRAVEL = 9;                      // how far a key goes down
-var KB_CABLE_X = 300;                   // where the cable leaves the back of the case
+var KB_CABLE_X = -300;                  // where the cable leaves the back of the case: on the tower's side
 var KEY_GAP = 1.5;                      // half the gap between two keys
 var KEY_TOP = { side: 8.5, back: 6.5, front: 10.5 }; // flat top of a cap, measured from the edges of its place
 var KEY_LIGHT = "#e3e0d7";              // keys that type
@@ -105,6 +105,23 @@ var KB_WELLS = (function () {
         box(19, 1.5, 4, 5)
     ];
 })();
+
+// Mouse on its pad, right of the keyboard. Where on the pad it is comes from Mouse in
+// index.js: it is dragged about with the pointer, and never leaves the pad
+var MOUSE_W = 160;
+var MOUSE_L = 270;
+var MOUSE_H = 92;
+var MOUSE_BASE = 7;                     // its darker bottom shell
+// how far its centre goes, across and along: in the screen's proportions, so that the
+// arrow on the screen moves as far one way as the other for the same push
+var MOUSE_TRAVEL = { x: 384, z: 288 };
+var PAD_MARGIN = 14;                    // pad left around the mouse at the ends of its travel
+var PAD_W = MOUSE_TRAVEL.x + MOUSE_W + 2 * PAD_MARGIN;
+var PAD_D = MOUSE_TRAVEL.z + MOUSE_L + 2 * PAD_MARGIN;
+var PAD_H = 8;                          // its thickness
+var PAD_X = 955;                        // its centre
+var PAD_Z = 305;
+var MOUSE_CABLE_R = 4.5;
 
 // The room around the desk, which stands against its back wall: about 4 × 3.6 m, 2.6 m high
 var CM = 28;                            // model units to the centimetre (the desk is about 110 cm wide)
@@ -173,7 +190,7 @@ var ROAM_CENTRE = [(ROOM_X0 + ROOM_X1) / 2, FLOOR_Y + 105 * CM, ROOM_Z0 + 100 * 
 var ROAM_RADIUS = 5200;
 /** Double-click on a model → the view that zooms in on it (on a wall or the floor: the whole room). */
 var PART_VIEW = {
-    monitor: "front", keyboard: "keyboard", tower: "tower", frame: "frame",
+    monitor: "front", keyboard: "keyboard", mouse: "mouse", tower: "tower", frame: "frame",
     shelf: "shelf", poster: "poster", medal: "medal", guitar: "guitar", plant: "plant", room: "room"
 };
 /** The scenery's views: from which side (theta, phi) each item is looked at, and how much air around it. */
@@ -1265,26 +1282,26 @@ function buildKeyboard(leds, keys) {
     group.userData.deck = deck; // the board itself, without the cable
     group.position.set(KB_X, GROUND_Y, KB_Z);
 
-    // cable: out of the back of the case, along the desk between monitor and tower,
-    // round the tower and up to a socket of its back plate
+    // cable: out of the back of the case, along the desk between tower and monitor,
+    // round the tower's corner and up to a socket of its back plate
     var backWall = -(KB_FRONT_H + (y1 - y0) * Math.tan(KB_TILT)) / 2;
     var onDesk = function (x, y, z) {
         return new THREE.Vector3(x - KB_X, y, z - KB_Z);
     };
-    var gap = (BEZEL_HW + TOWER_X - TOWER_W / 2) / 2;
-    var socket = onDesk(TOWER_X + 130, 521, TOWER_Z - TOWER_D - 2);
+    var gap = (TOWER_X + TOWER_W / 2 - BEZEL_HW) / 2;
+    var towerBackZ = TOWER_Z - TOWER_D;
+    var socket = onDesk(TOWER_X + 130, 521, towerBackZ - 2);
     var backZ = KB_Z - y1;
     var route = new THREE.CatmullRomCurve3([
         new THREE.Vector3(KB_CABLE_X, y1 - 6, backWall).applyMatrix4(deck.matrix),
         new THREE.Vector3(KB_CABLE_X, y1 + 30, backWall).applyMatrix4(deck.matrix),
-        onDesk(KB_CABLE_X + 60, 7, backZ - 90),
+        onDesk(KB_CABLE_X - 60, 7, backZ - 90),
         onDesk(gap, 7, -90),
-        onDesk(gap + 4, 7, TOWER_Z - TOWER_D * 0.6),
-        onDesk(gap + 24, 7, TOWER_Z - TOWER_D - 30),
-        onDesk(TOWER_X - TOWER_W / 2 + 50, 7, TOWER_Z - TOWER_D - 68),
-        onDesk(TOWER_X + 80, 7, TOWER_Z - TOWER_D - 70),
-        onDesk(TOWER_X + 130, 70, TOWER_Z - TOWER_D - 62),
-        onDesk(TOWER_X + 130, 440, TOWER_Z - TOWER_D - 34),
+        onDesk(gap - 4, 7, TOWER_Z - TOWER_D * 0.6),
+        onDesk(gap - 24, 7, towerBackZ - 30),
+        onDesk(TOWER_X + 200, 7, towerBackZ - 62),
+        onDesk(TOWER_X + 130, 70, towerBackZ - 58),
+        onDesk(TOWER_X + 130, 440, towerBackZ - 34),
         socket.clone().setZ(socket.z - 22),
         socket
     ]);
@@ -1302,6 +1319,205 @@ function buildKeyboard(leds, keys) {
         mesh.castShadow = mesh.receiveShadow = true;
         group.add(mesh);
     });
+    return group;
+}
+
+// --------------------------------------------------------------------- mouse
+
+/** The back of the mouse, drawn flat as seen from above (far end at the top): the gaps around its two buttons. */
+function mouseBack(w, l) {
+    return canvasTexture(w, l, 4, function (ctx) {
+        ctx.fillStyle = "#" + COLOR_BEZEL.toString(16);
+        ctx.fillRect(0, 0, w, l);
+        var split = l * 0.42; // the buttons take the far end
+        // a gap between two parts: a dark line with a lit edge beside it
+        var gap = function (trace, dx, dy) {
+            ctx.lineCap = "round";
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.5)";
+            ctx.lineWidth = 1.4;
+            ctx.save();
+            ctx.translate(dx, dy);
+            ctx.beginPath();
+            trace();
+            ctx.stroke();
+            ctx.restore();
+            ctx.strokeStyle = "rgba(62, 60, 54, 0.8)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            trace();
+            ctx.stroke();
+        };
+        gap(function () {
+            ctx.moveTo(-10, split - 4);
+            ctx.quadraticCurveTo(w / 2, split + 12, w + 10, split - 4);
+        }, 0, 1.6);
+        gap(function () {
+            ctx.moveTo(w / 2, -10);
+            ctx.lineTo(w / 2, split + 3);
+        }, 1.6, 0);
+        ctx.fillStyle = "rgba(125, 122, 114, 0.75)";
+        ctx.font = "bold 8" + KEY_FONT;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("emersonmendes", w / 2, l * 0.83);
+    });
+}
+
+/**
+ * The mouse's shell, lying in its own xy plane like the keyboard (x across, y towards
+ * its far end, where the buttons and the cable are, z up from z0): a rounded outline,
+ * a little narrower at the far end, with walls that turn over into a back which is
+ * highest under the palm. Its UVs are its picture from above (see mouseBack).
+ * `outline(grow, z)` gives the ring of its foot, for the bottom shell.
+ */
+function mouseShell(w, l, h, z0) {
+    var hw = w / 2, hl = l / 2;
+    var AROUND = 64;
+    var SQUARE = 3.2;  // how square the outline is (2 = an ellipse)
+    var BOXY = 3.4;    // and the section through the shell
+    var HUMP = -0.25;  // where the back is highest, from -1 (near end) to 1 (far end)
+    var point = function (i, r, lift) {
+        var a = i / AROUND * Math.PI * 2;
+        var c = Math.cos(a), sn = Math.sin(a), e = 2 / SQUARE;
+        var y = hl * Math.sign(sn) * Math.pow(Math.abs(sn), e) * r;
+        var x = hw * Math.sign(c) * Math.pow(Math.abs(c), e) * r * (1 - 0.05 * y / hl);
+        var v = y / hl;
+        var high = v > HUMP ? 1 - 0.36 * Math.pow((v - HUMP) / (1 - HUMP), 2) : 1 - 0.5 * Math.pow((HUMP - v) / (1 + HUMP), 2);
+        return new THREE.Vector3(x, y, z0 + lift * (h - z0) * high);
+    };
+    var circle = function (r, lift) {
+        var pts = [];
+        for (var i = 0; i < AROUND; i++) pts.push(point(i, r, lift));
+        return pts;
+    };
+    // from the top down: how far out each ring is, and how high
+    var rings = [circle(0.03, 1), circle(0.12, 1), circle(0.22, 1)];
+    for (var k = 11; k >= 0; k--) {
+        var phi = k / 12 * Math.PI / 2;
+        rings.push(circle(Math.pow(Math.cos(phi), 2 / BOXY), Math.pow(Math.sin(phi), 2 / BOXY)));
+    }
+    var geo = loft(rings, false, true);
+    var p = geo.attributes.position;
+    var uv = [];
+    for (var i = 0; i < p.count; i++) uv.push((p.getX(i) + hw) / w, (p.getY(i) + hl) / l);
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    geo.userData.outline = function (grow, z) {
+        return circle(grow, 0).map(function (pt) {
+            return pt.setZ(z);
+        });
+    };
+    return geo;
+}
+
+/**
+ * Mouse in the monitor's beige, on a black pad, with a cable to the tower. Where it
+ * is on the pad comes from Mouse in index.js (0..1 across and along the pad):
+ * group.userData.lay(x, y) puts it there, and its cable follows. userData.set is
+ * the pad with the mouse on it (without the cable), userData.pad and userData.body
+ * the two of them; the meshes of the mouse itself carry userData.mouse, which is how
+ * Monitor3D.mouseAt tells it from its pad.
+ */
+function buildMouse() {
+    var group = new THREE.Group();
+    group.name = "mouse";
+    var set = new THREE.Group();
+    var body = new THREE.Group();
+    var rubber = new THREE.MeshStandardMaterial({ color: 0x141417, roughness: 0.93 });
+    var baseMat = new THREE.MeshStandardMaterial({ color: COLOR_BODY, roughness: 0.68 });
+    var cableMat = new THREE.MeshStandardMaterial({ color: 0x8e8c85, roughness: 0.7 });
+    var shadowed = function (mesh) {
+        mesh.castShadow = mesh.receiveShadow = true;
+        return mesh;
+    };
+
+    var bevel = 1.5;
+    var pad = shadowed(new THREE.Mesh(new THREE.ExtrudeGeometry(
+        roundedRect(new THREE.Shape(), -PAD_W / 2 + bevel, -PAD_D / 2 + bevel, PAD_W / 2 - bevel, PAD_D / 2 - bevel, 30),
+        { depth: PAD_H - 2 * bevel, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 8 }
+    ), rubber));
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.y = bevel;
+
+    var shell = mouseShell(MOUSE_W, MOUSE_L, MOUSE_H, MOUSE_BASE);
+    var parts = [
+        new THREE.Mesh(shell, new THREE.MeshStandardMaterial({ map: mouseBack(MOUSE_W, MOUSE_L), roughness: 0.55 })),
+        new THREE.Mesh(loft([shell.userData.outline(0.985, MOUSE_BASE), shell.userData.outline(0.95, 0)]), baseMat),
+        // where the cable comes out of the far end
+        new THREE.Mesh(new THREE.CylinderGeometry(MOUSE_CABLE_R + 1, MOUSE_CABLE_R + 4, 20, 16), cableMat)
+    ];
+    parts[2].position.set(0, MOUSE_L / 2 + 2, 20); // (it sticks out less than PAD_MARGIN)
+    parts.forEach(function (mesh) {
+        mesh.userData.mouse = true;
+        body.add(shadowed(mesh));
+    });
+    body.rotation.x = -Math.PI / 2;
+    set.add(pad, body);
+    group.add(set);
+    group.position.set(PAD_X, GROUND_Y, PAD_Z);
+
+    // cable: from the mouse's far end off the pad, along the desk behind the monitor to
+    // the tower, and up to a socket of its back plate, over the keyboard's
+    var R = MOUSE_CABLE_R;
+    var here = function (x, y, z) {
+        return new THREE.Vector3(x - PAD_X, y, z - PAD_Z);
+    };
+    var padBack = PAD_Z - PAD_D / 2;
+    var towerBackZ = TOWER_Z - TOWER_D;
+    var socket = here(TOWER_X + 130, 581, towerBackZ - 2);
+    var fixed = [
+        here(PAD_X - 50, R, padBack - 150),
+        here(PAD_X - 90, R, padBack - 250),
+        here(PAD_X - 250, R, -520),
+        here(430, R, -800),
+        here(-60, R, -1010),
+        here(TOWER_X + TOWER_W / 2 + 190, R, towerBackZ - 62),
+        here(TOWER_X + TOWER_W / 2 + 30, R, towerBackZ - 86),
+        here(TOWER_X + 180, R, towerBackZ - 88),
+        here(TOWER_X + 130, 80, towerBackZ - 82),
+        here(TOWER_X + 130, 520, towerBackZ - 62),
+        socket.clone().setZ(socket.z - 24),
+        socket
+    ];
+    var MOVING = 3; // the points before those: they go with the mouse
+    /** The stretch between two points of the route, lying on the desk (or the pad) and not in it. */
+    var stretch = function (route, from, to, steps) {
+        var last = route.points.length - 1, pts = [];
+        for (var i = 0; i <= steps; i++) {
+            var pt = route.getPoint((from + (to - from) * i / steps) / last);
+            var onPad = Math.abs(pt.x) < PAD_W / 2 && Math.abs(pt.z) < PAD_D / 2;
+            pts.push(pt.setY(Math.max(pt.y, R + 0.5 + (onPad ? PAD_H : 0))));
+        }
+        return new THREE.CatmullRomCurve3(pts);
+    };
+    var lead = shadowed(new THREE.Mesh(new THREE.BufferGeometry(), cableMat)); // from the mouse to where the cable lies still
+    var rest = shadowed(new THREE.Mesh(new THREE.BufferGeometry(), cableMat));
+    var plug = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(12, 12, 28, 20), cableMat));
+    plug.rotation.x = Math.PI / 2;
+    plug.position.copy(socket).setZ(socket.z - 14);
+    group.add(lead, rest, plug);
+
+    group.userData.set = set;
+    group.userData.pad = pad;
+    group.userData.body = body;
+    group.userData.lay = function (x, y) {
+        var mx = (x - 0.5) * MOUSE_TRAVEL.x, mz = (y - 0.5) * MOUSE_TRAVEL.z;
+        body.position.set(mx, PAD_H, mz);
+        // the cable is as long as the near end of the pad takes: nearer the far end,
+        // what is left over of it bows out sideways
+        var nose = mz - MOUSE_L / 2;
+        var spare = (1 - y) * MOUSE_TRAVEL.z;
+        var route = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(mx, PAD_H + 20, nose + 8),
+            new THREE.Vector3(mx, PAD_H + 17, nose - 40),
+            new THREE.Vector3((mx + fixed[0].x) / 2 + spare * 0.12, R, (nose - 40 + fixed[0].z) / 2 - 10)
+        ].concat(fixed));
+        lead.geometry.dispose();
+        lead.geometry = new THREE.TubeGeometry(stretch(route, 0, MOVING + 1, 40), 56, R, 8);
+        if (!rest.geometry.attributes.position) {
+            rest.geometry = new THREE.TubeGeometry(stretch(route, MOVING + 1, route.points.length - 1, 150), 220, R, 8);
+        }
+    };
+    group.userData.lay(0.5, 0.5);
     return group;
 }
 
@@ -2584,8 +2800,8 @@ var Monitor3D = {
     /** Keycaps of the keyboard, by the key's code ("KeyA", "Enter"...). */
     keys: {},
     /**
-     * The models, by name: monitor, tower, desk, frame (the picture frame), keyboard, and
-     * the scenery around them: room (floor, walls, window), shelf, poster, medal, guitar, plant.
+     * The models, by name: monitor, tower, desk, frame (the picture frame), keyboard,
+     * mouse (with its pad), and the scenery around them: room (floor, walls, window), shelf, poster, medal, guitar, plant.
      */
     parts: {},
     /**
@@ -2658,12 +2874,25 @@ var Monitor3D = {
                 min: Monitor3D.reach(deck, target) + CLEAR
             };
         }
+        if (view === "mouse") {
+            // the whole pad, from the side of the hand and above
+            var set = parts.mouse.userData.set; // (the pad and the mouse, without the cable)
+            target = parts.mouse.userData.pad.getWorldPosition(new THREE.Vector3());
+            target.y = GROUND_Y + PAD_H;
+            return {
+                target: target,
+                theta: -0.25,
+                phi: 0.85,
+                radius: Monitor3D.fitDistance(PAD_W * 1.5, PAD_D * 1.35),
+                min: Monitor3D.reach(set, target) + CLEAR
+            };
+        }
         if (view === "tower") {
             // its front, a little from the monitor's side and from above
             target = new THREE.Vector3(TOWER_X, GROUND_Y + TOWER_H / 2, TOWER_Z - TOWER_D / 2);
             return {
                 target: target,
-                theta: -0.2,
+                theta: 0.2,
                 phi: 1.45,
                 radius: Monitor3D.fitDistance(TOWER_W * 1.6, TOWER_H * 1.22) + TOWER_D / 2,
                 min: Monitor3D.reach(parts.tower, target) + CLEAR
@@ -2712,15 +2941,15 @@ var Monitor3D = {
                 min: Monitor3D.reach(parts[view], target) + CLEAR
             };
         }
-        // three-quarter view, a little from above, of the monitor with the keyboard in
-        // front of it, the tower next to it and the picture frame beyond; close enough
-        // that the monitor dominates (the top of the tower may run off the window, the
-        // photo and the keyboard may not)
+        // three-quarter view, a little from above and from the tower's side, of the
+        // monitor between the tower and the picture frame, with the keyboard and the
+        // mouse in front of it; as close as still shows them all (the top of the tower
+        // may run off the window; the photo, the keyboard and the mouse pad may not)
         return {
-            target: new THREE.Vector3(420, -330, BODY_Z + 50),
-            theta: -0.44,
+            target: new THREE.Vector3(105, -350, BODY_Z + 50),
+            theta: -0.4,
             phi: 1.28,
-            radius: Monitor3D.fitDistance(2600, 1850) * 0.91,
+            radius: Monitor3D.fitDistance(2950, 1800),
             min: MIN_DISTANCE
         };
     },
@@ -2858,17 +3087,23 @@ var Monitor3D = {
         return content.contains(el) && content.scrollHeight > content.clientHeight + 1 && getComputedStyle(content).overflowY !== "hidden";
     },
 
+    /** The ray from the camera through a point of the page (Monitor3D.raycaster is left aimed along it). */
+    rayAt: function (clientX, clientY) {
+        var r = Monitor3D.stage().getBoundingClientRect();
+        var point = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2);
+        Monitor3D.scene.updateMatrixWorld();
+        Monitor3D.camera.updateMatrixWorld();
+        Monitor3D.raycaster.setFromCamera(point, Monitor3D.camera);
+        return Monitor3D.raycaster.ray;
+    },
+
     /**
      * Casts a ray from the camera through a point of the page: the first of the models
      * it meets (three.js' intersection: object, point, distance), the room's walls and
      * floor included, or undefined. Monitor3D.raycaster.ray is left holding the ray.
      */
     cast: function (clientX, clientY) {
-        var r = Monitor3D.stage().getBoundingClientRect();
-        var point = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2);
-        Monitor3D.scene.updateMatrixWorld();
-        Monitor3D.camera.updateMatrixWorld();
-        Monitor3D.raycaster.setFromCamera(point, Monitor3D.camera);
+        Monitor3D.rayAt(clientX, clientY);
         var solids = [Monitor3D.screenMesh];
         for (var name in Monitor3D.parts) solids.push(Monitor3D.parts[name]);
         return Monitor3D.raycaster.intersectObjects(solids, true)[0];
@@ -2896,6 +3131,29 @@ var Monitor3D = {
     keyAt: function (clientX, clientY) {
         var hit = Monitor3D.hitAt(clientX, clientY);
         return hit ? hit.code : null;
+    },
+
+    /**
+     * The point of the mouse (the thing itself, not its pad or its cable) that is drawn
+     * at a point of the page, or null: also where something else stands in front of it.
+     */
+    mouseAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return hit && hit.object.userData.mouse ? hit.point : null;
+    },
+
+    /**
+     * Takes the mouse to a place of the desk (x, z of its centre), as far as its pad
+     * lets it go: Mouse (index.js) keeps where it is, and moves the arrow on the screen.
+     */
+    moveMouse: function (x, z) {
+        window.Mouse.moveTo((x - PAD_X) / MOUSE_TRAVEL.x + 0.5, (z - PAD_Z) / MOUSE_TRAVEL.z + 0.5);
+    },
+
+    /** The mouse of the model follows Mouse (index.js). */
+    syncMouse: function () {
+        Monitor3D.parts.mouse.userData.lay(window.Mouse.x, window.Mouse.y);
+        Monitor3D.requestRender(true);
     },
 
     /** The keys and lock LEDs of the keyboard follow Keyboard (index.js). */
@@ -2987,8 +3245,10 @@ var Monitor3D = {
         parts.desk = buildDesk();
         parts.frame = buildFrame();
         parts.keyboard = buildKeyboard(Monitor3D.leds, Monitor3D.keys);
+        parts.mouse = buildMouse();
         Monitor3D.raycaster = new THREE.Raycaster();
         window.Keyboard.onChange = Monitor3D.syncKeys;
+        window.Mouse.onChange = Monitor3D.syncMouse;
         ScreenTexture.init();
         Monitor3D.screenMesh = buildScreen();
         Monitor3D.screenMesh.material.uniforms.uMap.value = ScreenTexture.texture;
@@ -3104,20 +3364,56 @@ var Monitor3D = {
             delete held[e.pointerId];
             window.Keyboard.release(code);
         };
+        // The mouse has no DOM either. It is held where WebGL draws it and goes with the
+        // pointer, over the desk: the spot it was taken by stays under the pointer, as
+        // far as the pad lets the mouse go
+        var grip = null; // pointer id, the height of that spot and where the mouse's centre is from it
+        var slide = function (e) {
+            if (!grip || e.pointerId !== grip.id) return;
+            if (!e.buttons) return drop(e); // (let go where the page could not see it)
+            var ray = Monitor3D.rayAt(e.clientX, e.clientY);
+            var t = Math.abs(ray.direction.y) > 1e-4 ? (grip.y - ray.origin.y) / ray.direction.y : -1;
+            if (t <= 0) return; // the pointer is over the horizon: no place of the desk there
+            Monitor3D.moveMouse(ray.origin.x + t * ray.direction.x + grip.dx, ray.origin.z + t * ray.direction.z + grip.dz);
+        };
+        var drop = function (e) {
+            if (!grip || e.pointerId !== grip.id) return;
+            grip = null;
+            stage.classList.remove("is-holding-mouse");
+        };
         stage.addEventListener("pointerdown", function (e) {
-            var code = e.button === 0 ? Monitor3D.keyAt(e.clientX, e.clientY) : null;
-            if (!code) return;
-            e.stopPropagation();
-            e.preventDefault(); // no text selection, and the focus stays where it is
-            if (window.Keyboard.press(code)) held[e.pointerId] = code;
+            var hit = e.button === 0 && Monitor3D.enabled ? Monitor3D.cast(e.clientX, e.clientY) : null;
+            if (!hit) return;
+            var code = hit.object.userData.code;
+            if (code) {
+                e.stopPropagation();
+                e.preventDefault(); // no text selection, and the focus stays where it is
+                if (window.Keyboard.press(code)) held[e.pointerId] = code;
+            } else if (hit.object.userData.mouse && !grip) {
+                e.stopPropagation();
+                e.preventDefault();
+                var centre = Monitor3D.parts.mouse.userData.body.getWorldPosition(new THREE.Vector3());
+                grip = { id: e.pointerId, y: hit.point.y, dx: centre.x - hit.point.x, dz: centre.z - hit.point.z };
+                stage.classList.add("is-holding-mouse");
+                try {
+                    stage.setPointerCapture(e.pointerId); // it keeps following a pointer that leaves the window
+                } catch (err) {} // (not a pointer the browser knows: a scripted one)
+                var hint = document.getElementById("view-hint");
+                if (hint) hint.classList.add("is-hidden");
+            }
         }, true);
         stage.addEventListener("pointermove", function (e) {
-            var code = Monitor3D.interacting ? null : Monitor3D.keyAt(e.clientX, e.clientY);
+            var hit = Monitor3D.interacting || grip ? null : Monitor3D.cast(e.clientX, e.clientY);
+            var code = hit ? hit.object.userData.code || null : null;
             if (held[e.pointerId] && held[e.pointerId] !== code) lift(e); // slid off the key
             stage.classList.toggle("is-over-key", !!code);
+            stage.classList.toggle("is-over-mouse", !!hit && hit.object.userData.mouse === true);
         });
-        window.addEventListener("pointerup", lift, true);
-        window.addEventListener("pointercancel", lift, true);
+        window.addEventListener("pointermove", slide, true);
+        [lift, drop].forEach(function (letGo) {
+            window.addEventListener("pointerup", letGo, true);
+            window.addEventListener("pointercancel", letGo, true);
+        });
 
         // A double click on one of the models zooms in on it. Not on the terminal (it
         // selects a word there), on a button or on a key: those were two clicks
@@ -3215,6 +3511,7 @@ var Monitor3D = {
         Monitor3D.enabled = true;
         Monitor3D.syncLeds();
         Monitor3D.syncKeys();
+        Monitor3D.syncMouse();
         Monitor3D.resize();
         if (Monitor3D.view === "custom") Monitor3D.render();
         else Monitor3D.setView(Monitor3D.view, false);
@@ -3243,8 +3540,9 @@ var Monitor3D = {
         var content = document.getElementById("crt-content");
         content.scrollTop = content.scrollHeight;
         window.CrtScroll.update();
-        // the CSS monitor has no tower to switch the computer back on with
+        // the CSS monitor has no tower to switch the computer back on with, and no mouse
         if (!window.Computer.isOn) window.Computer.turnOn();
+        window.Mouse.hide();
     },
 
     /** Turns 3D on or off to match the viewport, and keeps its size up to date. */
@@ -3286,7 +3584,7 @@ var Monitor3D = {
     /**
      * Asks for a frame. The shadows are kept from one frame to the next (the light
      * stands still, and so does nearly everything): `moved` says that something that
-     * casts one has moved, a key or a button, so they are worked out again.
+     * casts one has moved, a key, a button or the mouse, so they are worked out again.
      */
     requestRender: function (moved) {
         if (moved && Monitor3D.webgl) Monitor3D.webgl.shadowMap.needsUpdate = true;
