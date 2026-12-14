@@ -955,7 +955,7 @@ body.is-3d #pc-reset {
     outline-offset: 3px;
 }
 
-/* Floating menu outside the monitor: the monitor straight on, each other item up close, the three-quarter view */
+/* Floating menu outside the monitor: the monitor straight on, the three-quarter view */
 body.is-3d .view-menu {
     display: flex;
     flex-direction: column;
@@ -1021,10 +1021,13 @@ body.is-3d .view-hint {
     transform: translateX(-50%);
     margin: 0;
     padding: 5px 12px;
-    border-radius: 999px;
+    border-radius: 14px;
     font-size: 12px;
     letter-spacing: 0.5px;
-    white-space: nowrap;
+    /* (clear of the view menu in a narrow window: the text then wraps) */
+    max-width: calc(100% - 190px);
+    width: max-content;
+    text-align: center;
     color: #9aa0a8;
     background: rgba(16, 18, 21, 0.7);
     pointer-events: none;

@@ -689,7 +689,7 @@ test("3D monitor: the floating menu's front view centres the monitor and shows i
     const stage = w.document.getElementById("stage3d");
     const screen = w.document.querySelector(".crt-screen");
     const tilted = screen.getBoundingClientRect();
-    eq(menuViews(), ["front", "keyboard", "tower", "frame", "free"]);
+    eq(menuViews(), ["front", "free"]);
     eq(pressed(), ["free"]);
     ok(!stage.contains(w.document.getElementById("view-menu")), "menu is outside the monitor");
 
@@ -785,7 +785,7 @@ const dblclickAt = (pt) => {
     el.dispatchEvent(new w.MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0, clientX: pt.x, clientY: pt.y }));
 };
 
-test("3D monitor: the menu zooms in on the keyboard, the tower and the picture frame", async () => {
+test("3D monitor: the keyboard, the tower and the picture frame have a view each, which shows them whole", async () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
     await waitFor(() => M.parts.frame.userData.loaded, 5000, "the photo to load");
@@ -804,13 +804,13 @@ test("3D monitor: the menu zooms in on the keyboard, the tower and the picture f
         M.setView("free");
         const centre = new M.THREE.Box3().setFromObject(item.shown).getCenter(new M.THREE.Vector3());
         const before = M.camera.position.distanceTo(centre);
-        w.document.getElementById("view-" + item.view).click();
+        ok(!w.document.getElementById("view-" + item.view), item.view + ": no button of the menu for it");
+        M.setView(item.view);
         eq(M.view, item.view);
-        eq(pressed(), [item.view]);
+        eq(pressed(), [], item.view + ": neither of the menu's two");
         check(item, "");
         const after = M.camera.position.distanceTo(centre);
         ok(after < before, item.view + ": nearer to it than in the three-quarter view: " + after + " vs " + before);
-        ok(w.document.activeElement !== w.document.getElementById("view-" + item.view), "button does not keep focus");
     }
     // the photo is looked at straight on, the keys from above
     M.setView("frame");
@@ -842,7 +842,7 @@ test("3D monitor: the menu zooms in on the keyboard, the tower and the picture f
     near(pose().radius, free.radius, 1e-3, "from the three-quarter distance");
 });
 
-test("3D monitor: zoomed in on an item, the wheel and the drag stay on it", () => {
+test("3D monitor: around an item, the closest orbit keeps the camera out of it", () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
     const free = M.poseOf("free");
@@ -850,35 +850,27 @@ test("3D monitor: zoomed in on an item, the wheel and the drag stay on it", () =
         M.setView(item.view);
         const start = pose();
         const target = start.target.clone();
-        ok(M.poseOf(item.view).min < start.radius, item.view + ": room to zoom in further");
-        for (let i = 0; i < 80; i++) wheel(stage, -100);
-        near(pose().radius, M.poseOf(item.view).min, 1e-3, item.view + ": stops at its own closest distance");
-        eq(M.view, "custom");
-        near(pose().target.distanceTo(target), 0, 1e-6, item.view + ": zooming keeps looking at it");
-        const drawn = drawnBox(item.corners());
-        ok(drawn.right - drawn.left > stage.clientWidth || drawn.bottom - drawn.top > stage.clientHeight, item.view + ": closer than the window can show whole");
-        // as close as it gets, the camera is still outside the item, whichever side it is on
+        const min = M.poseOf(item.view).min;
+        eq(M.controls.minDistance, min, item.view + ": the view sets how close the camera may orbit");
+        ok(min < start.radius, item.view + ": room to come closer");
+        // at that distance the camera is outside the item, whichever side it is on
         const box = new M.THREE.Box3().setFromObject(item.shown);
-        const closest = pose();
         for (let theta = -Math.PI; theta < Math.PI; theta += Math.PI / 8) {
             for (const phi of [M.controls.minPolarAngle, 0.8, 1.2, M.controls.maxPolarAngle]) {
-                M.applyPose({ target, theta, phi, radius: closest.radius });
+                M.applyPose({ target, theta, phi, radius: min });
                 ok(!box.containsPoint(M.camera.position), item.view + ": the camera stays out of it (theta " + theta.toFixed(2) + ", phi " + phi + ")");
             }
         }
-        M.applyPose(closest);
+        M.applyPose(start);
         M.render();
 
         drag(stage, 150, 0);
         ok(Math.abs(pose().theta - start.theta) > 0.05, item.view + ": dragging turns the camera");
         near(pose().target.distanceTo(target), 0, 1e-6, item.view + ": around the item");
     }
-    // back at the monitor the camera may not come that close
     M.setView("free");
-    eq(M.controls.minDistance, free.min);
+    eq(M.controls.minDistance, free.min, "back at the monitor, its own limit");
     ok(M.poseOf("frame").min < free.min && M.poseOf("keyboard").min < free.min, "small items let the camera closer than the monitor does");
-    for (let i = 0; i < 80; i++) wheel(stage, -100);
-    near(pose().radius, free.min, 1e-3, "the monitor's closest distance");
 });
 
 test("3D monitor: an eased move between views only tightens the zoom limit on arrival", () => {
@@ -886,8 +878,9 @@ test("3D monitor: an eased move between views only tightens the zoom limit on ar
     const stage = w.document.getElementById("stage3d");
     const frame = M.poseOf("frame"), free = M.poseOf("free");
     M.setView("frame");
-    for (let i = 0; i < 80; i++) wheel(stage, -100);
-    near(pose().radius, frame.min, 1e-3, "as close to the photo as it gets");
+    M.applyPose(Object.assign({}, frame, { radius: frame.min }));
+    M.render();
+    near(pose().radius, frame.min, 1e-3, "as close to the photo as its orbit gets");
     M.animate = true;
     try {
         M.setView("free");
@@ -935,7 +928,7 @@ test("3D monitor: a double click on an item zooms in on it", async () => {
         eq(M.hitAt(pt.x, pt.y), { part, code: null }, part + " is what is drawn there");
         dblclickAt(pt);
         eq(M.view, views[part], "double click on the " + part);
-        eq(pressed(), [views[part]]);
+        eq(pressed(), part === "monitor" ? ["front"] : [], "only the monitor's view has a button of the menu");
         near(pose().radius, M.poseOf(views[part]).radius, 1e-3, part + ": at its view's distance");
     }
     // from one item straight to the next: the frame is in sight in the tower's view
@@ -977,42 +970,220 @@ test("3D monitor: a double click on an item zooms in on it", async () => {
     }
 });
 
-test("3D monitor: the mouse wheel zooms, within limits", () => {
+/** A page point on whole pixels: that is all a wheel event carries. */
+const whole = (pt) => ({ x: Math.round(pt.x), y: Math.round(pt.y) });
+/** The camera's line of sight, and how deep along it a point of the scene is. */
+const forward = () => pose().target.clone().sub(w.Monitor3D.camera.position).normalize();
+const depthOf = (point) => point.clone().sub(w.Monitor3D.camera.position).dot(forward());
+
+test("3D monitor: the mouse wheel zooms at the pointer: what is under it stays under it", async () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const stage = w.document.getElementById("stage3d");
+    await waitFor(() => M.parts.frame.userData.loaded, 5000, "the photo to load");
+    M.scene.updateMatrixWorld();
+    const tower = new M.THREE.Box3().setFromObject(M.parts.tower);
+    const places = {
+        "a key": () => keyPoint("KeyG"),
+        "the photo": () => M.toScreen(M.parts.frame.userData.photo.getWorldPosition(new V())),
+        "the tower": () => M.toScreen(new V((tower.min.x + tower.max.x) / 2, tower.min.y + 520, tower.max.z)),
+    };
+    for (const name of Object.keys(places)) {
+        M.setView("free");
+        const pt = whole(places[name]());
+        const part = M.hitAt(pt.x, pt.y).part;
+        const spot = M.cast(pt.x, pt.y).point.clone(); // what the scene shows under the pointer
+        const from = pose(), camera = M.camera.position.clone();
+
+        const e = wheel(stage, -100, pt);
+        ok(e.defaultPrevented, "the page itself does not scroll");
+        let drawn = M.toScreen(spot);
+        near(drawn.x, pt.x, 0.01, name + ": still under the pointer (x)");
+        near(drawn.y, pt.y, 0.01, name + ": still under the pointer (y)");
+        near(M.camera.position.distanceTo(spot), camera.distanceTo(spot) * 0.95, 1e-6, name + ": a step closer to it");
+        near(pose().theta, from.theta, 1e-9, name + ": zooming does not turn the camera");
+        near(pose().phi, from.phi, 1e-9, name + ": nor tilt it");
+        near(pose().radius, depthOf(spot), 1e-6, name + ": the orbit centre is now as deep as it, straight ahead");
+        eq(M.view, "custom");
+        eq(pressed(), [], "no named view once the camera was moved");
+        ok(w.document.getElementById("view-hint").classList.contains("is-hidden"), "hint goes away after the first move");
+
+        wheel(stage, 100, pt);
+        near(M.camera.position.distanceTo(camera), 0, 1e-6, name + ": the wheel the other way, at the same place, undoes it");
+
+        // all the way in: it stops short of the thing, which is still what the pointer is on
+        for (let i = 0; i < 200; i++) wheel(stage, -100, pt);
+        near(M.camera.position.distanceTo(spot), M.ZOOM_CLEAR, 1e-6, name + ": stops at the closest distance from it");
+        drawn = M.toScreen(spot);
+        near(drawn.x, pt.x, 0.01, name + ": under the pointer all the way (x)");
+        near(drawn.y, pt.y, 0.01, name + ": under the pointer all the way (y)");
+        eq(M.hitAt(pt.x, pt.y).part, part, name + ": nothing came in between");
+        ok(camera.distanceTo(spot) > 4 * M.ZOOM_CLEAR, name + ": much closer than the view started");
+        M.render();
+        near(pose().radius, depthOf(spot), 1e-6, name + ": drawing does not push the camera back");
+    }
+
+    // that close, the keys still work, and a drag turns the camera around what was zoomed on
+    M.setView("free");
+    const key = whole(keyPoint("KeyG"));
+    for (let i = 0; i < 200; i++) wheel(stage, -100, key);
+    M.render();
+    click("KeyG");
+    eq(line(), "g|", "a key clicked from up close");
+    clearLine();
+    const centre = pose().target.clone();
+    ok(new M.THREE.Box3().setFromObject(M.parts.keyboard.userData.deck).expandByScalar(60).containsPoint(centre), "the orbit centre is at the keyboard");
+    drag(stage, 150, 0);
+    ok(Math.abs(pose().theta - M.poseOf("free").theta) > 0.05, "dragging turns the camera");
+    near(pose().target.distanceTo(centre), 0, 1e-6, "around that centre");
+
+    // a named view puts everything back
+    w.document.getElementById("view-free").click();
+    const free = M.poseOf("free");
+    near(M.camera.position.distanceTo(new V().setFromSphericalCoords(free.radius, free.phi, free.theta).add(free.target)), 0, 1e-6, "the three-quarter view again");
+    eq(M.controls.minDistance, free.min);
+});
+
+test("3D monitor: the wheel zooms within limits, also with nothing under the pointer", () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
-    const start = pose().radius;
+    const free = M.poseOf("free");
+    const inRoam = (msg) => ok(pose().target.distanceTo(M.roamCentre) <= M.ROAM_RADIUS + 1e-6, msg + ": the orbit centre stays around the desk");
 
-    const e = wheel(stage, -100);
-    ok(e.defaultPrevented, "the page itself does not scroll");
-    const closer = pose().radius;
-    ok(closer < start, "wheel up zooms in: " + closer + " < " + start);
-    eq(M.view, "custom");
-    eq(pressed(), [], "no named view once the camera was moved");
-    ok(w.document.getElementById("view-hint").classList.contains("is-hidden"), "hint goes away after the first move");
-
-    wheel(stage, 100);
-    ok(pose().radius > closer, "wheel down zooms out");
-
-    for (let i = 0; i < 80; i++) wheel(stage, -100);
-    near(pose().radius, M.controls.minDistance, 1e-3, "stops at the closest distance");
-    for (let i = 0; i < 80; i++) wheel(stage, 100);
+    // out, from the middle of the window
+    for (let i = 0; i < 200; i++) wheel(stage, 100);
     near(pose().radius, M.controls.maxDistance, 1e-3, "stops at the farthest distance");
-    near(pose().theta, M.poseOf("free").theta, 1e-6, "zooming does not rotate");
+    near(pose().theta, free.theta, 1e-9, "zooming does not turn the camera");
+    near(pose().phi, free.phi, 1e-9, "nor tilt it");
+    inRoam("far out");
+    M.render();
+    near(pose().radius, M.controls.maxDistance, 1e-3, "and stays there once drawn");
+
+    // the background: the camera goes towards the pointer all the same
+    M.setView("free");
+    const corner = { x: 3, y: 3 };
+    eq(M.hitAt(corner.x, corner.y), null, "nothing of the scene in the corner of the window");
+    const ray = new M.THREE.Raycaster();
+    const r = stage.getBoundingClientRect();
+    ray.setFromCamera(new M.THREE.Vector2((corner.x - r.left) / r.width * 2 - 1, 1 - (corner.y - r.top) / r.height * 2), M.camera);
+    const camera = M.camera.position.clone();
+    wheel(stage, -100, corner);
+    const moved = M.camera.position.clone().sub(camera);
+    ok(moved.length() > 50, "the camera moved: " + moved.length());
+    near(moved.normalize().dot(ray.ray.direction), 1, 1e-9, "along the line of the pointer");
+    near(pose().theta, free.theta, 1e-9, "without turning");
+    eq(M.view, "custom");
+
+    // zooming out at the edge of the window pushes the scene aside, but never out of reach
+    for (let i = 0; i < 300; i++) {
+        wheel(stage, 100, corner);
+        inRoam("step " + i);
+    }
+    ok(pose().radius <= M.controls.maxDistance + 1e-6, "within the farthest distance: " + pose().radius);
+    M.render();
+    inRoam("once drawn");
+
+    // the front view zooms at the pointer too: on the monitor's case, next to the screen
+    M.setView("front");
+    const front = M.poseOf("front");
+    const screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
+    const pt = whole({ x: screen.right + 18, y: screen.top + screen.height / 2 });
+    eq(M.hitAt(pt.x, pt.y).part, "monitor");
+    const spot = M.cast(pt.x, pt.y).point.clone();
+    for (let i = 0; i < 200; i++) wheel(stage, -100, pt);
+    near(M.camera.position.distanceTo(spot), M.ZOOM_CLEAR, 1e-6, "as close as it gets to the case");
+    const drawn = M.toScreen(spot);
+    near(drawn.x, pt.x, 0.01, "under the pointer (x)");
+    near(drawn.y, pt.y, 0.01, "under the pointer (y)");
+    near(pose().theta, front.theta, 1e-9, "still straight on");
 });
 
 test("3D monitor: over the terminal the wheel zooms too, unless there is text to scroll", () => {
+    const M = w.Monitor3D;
     const content = w.document.getElementById("crt-content");
+    const away = () => M.camera.position.length(); // from the middle of the screen
     ok(content.scrollHeight <= content.clientHeight, "nothing to scroll yet");
-    let before = pose().radius;
-    wheel(content, -100);
-    ok(pose().radius < before, "zooms");
+    let before = away();
+    const zoom = wheel(content, -100);
+    ok(away() < before, "zooms");
+    ok(zoom.defaultPrevented, "the page itself does not scroll");
 
     for (let i = 0; i < 4; i++) run("help");
     ok(content.scrollHeight > content.clientHeight, "terminal overflows");
-    before = pose().radius;
+    before = away();
     const e = wheel(content, -100);
-    eq(pose().radius, before, "the wheel is left to the terminal's own scrolling");
+    eq(away(), before, "the wheel is left to the terminal's own scrolling");
     ok(!e.defaultPrevented, "native scroll not cancelled");
+});
+
+test("3D monitor: dragging with the right button moves the scene across the window, any way", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const content = w.document.getElementById("crt-content");
+    /** Lets the drag's inertia run out (nothing is drawn by itself here). */
+    const settle = () => {
+        for (let i = 0; i < 400; i++) M.controls.update();
+        M.render();
+    };
+    const from = pose();
+    const spot = from.target.clone(); // drawn in the middle of the window
+    const mid = M.toScreen(spot);
+    near(mid.x, stage.clientWidth / 2, 0.01);
+
+    // diagonally: what was in the middle follows the pointer
+    drag(stage, 120, 80, undefined, 2);
+    settle();
+    let drawn = M.toScreen(spot);
+    near(drawn.x, mid.x + 120, 1, "moved right with the pointer");
+    near(drawn.y, mid.y + 80, 1, "and down");
+    near(pose().theta, from.theta, 1e-9, "the camera does not turn");
+    near(pose().phi, from.phi, 1e-9, "nor tilt");
+    near(pose().radius, from.radius, 1e-6, "nor come closer");
+    eq(M.view, "custom");
+    eq(pressed(), []);
+
+    // straight up
+    drag(stage, 0, -200, undefined, 2);
+    settle();
+    drawn = M.toScreen(spot);
+    near(drawn.x, mid.x + 120, 1, "no sideways move");
+    near(drawn.y, mid.y - 120, 1, "moved up");
+    ok(pose().target.y < from.target.y, "the camera went down for it");
+
+    // the left button still turns the camera, around the new centre
+    const moved = pose().target.clone();
+    drag(stage, 150, 0);
+    settle();
+    ok(pose().theta < from.theta, "left drag turns");
+    near(pose().target.distanceTo(moved), 0, 1e-6, "without moving the scene");
+
+    // only so far: the desk cannot be dragged out of reach
+    for (let i = 0; i < 30; i++) drag(stage, 600, 0, undefined, 2);
+    settle();
+    near(pose().target.distanceTo(M.roamCentre), M.ROAM_RADIUS, 1e-3, "stops at the edge of the scene");
+
+    // the terminal keeps its right button (its own menu), the keys of the keyboard do not
+    M.setView("free");
+    const menu = (el) => {
+        const e = new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+        el.dispatchEvent(e);
+        return e.defaultPrevented;
+    };
+    ok(menu(stage), "no browser menu over the scene");
+    ok(!menu(content), "the browser's menu over the terminal");
+    drag(content, 120, 80, undefined, 2);
+    settle();
+    near(pose().target.distanceTo(M.poseOf("free").target), 0, 1e-9, "no move from a right drag on the terminal");
+    eq(M.view, "free");
+    const key = keyPoint("KeyG");
+    drag(w.document.elementFromPoint(key.x, key.y), 120, 80, key, 2);
+    settle();
+    ok(pose().target.distanceTo(M.poseOf("free").target) > 50, "a right drag that starts on a key moves the scene");
+    ok(!w.Keyboard.isDown("KeyG"), "and does not press the key");
+    eq(line(), "|", "nothing typed");
+
+    w.document.getElementById("view-free").click();
+    near(pose().target.distanceTo(M.poseOf("free").target), 0, 1e-6, "a named view puts the scene back");
 });
 
 test("3D monitor: dragging around the screen rotates it; dragging on the screen does not", () => {
@@ -1074,27 +1245,18 @@ test("3D monitor: the model's power button and language keys are the real button
 
 test("3D monitor: view menu and hint are translated", async () => {
     const front = w.document.getElementById("view-front");
-    /** Title of the buttons of the three items, which is also their label. */
-    const titles = () => ["keyboard", "tower", "frame"].map((view) => {
-        const b = w.document.getElementById("view-" + view);
-        eq(b.getAttribute("aria-label"), b.title);
-        return b.title;
-    });
     eq(front.title, "Front view (centered)");
-    eq(titles(), ["Zoom in on the keyboard", "Zoom in on the computer", "Zoom in on the picture frame"]);
-    eq(w.document.getElementById("view-hint").textContent, "Drag to rotate · Scroll to zoom · Double-click an item to zoom in on it");
+    eq(w.document.getElementById("view-hint").textContent, "Drag to rotate · Right-drag to move · Scroll to zoom · Double-click to focus");
     try {
         await switchLang("pt");
         eq(front.title, "Vista frontal (centralizar)");
         eq(front.getAttribute("aria-label"), "Vista frontal (centralizar)");
         eq(w.document.getElementById("view-free").title, "Vista 3D");
-        eq(titles(), ["Aproximar do teclado", "Aproximar do computador", "Aproximar do porta-retrato"]);
         eq(w.document.getElementById("view-menu").getAttribute("aria-label"), "Vista do monitor");
-        eq(w.document.getElementById("view-hint").textContent, "Arraste para girar · Role para dar zoom · Clique duas vezes em um item para aproximar");
+        eq(w.document.getElementById("view-hint").textContent, "Arraste para girar · Botão direito para mover · Role para dar zoom · Duplo clique para focar");
         await switchLang("es");
         eq(front.title, "Vista frontal (centrar)");
-        eq(titles(), ["Acercar al teclado", "Acercar al ordenador", "Acercar al portarretratos"]);
-        eq(w.document.getElementById("view-hint").textContent, "Arrastra para girar · Desplaza para hacer zoom · Haz doble clic en un objeto para acercarlo");
+        eq(w.document.getElementById("view-hint").textContent, "Arrastra para girar · Botón derecho para mover · Desplaza para hacer zoom · Doble clic para enfocar");
     } finally {
         await switchLang("en");
     }

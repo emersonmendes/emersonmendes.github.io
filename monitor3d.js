@@ -121,6 +121,11 @@ var LED_OFF = 0x6f726a;
 
 var FOV = 35;
 var MIN_DISTANCE = 700;  // closest the camera gets to the monitor's centre
+var ZOOM_CLEAR = 240;    // closest the wheel brings it to what is under the pointer
+// The orbit centre (dragged with the right button, moved by zooming at the pointer)
+// stays in this ball around the desk and what stands on it: the scene cannot get lost
+var ROAM_CENTRE = [(DESK_X0 + DESK_X1) / 2, (FLOOR_Y + GROUND_Y + TOWER_H) / 2, (DESK_Z0 + DESK_Z1) / 2];
+var ROAM_RADIUS = 2200;
 /** Double-click on a model → the view that zooms in on it. */
 var PART_VIEW = { monitor: "front", keyboard: "keyboard", tower: "tower", frame: "frame" };
 var CORNER_SEGMENTS = 8;
@@ -1281,6 +1286,9 @@ var Monitor3D = {
      */
     view: "front",
     MOVE_MS: 800,
+    ZOOM_CLEAR: ZOOM_CLEAR,
+    ROAM_RADIUS: ROAM_RADIUS,
+    roamCentre: new THREE.Vector3().fromArray(ROAM_CENTRE),
     THREE: THREE,
     camera: null,
     controls: null,
@@ -1470,12 +1478,71 @@ var Monitor3D = {
     },
 
     /**
-     * What the scene draws at a point of the page: { part, code } with the name of the
-     * model in front there ("monitor", "keyboard"...) and, on a key of the keyboard,
-     * the key's code. Null where there is none (the floor, the background).
+     * Where to put the orbit centre: the point straight ahead of a camera (at `from`,
+     * looking along `forward`) at `depth`, or the nearest one to it that is still in
+     * the ball the centre may roam and within the zoom range. Null if there is none:
+     * the camera would be looking past the scene.
      */
-    hitAt: function (clientX, clientY) {
-        if (!Monitor3D.enabled) return null;
+    anchor: function (from, forward, depth) {
+        var c = Monitor3D.controls;
+        var o = from.clone().sub(Monitor3D.roamCentre);
+        var b = o.dot(forward);
+        var disc = b * b - (o.lengthSq() - ROAM_RADIUS * ROAM_RADIUS);
+        if (disc < 0) return null;
+        var lo = Math.max(-b - Math.sqrt(disc), 1);
+        var hi = Math.min(-b + Math.sqrt(disc), c.maxDistance);
+        if (lo > hi) return null;
+        return from.clone().addScaledVector(forward, Math.min(Math.max(depth, lo), hi));
+    },
+
+    /**
+     * Zooms by `scale` (below 1 = closer) at a point of the page: whatever the scene
+     * shows there stays there, as the camera goes to it or away from it, down to
+     * ZOOM_CLEAR from it. The orbit centre follows, straight ahead of the camera at
+     * the depth of that spot, so that turning and dragging afterwards go by what was
+     * zoomed on. Returns whether the camera moved.
+     */
+    zoomAt: function (clientX, clientY, scale) {
+        if (!Monitor3D.enabled) return false;
+        var c = Monitor3D.controls, cam = Monitor3D.camera;
+        var forward = c.target.clone().sub(cam.position).normalize();
+        var hit = Monitor3D.cast(clientX, clientY, true);
+        var ray = Monitor3D.raycaster.ray;
+        var depth = hit && hit.point.clone().sub(cam.position).dot(forward);
+        // over the background (or the floor in the distance): the spot of the ray that is
+        // as deep as the orbit centre
+        var spot = hit && depth <= c.maxDistance ? hit.point.clone() :
+            ray.at(cam.position.distanceTo(c.target) / ray.direction.dot(forward), new THREE.Vector3());
+        depth = spot.clone().sub(cam.position).dot(forward);
+        var away = spot.distanceTo(cam.position);
+        var k = scale < 1 ? Math.min(1, Math.max(scale, ZOOM_CLEAR / away)) : Math.max(1, Math.min(scale, c.maxDistance / depth));
+        if (k === 1) return false;
+        var position = cam.position.clone().sub(spot).multiplyScalar(k).add(spot);
+        var target = Monitor3D.anchor(position, forward, depth * k);
+        if (!target) return false;
+
+        Monitor3D.tween = null;
+        cam.position.copy(position);
+        c.target.copy(target);
+        // (the orbit centre may now be nearer than the view's own limit: let it)
+        c.minDistance = Math.min(c.minDistance, position.distanceTo(target));
+        Monitor3D.markView("custom");
+        Monitor3D.requestRender();
+        return true;
+    },
+
+    /** Whether the wheel over an element scrolls the terminal (which then keeps it) instead of zooming. */
+    wheelScrolls: function (el) {
+        var content = document.getElementById("crt-content");
+        return content.contains(el) && content.scrollHeight > content.clientHeight + 1 && getComputedStyle(content).overflowY !== "hidden";
+    },
+
+    /**
+     * Casts a ray from the camera through a point of the page: the first of the models
+     * it meets (three.js' intersection: object, point, distance), or undefined. With
+     * `floor`, the floor counts too. Monitor3D.raycaster.ray is left holding the ray.
+     */
+    cast: function (clientX, clientY, floor) {
         var r = Monitor3D.stage().getBoundingClientRect();
         var point = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2);
         Monitor3D.scene.updateMatrixWorld();
@@ -1483,7 +1550,18 @@ var Monitor3D = {
         Monitor3D.raycaster.setFromCamera(point, Monitor3D.camera);
         var solids = [Monitor3D.screenMesh];
         for (var name in Monitor3D.parts) solids.push(Monitor3D.parts[name]);
-        var hit = Monitor3D.raycaster.intersectObjects(solids, true)[0];
+        if (floor) solids.push(Monitor3D.floor);
+        return Monitor3D.raycaster.intersectObjects(solids, true)[0];
+    },
+
+    /**
+     * What the scene draws at a point of the page: { part, code } with the name of the
+     * model in front there ("monitor", "keyboard"...) and, on a key of the keyboard,
+     * the key's code. Null where there is none (the floor, the background).
+     */
+    hitAt: function (clientX, clientY) {
+        if (!Monitor3D.enabled) return null;
+        var hit = Monitor3D.cast(clientX, clientY);
         if (!hit) return null;
         var top = hit.object;
         while (top.parent && top.parent !== Monitor3D.scene) top = top.parent;
@@ -1569,7 +1647,8 @@ var Monitor3D = {
         ScreenTexture.init();
         Monitor3D.screenMesh = buildScreen();
         Monitor3D.screenMesh.material.uniforms.uMap.value = ScreenTexture.texture;
-        scene.add(parts.monitor, parts.tower, parts.desk, parts.frame, parts.keyboard, Monitor3D.screenMesh, buildFloor());
+        Monitor3D.floor = buildFloor();
+        scene.add(parts.monitor, parts.tower, parts.desk, parts.frame, parts.keyboard, Monitor3D.screenMesh, Monitor3D.floor);
 
         var gl = webgl.getContext();
         var info = gl.getExtension("WEBGL_debug_renderer_info");
@@ -1578,7 +1657,12 @@ var Monitor3D = {
 
         var camera = new THREE.PerspectiveCamera(FOV, 1, 20, 20000);
         var controls = new OrbitControls(camera, stage);
-        controls.enablePan = false;
+        // left button turns, right button drags the scene across the window (any direction);
+        // the wheel is ours (zoomAt), pinching is left to the controls
+        controls.enablePan = true;
+        controls.screenSpacePanning = true;
+        controls.cursor.copy(Monitor3D.roamCentre);
+        controls.maxTargetRadius = ROAM_RADIUS;
         controls.enableDamping = true;
         controls.dampingFactor = 0.09;
         controls.rotateSpeed = 0.75;
@@ -1639,12 +1723,25 @@ var Monitor3D = {
             el.addEventListener("pointerdown", keep);
             el.addEventListener("contextmenu", keep);
         });
-        // The wheel scrolls the terminal when it has something to scroll, and zooms otherwise
+        // The wheel scrolls the terminal when it has something to scroll, and zooms otherwise:
+        // at the pointer (zoomAt), in the capture phase, so that the camera controls, which
+        // would zoom at the orbit centre, never get it
         screen.addEventListener("wheel", function (e) {
-            var content = document.getElementById("crt-content");
-            var scrollable = content.scrollHeight > content.clientHeight + 1 && getComputedStyle(content).overflowY !== "hidden";
-            if (scrollable && content.contains(e.target)) e.stopPropagation();
+            if (Monitor3D.wheelScrolls(e.target)) e.stopPropagation();
         });
+        Monitor3D.stage().addEventListener("wheel", function (e) {
+            if (Monitor3D.wheelScrolls(e.target)) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (Monitor3D.interacting) return; // mid-drag
+            // (like the controls: lines and pages in pixels, a pinch on a touchpad counts more)
+            var delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1) * (e.ctrlKey ? 10 : 1);
+            if (!delta) return;
+            var scale = Math.pow(0.95, Math.abs(delta) * 0.01);
+            Monitor3D.zoomAt(e.clientX, e.clientY, delta < 0 ? scale : 1 / scale);
+            var hint = document.getElementById("view-hint");
+            if (hint) hint.classList.add("is-hidden");
+        }, { capture: true, passive: false });
 
         // The keyboard has no DOM: a key is pressed where WebGL draws it (keyAt), before
         // the camera controls or whatever lies under the pointer get the event

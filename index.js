@@ -37,10 +37,7 @@ var I18n = {
             "ui.view": "Monitor view",
             "ui.frontView": "Front view (centered)",
             "ui.freeView": "3D view",
-            "ui.keyboardView": "Zoom in on the keyboard",
-            "ui.towerView": "Zoom in on the computer",
-            "ui.frameView": "Zoom in on the picture frame",
-            "ui.viewHint": "Drag to rotate · Scroll to zoom · Double-click an item to zoom in on it",
+            "ui.viewHint": "Drag to rotate · Right-drag to move · Scroll to zoom · Double-click to focus",
             "ui.pcPower": "Power computer on/off",
             "ui.pcReset": "Reset computer",
             "screen.noSignal": "NO SIGNAL"
@@ -74,10 +71,7 @@ var I18n = {
             "ui.view": "Vista do monitor",
             "ui.frontView": "Vista frontal (centralizar)",
             "ui.freeView": "Vista 3D",
-            "ui.keyboardView": "Aproximar do teclado",
-            "ui.towerView": "Aproximar do computador",
-            "ui.frameView": "Aproximar do porta-retrato",
-            "ui.viewHint": "Arraste para girar · Role para dar zoom · Clique duas vezes em um item para aproximar",
+            "ui.viewHint": "Arraste para girar · Botão direito para mover · Role para dar zoom · Duplo clique para focar",
             "ui.pcPower": "Ligar/desligar o computador",
             "ui.pcReset": "Reiniciar o computador",
             "screen.noSignal": "SEM SINAL"
@@ -111,10 +105,7 @@ var I18n = {
             "ui.view": "Vista del monitor",
             "ui.frontView": "Vista frontal (centrar)",
             "ui.freeView": "Vista 3D",
-            "ui.keyboardView": "Acercar al teclado",
-            "ui.towerView": "Acercar al ordenador",
-            "ui.frameView": "Acercar al portarretratos",
-            "ui.viewHint": "Arrastra para girar · Desplaza para hacer zoom · Haz doble clic en un objeto para acercarlo",
+            "ui.viewHint": "Arrastra para girar · Botón derecho para mover · Desplaza para hacer zoom · Doble clic para enfocar",
             "ui.pcPower": "Encender/apagar el ordenador",
             "ui.pcReset": "Reiniciar el ordenador",
             "screen.noSignal": "SIN SEÑAL"
@@ -185,9 +176,6 @@ var I18n = {
         $("#lang-switch").attr("aria-label", I18n.t("ui.language"));
         $("#view-menu").attr("aria-label", I18n.t("ui.view"));
         $("#view-front").attr("aria-label", I18n.t("ui.frontView")).attr("title", I18n.t("ui.frontView"));
-        $("#view-keyboard").attr("aria-label", I18n.t("ui.keyboardView")).attr("title", I18n.t("ui.keyboardView"));
-        $("#view-tower").attr("aria-label", I18n.t("ui.towerView")).attr("title", I18n.t("ui.towerView"));
-        $("#view-frame").attr("aria-label", I18n.t("ui.frameView")).attr("title", I18n.t("ui.frameView"));
         $("#view-free").attr("aria-label", I18n.t("ui.freeView")).attr("title", I18n.t("ui.freeView"));
         $("#view-hint").text(I18n.t("ui.viewHint"));
         $("#pc-power").attr("aria-label", I18n.t("ui.pcPower")).attr("title", I18n.t("ui.pcPower"));

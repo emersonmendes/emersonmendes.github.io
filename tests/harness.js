@@ -134,26 +134,33 @@ function pose() {
     return w.Monitor3D.pose();
 }
 
-/** Mouse wheel over an element of the site (deltaY < 0 = scroll up / zoom in). */
-function wheel(target, deltaY) {
+/**
+ * Mouse wheel over an element of the site (deltaY < 0 = scroll up / zoom in), with the
+ * pointer at the page point `at`, or else in the middle of the element.
+ */
+function wheel(target, deltaY, at) {
     const r = target.getBoundingClientRect();
     const e = new w.WheelEvent("wheel", {
         bubbles: true, cancelable: true, deltaY,
-        clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+        clientX: at ? at.x : r.left + r.width / 2, clientY: at ? at.y : r.top + r.height / 2,
     });
     target.dispatchEvent(e);
     return e;
 }
 
-/** Mouse drag by (dx, dy) pixels starting on `target`: at its top-left corner + 5px, or at the page point `from`. */
-function drag(target, dx, dy, from) {
+/**
+ * Mouse drag by (dx, dy) pixels starting on `target`: at its top-left corner + 5px, or at
+ * the page point `from`. `button`: 0 = left (the default), 2 = right.
+ */
+function drag(target, dx, dy, from, button) {
+    button = button || 0;
     const stage = w.Monitor3D.stage();
     // synthetic pointers can't be captured; OrbitControls only needs the events
     stage.setPointerCapture = stage.releasePointerCapture = () => {};
     const r = target.getBoundingClientRect();
     const fire = (el, type, x, y) => el.dispatchEvent(new w.PointerEvent(type, {
         bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
-        button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y,
+        button, buttons: type === "pointerup" ? 0 : button === 2 ? 2 : 1, clientX: x, clientY: y,
     }));
     const x = from ? from.x : r.left + 5, y = from ? from.y : r.top + 5;
     fire(target, "pointerdown", x, y);
