@@ -121,8 +121,8 @@ var RUG = { x0: -2700, x1: 3300, z0: DESK_Z1 + 250, z1: DESK_Z1 + 250 + 150 * CM
 var WINDOW = { z0: ROOM_Z0 + 22 * CM, z1: ROOM_Z0 + 162 * CM, y0: FLOOR_Y + 90 * CM, y1: FLOOR_Y + 225 * CM };
 var BLIND = { pitch: 150, slat: 170, tilt: 0.45, off: 120 }; // slats: how far apart, how wide, how tilted; off the wall
 var SUN = [-0.5, -0.9, -0.6];
-// Against the back wall, from left to right: the shelves, the poster over the desk and
-// the guitar; the plant stands in the corner under the window
+// Against the back wall, from left to right: the shelves, the poster over the desk, the
+// medal and the guitar; the plant stands in the corner under the window
 var SHELF_X = -3750;
 var SHELF_W = 104 * CM;
 var SHELF_D = 32 * CM;
@@ -139,6 +139,12 @@ var POSTER_W = 60 * CM;                 // the print; the moulding goes around i
 var POSTER_H = 64 * CM;
 var GUITAR_X = 3550;
 var GUITAR_Y = FLOOR_Y + 90 * CM;       // bottom of its body
+var MEDAL_X = 2050;                     // between the poster and the guitar
+var MEDAL_Y = FLOOR_Y + 170 * CM;       // the peg it hangs from
+// The panel in the middle of the medal, waisted like a gi, in shares of the medal's
+// radius: half its width at the top (y1) and at the bottom (y0), and how far in its
+// sides are drawn between them
+var MEDAL_PANEL = { top: 0.6, y1: 0.7, pinch: 0.34, bottom: 0.62, y0: -0.74 };
 var PLANT_X = 4850;
 var PLANT_Z = ROOM_Z0 + 34 * CM;
 var COLOR_WALL = 0x3a3a41;
@@ -168,12 +174,13 @@ var ROAM_RADIUS = 5200;
 /** Double-click on a model → the view that zooms in on it (on a wall or the floor: the whole room). */
 var PART_VIEW = {
     monitor: "front", keyboard: "keyboard", tower: "tower", frame: "frame",
-    shelf: "shelf", poster: "poster", guitar: "guitar", plant: "plant", room: "room"
+    shelf: "shelf", poster: "poster", medal: "medal", guitar: "guitar", plant: "plant", room: "room"
 };
 /** The scenery's views: from which side (theta, phi) each item is looked at, and how much air around it. */
 var SCENERY_VIEW = {
     shelf: { theta: 0.3, phi: 1.46, margin: 1.12 },
     poster: { theta: 0, phi: Math.PI / 2, margin: 1.2 },
+    medal: { theta: 0.2, phi: 1.5, margin: 1.25 },
     guitar: { theta: 0.28, phi: 1.5, margin: 1.15 },
     plant: { theta: -0.45, phi: 1.42, margin: 1.15 }
 };
@@ -1952,6 +1959,261 @@ function buildGuitar() {
     return group;
 }
 
+// --------------------------------------------------------------------- medal
+
+/** Outline of the medal's panel on a path (a canvas one or a THREE one), around the medal's centre: sx, sy = its radius. */
+function medalPanel(path, sx, sy) {
+    var P = MEDAL_PANEL;
+    path.moveTo(-P.top * sx, P.y1 * sy);
+    path.lineTo(P.top * sx, P.y1 * sy);
+    path.quadraticCurveTo(P.pinch * sx, 0, P.bottom * sx, P.y0 * sy);
+    path.lineTo(-P.bottom * sx, P.y0 * sy);
+    path.quadraticCurveTo(-P.pinch * sx, 0, -P.top * sx, P.y1 * sy);
+    path.closePath();
+    return path;
+}
+
+/**
+ * What is struck on the medal's panel: two fighters on the ground, the one on his back
+ * throwing the other over him, and "JIU JITSU" under them, gold on a dark ground.
+ * Drawn from the medal's centre with its radius as 100, y down. With `relief`, how
+ * high each thing stands (white = highest) instead of its colour: the same picture
+ * as a bump map.
+ */
+function medalFace(relief) {
+    var P = MEDAL_PANEL;
+    var hw = Math.max(P.top, P.bottom) * 100, top = P.y1 * 100, h = (P.y1 - P.y0) * 100;
+    var C = relief ? { ground: "#202020", groove: "#000000", metal: "#a4a4a4", shine: "#ffffff", grit: "rgba(255, 255, 255, 0.1)" }
+        : { ground: "#2c1d0c", groove: "#1c1105", metal: "#d8a23b", shine: "#e9c067", grit: "rgba(216, 162, 59, 0.12)" };
+    var SCALE = 6;
+    var tex = canvasTexture(hw * 2, h, SCALE, function (ctx) {
+        ctx.translate(hw, top);
+        ctx.lineCap = ctx.lineJoin = "round";
+        ctx.fillStyle = C.ground;
+        ctx.fillRect(-hw, -top, hw * 2, h);
+        // the ground is stippled, not smooth
+        var rand = seeded(11);
+        for (var i = 0; i < 3000; i++) {
+            ctx.fillStyle = rand() < 0.5 ? C.grit : "rgba(0, 0, 0, 0.25)";
+            ctx.fillRect((rand() * 2 - 1) * hw, rand() * h - top, 0.8, 0.8);
+        }
+        // (heights run into each other: nothing struck has a sharp edge)
+        if (relief && "filter" in ctx) ctx.filter = "blur(" + SCALE * 0.4 + "px)";
+        // raised edge: the inner half of a line drawn along the outline
+        var edge = medalPanel(new Path2D(), 100, -100);
+        ctx.save();
+        ctx.clip(edge);
+        ctx.strokeStyle = C.groove;
+        ctx.lineWidth = 12;
+        ctx.stroke(edge);
+        ctx.strokeStyle = C.metal;
+        ctx.lineWidth = 8.5;
+        ctx.stroke(edge);
+        ctx.restore();
+
+        /**
+         * Limbs that lie at one height: each is its thickness and then its joints (a
+         * single joint is a ball). Drawn as a dark outline around them all, the metal,
+         * and a ridge of light along each (in the picture, towards the light).
+         */
+        var body = function (limbs) {
+            [[C.groove, 1, 2.6, 0], [C.metal, 1, 0, 0], [C.shine, 0.4, 0, relief ? 0 : -0.14]].forEach(function (pass) {
+                ctx.strokeStyle = pass[0];
+                limbs.forEach(function (limb) {
+                    var shift = pass[3] * limb[0];
+                    ctx.lineWidth = limb[0] * pass[1] + pass[2];
+                    ctx.beginPath();
+                    ctx.moveTo(limb[1][0] + shift, limb[1][1] + shift);
+                    limb.slice(limb.length > 2 ? 2 : 1).forEach(function (p) {
+                        ctx.lineTo(p[0] + shift + (limb.length > 2 ? 0 : 0.01), p[1] + shift);
+                    });
+                    ctx.stroke();
+                });
+            });
+        };
+        /** A belt: a dark band across a trunk. */
+        var belt = function (x0, y0, x1, y1) {
+            ctx.strokeStyle = C.groove;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+        };
+        // the one on his back has a foot in the other man's hip, lifting him...
+        body([[9.5, [5, 18], [10, -2]], [8.5, [10, -2], [19, -15]], [7, [19, -15], [15, -19]]]);
+        // ...who goes over head first, legs in the air, an arm flung out
+        body([[10, [2, -36], [14, -52]], [8.5, [14, -52], [29, -58]], [7, [29, -58], [33, -63]]]);
+        body([[18, [-24, -14], [-14, -28], [2, -36]], [15, [-33, -5]], [7, [-24, -16], [-33, -25], [-37, -35]], [8, [-37, -36]]]);
+        belt(-7.8, -40.6, -0.2, -25.4);
+        body([[11, [2, -36], [22, -45]], [9, [22, -45], [36, -33]], [7.5, [36, -33], [40, -39]]]);
+        // and the one on his back: trunk and head, the other knee up, a hand on the collar
+        body([[18, [-21, 15], [4, 19]], [15, [-31, 12]]]);
+        belt(-0.2, 10.5, 1.6, 27.5);
+        body([[11, [6, 19], [24, 4]], [9, [24, 4], [35, 21]], [7.5, [35, 21], [40, 19]]]);
+        body([[7, [-19, 12], [-9, 0], [-13, -13]], [8, [-13, -14]]]);
+
+        var word = function (text, size, x, y, width) {
+            ctx.font = "italic 900 " + size + "px 'Arial Black', Impact, 'Helvetica Neue', Arial, sans-serif";
+            ctx.textAlign = "center";
+            ctx.strokeStyle = C.groove;
+            ctx.lineWidth = size * 0.12;
+            ctx.strokeText(text, x, y, width);
+            ctx.fillStyle = C.metal;
+            ctx.fillText(text, x, y, width);
+        };
+        word("JIU", 13, -27, 42, 30);
+        word("JITSU", 30, 1, 66, 88);
+    });
+    if (relief) tex.colorSpace = THREE.NoColorSpace;
+    return tex;
+}
+
+/** Grosgrain of the medal's ribbon: fine ribs across it. One tile (it repeats) is four of them. */
+function ribbonWeave() {
+    var tex = canvasTexture(16, 16, 2, function (ctx) {
+        ctx.fillStyle = "#17171a";
+        ctx.fillRect(0, 0, 16, 16);
+        for (var y = 0; y < 16; y += 4) {
+            ctx.fillStyle = "#2b2b30";
+            ctx.fillRect(0, y, 16, 1.5);
+            ctx.fillStyle = "#0b0b0d";
+            ctx.fillRect(0, y + 2.5, 16, 1);
+        }
+    });
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+}
+
+/**
+ * Jiu-jitsu medal on the back wall, hanging by a black ribbon from a peg. Built in
+ * centimetres (the group is scaled) from the peg down: origin where the peg leaves
+ * the wall, y up, z away from the wall. The medal is openwork: a rim with a squared
+ * lug for the ribbon's slot, two rings inside it and, across them, the panel with
+ * the fighters (`medalFace`). group.userData: plate (all the metal), face (the
+ * panel's picture), ribbon and peg.
+ */
+function buildMedal() {
+    var group = new THREE.Group();
+    group.name = "medal";
+    var V = THREE.Vector3, V2 = THREE.Vector2;
+    var R = 5, T = 0.45;               // radius and thickness of the medal
+    var DROP = 21.5;                   // its centre hangs this far under the peg
+    var OFF_WALL = 0.2;                // its back: one half of the ribbon passes behind it
+    var RIBBON_W = 2.7, RIBBON_T = 0.06;
+    // in shares of the radius: where the rim ends, the rings, the lug and the slot cut
+    // in it, and how low the solid part under the slot comes (below it the medal is open)
+    var RIM = 0.925;
+    var RINGS = [[0.755, 0.83], [0.6, 0.67]];
+    var LUG = { hw: 0.585, top: 1.07, corner: 0.07 };
+    var SLOT = { hw: 0.46, y0: 0.86, y1: 0.95, corner: 0.04 };
+    var BAR = 0.66;
+    var GOLD = 0xd9a441, BRONZE = 0x3a2710, BLACK = 0x0e0e10;
+    /** Points of an arc, in centimetres (centre and radius in shares of the medal's). */
+    var arc = function (cx, cy, r, a0, a1, n) {
+        var pts = [];
+        for (var i = 0; i <= n; i++) {
+            var a = a0 + (a1 - a0) * i / n;
+            pts.push(new V2((cx + r * Math.cos(a)) * R, (cy + r * Math.sin(a)) * R));
+        }
+        return pts;
+    };
+    var HALF = Math.PI / 2;
+
+    // the plate: the circle with the lug on top; cut in it, the slot and the open middle
+    var shoulder = Math.acos(LUG.hw);  // where the lug's sides meet the circle
+    var c = LUG.corner;
+    var plate = new THREE.Shape(arc(0, 0, 1, Math.PI - shoulder, 2 * Math.PI + shoulder, 80).concat(
+        arc(LUG.hw - c, LUG.top - c, c, 0, HALF, 5),
+        arc(-LUG.hw + c, LUG.top - c, c, HALF, Math.PI, 5)
+    ));
+    c = SLOT.corner;
+    plate.holes.push(new THREE.Path(arc(SLOT.hw - c, SLOT.y0 + c, c, -HALF, 0, 4).concat(
+        arc(SLOT.hw - c, SLOT.y1 - c, c, 0, HALF, 4),
+        arc(-SLOT.hw + c, SLOT.y1 - c, c, HALF, Math.PI, 4),
+        arc(-SLOT.hw + c, SLOT.y0 + c, c, Math.PI, 3 * HALF, 4)
+    )));
+    var open = Math.asin(BAR / RIM);   // (the circle inside the rim, up to the bar's height)
+    plate.holes.push(new THREE.Path(arc(0, 0, RIM, open, -Math.PI - open, 72)));
+    /** A flat piece of the medal, its faces `sunk` below the plate's, with rounded edges. */
+    var struck = function (shape, sunk, bevel, color) {
+        var geo = new THREE.ExtrudeGeometry(shape, {
+            depth: T - 2 * sunk - 2 * bevel, curveSegments: 16,
+            bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 2
+        });
+        return tint(geo.translate(0, 0, OFF_WALL + sunk + bevel), color);
+    };
+    var metal = [struck(plate, 0, 0.05, GOLD)];
+    RINGS.forEach(function (ring) {
+        var shape = new THREE.Shape(arc(0, 0, ring[1], 0, 2 * Math.PI, 72).slice(1));
+        shape.holes.push(new THREE.Path(arc(0, 0, ring[0], 0, 2 * Math.PI, 72).slice(1)));
+        metal.push(struck(shape, 0.1, 0.03, GOLD));
+    });
+    // the panel: a slab, and just above it (still below the plate's face) its picture
+    var panel = medalPanel(new THREE.Shape(), R, R);
+    metal.push(struck(panel, 0.12, 0, BRONZE));
+    var medal = fuse(metal, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.85 }));
+    medal.position.y = -DROP;
+    var picture = new THREE.ShapeGeometry(panel, 16);
+    var uv = picture.attributes.uv, P = MEDAL_PANEL, hw = Math.max(P.top, P.bottom);
+    for (var i = 0; i < uv.count; i++) {
+        uv.setXY(i, (uv.getX(i) / R + hw) / (2 * hw), (uv.getY(i) / R - P.y0) / (P.y1 - P.y0));
+    }
+    var face = new THREE.Mesh(picture, new THREE.MeshStandardMaterial({
+        map: medalFace(false), bumpMap: medalFace(true), bumpScale: 3, roughness: 0.4, metalness: 0.85
+    }));
+    face.position.set(0, -DROP, OFF_WALL + T - 0.04);
+    face.receiveShadow = true;
+
+    // the ribbon: a loop through the slot, its two halves crossing on their way up to
+    // the peg, where they end in the fold that lies over it
+    var cloth = new THREE.MeshStandardMaterial({ map: ribbonWeave(), roughness: 0.9 });
+    cloth.map.repeat.set(1, 2);        // (a tile to the half centimetre, along the ribbon)
+    var ribbon = new THREE.Group();
+    var half = RIBBON_W / 2;
+    var strand = function (from, to) {
+        var along = to.clone().sub(from);
+        var len = along.length();
+        var outline = [new V2(-half, 0), new V2(half, 0)];
+        for (var n = 0; n <= 12; n++) {
+            outline.push(new V2(half * Math.cos(Math.PI * n / 12), len - 0.2 + 0.8 * half * Math.sin(Math.PI * n / 12)));
+        }
+        var geo = new THREE.ExtrudeGeometry(new THREE.Shape(outline), { depth: RIBBON_T, bevelEnabled: false }).translate(0, 0, -RIBBON_T / 2);
+        // (its width stays along the wall, whichever way it leans)
+        var y = along.normalize();
+        var x = new V(y.y, -y.x, 0).normalize();
+        geo.applyMatrix4(new THREE.Matrix4().makeBasis(x, y, new V().crossVectors(x, y)).setPosition(from));
+        var mesh = new THREE.Mesh(geo, cloth);
+        mesh.castShadow = mesh.receiveShadow = true;
+        ribbon.add(mesh);
+    };
+    var barY = -DROP + SLOT.y1 * R - 0.05; // just under the bar over the slot, which the loop goes around
+    var front = OFF_WALL + T + RIBBON_T / 2 + 0.01, behind = OFF_WALL - RIBBON_T / 2 - 0.02;
+    var LEAN = 0.36;                   // how far each half is off the middle, at either end
+    strand(new V(-LEAN, barY, behind), new V(LEAN, 0, behind + 0.05));
+    strand(new V(LEAN, barY, front), new V(-LEAN, 0, front - 0.04));
+    var fold = new THREE.Mesh(new THREE.BoxGeometry(RIBBON_W + 2 * LEAN, RIBBON_T, front - behind), cloth);
+    fold.position.set(0, barY - RIBBON_T / 2, (front + behind) / 2);
+    fold.castShadow = true;
+    ribbon.add(fold);
+
+    // the peg: a rose on the wall, a shaft and a round knob
+    var peg = fuse([
+        tint(new THREE.CylinderGeometry(0.55, 0.55, 0.16, 24).rotateX(HALF).translate(0, 0, 0.08), BLACK),
+        tint(new THREE.CylinderGeometry(0.3, 0.3, 1.5, 16).rotateX(HALF).translate(0, 0, 0.75), BLACK),
+        ballAt(0.78, 0.78, 0.42, 0, 0, 1.5, BLACK)
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }));
+
+    group.add(medal, face, ribbon, peg);
+    group.userData.plate = medal;
+    group.userData.face = face;
+    group.userData.ribbon = ribbon;
+    group.userData.peg = peg;
+    group.scale.setScalar(CM);
+    group.position.set(MEDAL_X, MEDAL_Y, ROOM_Z0);
+    return group;
+}
+
 // -------------------------------------------------------------------- shelves
 
 /** A penguin figurine, about 18 cm tall (pieces in centimetres, standing on the origin and facing +z). */
@@ -2307,7 +2569,7 @@ var Monitor3D = {
      * "front" (the monitor alone, centred and straight: how the page starts), "free" (the
      * three-quarter view of the whole desk), "room" (the room, from its far end), one of
      * the other items up close ("keyboard", "tower", "frame", and of the scenery "shelf",
-     * "poster", "guitar", "plant"), or "custom" once the user moved the camera.
+     * "poster", "medal", "guitar", "plant"), or "custom" once the user moved the camera.
      */
     view: "front",
     MOVE_MS: 800,
@@ -2323,7 +2585,7 @@ var Monitor3D = {
     keys: {},
     /**
      * The models, by name: monitor, tower, desk, frame (the picture frame), keyboard, and
-     * the scenery around them: room (floor, walls, window), shelf, poster, guitar, plant.
+     * the scenery around them: room (floor, walls, window), shelf, poster, medal, guitar, plant.
      */
     parts: {},
     /**
@@ -2733,6 +2995,7 @@ var Monitor3D = {
         parts.room = buildRoom();
         parts.shelf = buildShelf();
         parts.poster = buildPoster();
+        parts.medal = buildMedal();
         parts.guitar = buildGuitar();
         parts.plant = buildPlant();
         scene.add(Monitor3D.screenMesh);

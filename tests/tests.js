@@ -1370,7 +1370,7 @@ test("3D monitor: on GPUs that draw 3D HTML wrong, the screen shows a picture of
 // ---------------------------------------------------------------- scenery
 
 /** The items of the scenery that have a view of their own. */
-const SCENERY = ["shelf", "poster", "guitar", "plant"];
+const SCENERY = ["shelf", "poster", "medal", "guitar", "plant"];
 const boxOf = (part) => new w.Monitor3D.THREE.Box3().setFromObject(part);
 const inWindow = (pt) => {
     const stage = w.document.getElementById("stage3d");
@@ -1613,6 +1613,102 @@ test("scenery: the mug on the shelves is a white one with the Java cup printed o
     }
 });
 
+test("scenery: a jiu-jitsu medal hangs by a black ribbon from a peg on the back wall, between the poster and the guitar", () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const CM = 28; // (model units to the centimetre)
+    const walls = roomWalls();
+    M.scene.updateMatrixWorld();
+    const { plate, face, ribbon, peg } = M.parts.medal.userData;
+    ok(plate && plate.isMesh && face && face.isMesh && ribbon && peg && peg.isMesh, "a plate with its panel's picture, a ribbon and a peg");
+    const all = boxOf(M.parts.medal), metal = boxOf(plate), cloth = boxOf(ribbon), knob = boxOf(peg);
+    const poster = boxOf(M.parts.poster), guitar = boxOf(M.parts.guitar), desk = boxOf(M.parts.desk);
+
+    // on the wall, in the gap between the poster and the guitar, the peg about as high as someone's eyes
+    ok(all.min.z >= walls.back - 1e-6 && all.max.z - walls.back < 3 * CM, "flat on the back wall: " + (all.max.z - walls.back) / CM + " cm");
+    ok(all.min.x > poster.max.x + 10 * CM && all.max.x < guitar.min.x - 10 * CM, "between the poster and the guitar, clear of both");
+    ok(all.min.y > desk.max.y + 30 * CM && all.max.y < poster.max.y, "well above the desk, below the poster's top");
+    const pegHeight = (knob.getCenter(new V()).y - walls.floor) / CM;
+    ok(pegHeight > 150 && pegHeight < 190, "the peg at eye level: " + pegHeight + " cm");
+
+    // the medal: a thin round plate of gold, 10 cm across, with a lug on top for the ribbon
+    const size = metal.getSize(new V()), R = size.x / 2;
+    near(size.x, 10 * CM, 2, "10 cm across");
+    ok(size.y > 1.02 * size.x && size.y < 1.1 * size.x, "round, but for the lug on top: " + size.y / size.x);
+    ok(size.z < 0.6 * CM, "thin: " + size.z / CM + " cm");
+    const colour = plate.geometry.attributes.color;
+    ok(colour.getX(0) > 0.5 && colour.getX(0) > 1.5 * colour.getY(0) && colour.getY(0) > 3 * colour.getZ(0), "of gold: " + [colour.getX(0), colour.getY(0), colour.getZ(0)]);
+    ok(plate.material.metalness > 0.5, "metal");
+
+    // it hangs: the peg at the top, the ribbon from it down into the medal's lug, the medal at the bottom
+    const centre = new V((metal.min.x + metal.max.x) / 2, metal.min.y + R, metal.max.z); // (of the circle, on its face)
+    near(knob.getCenter(new V()).x, centre.x, 1, "straight under its peg");
+    ok(knob.min.y > metal.max.y + 10 * CM, "the peg is well above the medal");
+    near(all.min.y, metal.min.y, 1e-6, "the medal is the lowest of it");
+    ok(cloth.max.y > knob.getCenter(new V()).y && cloth.min.y < metal.max.y && cloth.min.y > centre.y + 0.8 * R, "the ribbon runs from the peg to the top of the medal");
+    ok(cloth.max.x - cloth.min.x < 0.4 * size.x, "and is narrower than the medal");
+    ok(cloth.min.z < metal.min.z && cloth.max.z > metal.max.z, "it goes round the bar of the lug: behind the medal and in front of it");
+    const weave = ribbon.children[0].material.map.image;
+    const thread = [...weave.getContext("2d").getImageData(0, 0, weave.width, weave.height).data].filter((v, i) => i % 4 < 3);
+    ok(Math.max(...thread) < 60, "the ribbon is black: " + Math.max(...thread));
+    ok(peg.geometry.attributes.color.getX(0) < 0.02, "and so is the peg");
+
+    // openwork: across the middle, from the centre out, the panel, two rings and the rim, the wall showing between them
+    const ray = new M.THREE.Raycaster();
+    const struck = (x, y) => {
+        ray.set(new V(centre.x + x * R, centre.y + y * R, centre.z + 500), new V(0, 0, -1));
+        const hit = ray.intersectObject(M.parts.medal, true)[0];
+        return hit ? hit.object : null;
+    };
+    for (const side of [-1, 1]) {
+        const runs = [];
+        for (let i = 0; i <= 220; i++) {
+            const solid = !!struck(side * i / 200, 0);
+            if (!runs.length || runs[runs.length - 1] !== solid) runs.push(solid);
+        }
+        eq(runs, [true, false, true, false, true, false, true, false], "panel, ring, ring, rim and nothing beyond, to the " + (side < 0 ? "left" : "right"));
+    }
+    ok(struck(0, 0) === face, "the panel's picture in the middle");
+    ok(struck(0.96, 0) === plate && struck(0, -0.96) === plate, "the rim around it");
+    ok(struck(0.4, 0.8) === plate && struck(-0.4, 0.8) === plate, "solid under the slot");
+    eq(struck(0.41, 0.905), null, "the slot is wider than the ribbon: the wall shows through its ends");
+    ok(ribbon.children.includes(struck(0, 1)), "the ribbon in front of the lug's bar");
+    ok(struck(0.52, 1) === plate, "the bar beside it");
+
+    // the panel's picture: fighters and lettering in gold on a dark ground, and the same as a relief
+    const picture = face.material.map.image, relief = face.material.bumpMap.image;
+    ok(relief.width === picture.width && relief.height === picture.height, "a relief of the picture's size");
+    // (a point of the picture, from the medal's centre in shares of its radius, y down)
+    const top = boxOf(face).max.y, bottom = boxOf(face).min.y, halfW = (boxOf(face).max.x - boxOf(face).min.x) / 2;
+    const pixel = (canvas, x, y) => [...canvas.getContext("2d").getImageData(
+        Math.round(canvas.width * (x * R + halfW) / (2 * halfW)), Math.round(canvas.height * (top - centre.y + y * R) / (top - bottom)), 1, 1).data];
+    const isGold = (c) => c[0] > 190 && c[1] > 130 && c[1] < 215 && c[2] < 130;
+    const isDark = (c) => c[0] < 90 && c[1] < 70 && c[2] < 50;
+    const trunk = pixel(picture, -0.08, 0.17), ground = pixel(picture, -0.2, -0.58);
+    ok(isGold(trunk), "a fighter in gold: " + trunk);
+    ok(isDark(ground), "on a dark ground: " + ground);
+    ok(pixel(relief, -0.08, 0.17)[0] > pixel(relief, -0.2, -0.58)[0] + 80, "the fighter stands out of the ground");
+    ok(isGold(pixel(picture, 0.25, -0.44)) && isGold(pixel(picture, -0.33, -0.05)), "the other fighter over him: a leg in the air, the head down");
+    // (the lettering: whatever the font, a good part of the band under the fighters is gold)
+    const band = picture.getContext("2d").getImageData(0, Math.round(picture.height * 0.79), picture.width, Math.round(picture.height * 0.16)).data;
+    let lettering = 0;
+    for (let i = 0; i < band.length; i += 4) if (isGold([band[i], band[i + 1], band[i + 2]])) lettering++;
+    const share = lettering / (band.length / 4);
+    ok(share > 0.2 && share < 0.7, "lettering under them: " + share);
+
+    // and it is seen: from the room's view and from its own, the picture is what the scene shows there
+    const middle = face.getWorldPosition(new V());
+    for (const view of ["room", "medal"]) {
+        M.setView(view);
+        const at = M.toScreen(middle);
+        ok(inWindow(at), view + ": the medal is in the window");
+        ray.set(M.camera.position, middle.clone().sub(M.camera.position).normalize());
+        ok(ray.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0].object === face, view + ": nothing stands in front of it");
+        eq(M.hitAt(at.x, at.y), { part: "medal", code: null }, view + ": it is a model of its own");
+    }
+    ok(M.poseOf("medal").radius < M.poseOf("poster").radius, "its view comes closer than the poster's");
+});
+
 test("scenery: the room view stands back to show it all: from the menu, or a double click on a wall or the floor", async () => {
     const M = w.Monitor3D;
     const V = M.THREE.Vector3;
@@ -1677,7 +1773,7 @@ test("scenery: the room view stands back to show it all: from the menu, or a dou
     }
 });
 
-test("scenery: a double click on the shelves, the poster, the guitar or the plant zooms in on it", () => {
+test("scenery: a double click on the shelves, the poster, the medal, the guitar or the plant zooms in on it", () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
     const size = (r) => Math.max(r.right - r.left, r.bottom - r.top);
