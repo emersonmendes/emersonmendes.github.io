@@ -955,7 +955,7 @@ body.is-3d #pc-reset {
     outline-offset: 3px;
 }
 
-/* Floating menu outside the monitor: the monitor straight on, the three-quarter view */
+/* Floating menu outside the monitor: the monitor straight on, the three-quarter view, the whole room */
 body.is-3d .view-menu {
     display: flex;
     flex-direction: column;

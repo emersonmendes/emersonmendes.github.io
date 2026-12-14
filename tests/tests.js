@@ -689,7 +689,7 @@ test("3D monitor: the floating menu's front view centres the monitor and shows i
     const stage = w.document.getElementById("stage3d");
     const screen = w.document.querySelector(".crt-screen");
     const tilted = screen.getBoundingClientRect();
-    eq(menuViews(), ["front", "free"]);
+    eq(menuViews(), ["front", "free", "room"]);
     eq(pressed(), ["free"]);
     ok(!stage.contains(w.document.getElementById("view-menu")), "menu is outside the monitor");
 
@@ -807,7 +807,7 @@ test("3D monitor: the keyboard, the tower and the picture frame have a view each
         ok(!w.document.getElementById("view-" + item.view), item.view + ": no button of the menu for it");
         M.setView(item.view);
         eq(M.view, item.view);
-        eq(pressed(), [], item.view + ": neither of the menu's two");
+        eq(pressed(), [], item.view + ": none of the menu's");
         check(item, "");
         const after = M.camera.position.distanceTo(centre);
         ok(after < before, item.view + ": nearer to it than in the three-quarter view: " + after + " vs " + before);
@@ -957,9 +957,6 @@ test("3D monitor: a double click on an item zooms in on it", async () => {
     eq(M.hitAt(top.x, top.y), { part: "desk", code: null });
     dblclickAt(top);
     eq(M.view, "free", "the desk has no view of its own");
-    eq(M.hitAt(3, 3), null, "nothing of the scene in the corner of the window");
-    dblclickAt({ x: 3, y: 3 });
-    eq(M.view, "free");
 
     // no scene, nothing to hit
     await setViewport(400);
@@ -1059,20 +1056,36 @@ test("3D monitor: the wheel zooms within limits, also with nothing under the poi
     M.render();
     near(pose().radius, M.controls.maxDistance, 1e-3, "and stays there once drawn");
 
-    // the background: the camera goes towards the pointer all the same
+    // a bare wall, far behind everything: the camera goes towards the pointer all the same
     M.setView("free");
     const corner = { x: 3, y: 3 };
-    eq(M.hitAt(corner.x, corner.y), null, "nothing of the scene in the corner of the window");
-    const ray = new M.THREE.Raycaster();
+    eq(M.hitAt(corner.x, corner.y), { part: "room", code: null }, "the wall is what is in the corner of the window");
     const r = stage.getBoundingClientRect();
-    ray.setFromCamera(new M.THREE.Vector2((corner.x - r.left) / r.width * 2 - 1, 1 - (corner.y - r.top) / r.height * 2), M.camera);
-    const camera = M.camera.position.clone();
+    /** Zooms in a step at a point of the page; the camera has to go along the pointer's line. */
+    const towards = (pt, msg) => {
+        const ray = new M.THREE.Raycaster();
+        ray.setFromCamera(new M.THREE.Vector2((pt.x - r.left) / r.width * 2 - 1, 1 - (pt.y - r.top) / r.height * 2), M.camera);
+        const camera = M.camera.position.clone(), theta = pose().theta;
+        wheel(stage, -100, pt);
+        const moved = M.camera.position.clone().sub(camera);
+        ok(moved.length() > 50, msg + ": the camera moved: " + moved.length());
+        near(moved.normalize().dot(ray.ray.direction), 1, 1e-9, msg + ": along the line of the pointer");
+        near(pose().theta, theta, 1e-9, msg + ": without turning");
+        eq(M.view, "custom");
+    };
+    towards(corner, "a wall");
+    // and with nothing at all there: from under the floor, which is seen through from
+    // below, the bottom of the window looks past the room
+    const floorY = new M.THREE.Box3().setFromObject(M.parts.room).min.y;
+    const under = M.roamCentre.clone().setY(floorY - 1200);
+    M.applyPose({ target: under, theta: 0, phi: Math.PI / 2, radius: 3000 });
+    M.render();
+    near(pose().target.distanceTo(under), 0, 1e-6, "(that is within the orbit centre's reach)");
+    const below = { x: 3, y: stage.clientHeight - 3 };
+    eq(M.hitAt(below.x, below.y), null, "nothing of the scene there");
+    towards(below, "the background");
+    M.setView("free");
     wheel(stage, -100, corner);
-    const moved = M.camera.position.clone().sub(camera);
-    ok(moved.length() > 50, "the camera moved: " + moved.length());
-    near(moved.normalize().dot(ray.ray.direction), 1, 1e-9, "along the line of the pointer");
-    near(pose().theta, free.theta, 1e-9, "without turning");
-    eq(M.view, "custom");
 
     // zooming out at the edge of the window pushes the scene aside, but never out of reach
     for (let i = 0; i < 300; i++) {
@@ -1252,10 +1265,13 @@ test("3D monitor: view menu and hint are translated", async () => {
         eq(front.title, "Vista frontal (centralizar)");
         eq(front.getAttribute("aria-label"), "Vista frontal (centralizar)");
         eq(w.document.getElementById("view-free").title, "Vista 3D");
+        eq(w.document.getElementById("view-room").title, "Vista da sala");
+        eq(w.document.getElementById("view-room").getAttribute("aria-label"), "Vista da sala");
         eq(w.document.getElementById("view-menu").getAttribute("aria-label"), "Vista do monitor");
         eq(w.document.getElementById("view-hint").textContent, "Arraste para girar · Botão direito para mover · Role para dar zoom · Duplo clique para focar");
         await switchLang("es");
         eq(front.title, "Vista frontal (centrar)");
+        eq(w.document.getElementById("view-room").title, "Vista de la habitación");
         eq(w.document.getElementById("view-hint").textContent, "Arrastra para girar · Botón derecho para mover · Desplaza para hacer zoom · Doble clic para enfocar");
     } finally {
         await switchLang("en");
@@ -1349,6 +1365,294 @@ test("3D monitor: on GPUs that draw 3D HTML wrong, the screen shows a picture of
     }
     eq(uniforms.uUseMap.value, 0);
     eq(w.getComputedStyle(screen).opacity, "1");
+});
+
+// ---------------------------------------------------------------- scenery
+
+/** The items of the scenery that have a view of their own. */
+const SCENERY = ["shelf", "poster", "guitar", "plant"];
+const boxOf = (part) => new w.Monitor3D.THREE.Box3().setFromObject(part);
+const inWindow = (pt) => {
+    const stage = w.document.getElementById("stage3d");
+    return pt.x > 0 && pt.x < stage.clientWidth && pt.y > 0 && pt.y < stage.clientHeight;
+};
+/**
+ * Where the room's surfaces are, found by looking at them from a spot in the middle
+ * of the room: { left, right, back, front, floor, ceiling, spot }.
+ */
+const roomWalls = () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    M.scene.updateMatrixWorld();
+    const desk = boxOf(M.parts.desk);
+    // (beside the rug, further from the back wall than the shelves and the window are)
+    const spot = new V(desk.min.x - 1700, desk.max.y + 1000, desk.max.z + 3400);
+    const ray = new M.THREE.Raycaster();
+    const look = (x, y, z) => {
+        ray.set(spot, new V(x, y, z));
+        const hit = ray.intersectObject(M.parts.room, true)[0];
+        ok(hit, "a surface of the room towards " + [x, y, z]);
+        return hit.point;
+    };
+    return {
+        left: look(-1, 0, 0).x, right: look(1, 0, 0).x, back: look(0, 0, -1).z, front: look(0, 0, 1).z,
+        floor: look(0, -1, 0).y, ceiling: look(0, 1, 0).y, spot,
+    };
+};
+/** A point of the page where a model is what the scene shows: looked for all over the box it is drawn in. */
+const pointOn = (name) => {
+    const M = w.Monitor3D;
+    const b = boxOf(M.parts[name]);
+    const r = drawnBox(boxCorners(b.min, b.max));
+    for (let i = 1; i < 14; i++) {
+        for (let j = 1; j < 14; j++) {
+            const pt = { x: Math.round(r.left + (r.right - r.left) * i / 14), y: Math.round(r.top + (r.bottom - r.top) * j / 14) };
+            // (in the window, and not under the floating menu or the hint)
+            if (!inWindow(pt) || !M.stage().contains(w.document.elementFromPoint(pt.x, pt.y))) continue;
+            const hit = M.hitAt(pt.x, pt.y);
+            if (hit && hit.part === name) return pt;
+        }
+    }
+    return fail("the " + name + " is nowhere to be seen");
+};
+
+test("scenery: the desk stands in a room, against the back wall; from outside, the walls are seen through", () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const stage = w.document.getElementById("stage3d");
+    const walls = roomWalls();
+    const desk = boxOf(M.parts.desk);
+    let rooms = 0;
+    M.scene.traverse((o) => { if (o.name === "room") rooms++; });
+    eq(rooms, 1, "a single room");
+
+    near(desk.min.y, walls.floor, 20, "the desk's feet are on the floor");
+    const gap = desk.min.z - walls.back;
+    ok(gap > 0 && gap < 300, "the desk is against the back wall, gap " + gap);
+    ok(walls.ceiling - walls.floor > 3 * (desk.max.y - desk.min.y), "the ceiling is well above the desk");
+    ok(walls.right - walls.left > 3 * (desk.max.x - desk.min.x), "the room is much wider than the desk");
+    for (const name of Object.keys(M.parts)) {
+        if (name === "room") continue;
+        const b = boxOf(M.parts[name]);
+        // (what hangs on the back wall touches it, what stands on the floor touches that)
+        ok(b.min.x > walls.left && b.max.x < walls.right && b.min.z > walls.back - 1 && b.max.z < walls.front &&
+            b.min.y > walls.floor - 1 && b.max.y < walls.ceiling, "the " + name + " is inside the room");
+    }
+    // in the views the page offers, the room is all there is behind the desk
+    for (const view of ["free", "front", "room"]) {
+        M.setView(view);
+        eq(M.hitAt(3, 3), { part: "room", code: null }, view + ": a wall in the corner of the window");
+    }
+
+    // every surface faces inwards only: looking in from outside, the first one met is the far one
+    const ray = new M.THREE.Raycaster();
+    const through = (x, y, z) => {
+        const dir = new V(x, y, z);
+        ray.set(walls.spot.clone().addScaledVector(dir, -30000), dir);
+        return ray.intersectObject(M.parts.room, true)[0].point;
+    };
+    near(through(1, 0, 0).x, walls.right, 1, "through the left wall");
+    near(through(-1, 0, 0).x, walls.left, 1, "through the right wall");
+    near(through(0, 0, 1).z, walls.front, 1, "through the back wall");
+    near(through(0, 0, -1).z, walls.back, 1, "through the front wall");
+    near(through(0, -1, 0).y, walls.floor, 20, "through the ceiling");
+    near(through(0, 1, 0).y, walls.ceiling, 1, "through the floor");
+    // so a camera that backs out of the room still sees the monitor: here from behind the back wall
+    const monitor = boxOf(M.parts.monitor);
+    const behind = monitor.getCenter(new V());
+    M.applyPose({ target: behind, theta: Math.PI, phi: 1.3, radius: 3000 });
+    M.render();
+    ok(M.camera.position.z < walls.back, "the camera is behind the back wall");
+    eq(M.hitAt(stage.clientWidth / 2, stage.clientHeight / 2), { part: "monitor", code: null }, "and looks at the monitor's back");
+
+    // the right wall has a window: a blind hangs in it, and between its slats the garden is seen
+    const hits = [];
+    for (let z = walls.back + 100; z < walls.front; z += 150) {
+        for (let y = walls.floor + 3000; y < walls.floor + 5800; y += 37) {
+            ray.set(new V(walls.spot.x, y, z), new V(1, 0, 0));
+            hits.push(ray.intersectObject(M.parts.room, true)[0].point.x);
+        }
+    }
+    const open = hits.filter((x) => Math.abs(x - walls.right) > 1);
+    ok(open.length > 50 && open.length < hits.length / 2, "an opening in part of the right wall: " + open.length + " of " + hits.length);
+    ok(open.filter((x) => x < walls.right).length > 20, "slats of a blind in front of it");
+    ok(open.filter((x) => x > walls.right + 100).length > 20, "and the garden beyond, between the slats");
+});
+
+test("scenery: shelves, a poster, a guitar and a plant along the back wall", async () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const walls = roomWalls();
+    await waitFor(() => M.parts.frame.userData.loaded, 5000, "the photo to load");
+    const desk = boxOf(M.parts.desk), tower = boxOf(M.parts.tower);
+    const shelf = boxOf(M.parts.shelf), poster = boxOf(M.parts.poster), guitar = boxOf(M.parts.guitar), plant = boxOf(M.parts.plant);
+    for (const name of SCENERY) {
+        let found = 0;
+        M.scene.traverse((o) => { if (o.name === name) found++; });
+        eq(found, 1, "a single " + name);
+    }
+
+    // shelves: on the floor, left of the desk, taller than it
+    near(shelf.min.y, walls.floor, 2, "the shelves stand on the floor");
+    ok(shelf.min.z - walls.back < 100, "against the back wall");
+    ok(shelf.max.x < desk.min.x, "left of the desk");
+    ok(shelf.max.y > desk.max.y + 1500, "taller than the desk");
+
+    // poster: on the wall over the desk, above the tower, lit by its own lamp
+    ok(poster.min.z - walls.back < 10, "the poster hangs on the back wall");
+    const middle = (poster.min.x + poster.max.x) / 2;
+    ok(middle > desk.min.x && middle < desk.max.x, "over the desk");
+    ok(poster.min.y > tower.max.y, "above the tower: " + poster.min.y + " vs " + tower.max.y);
+    const print = M.parts.poster.userData.print, lamp = M.parts.poster.userData.lamp;
+    const picture = print.material.map.image;
+    const pixel = (x, y) => [...picture.getContext("2d").getImageData(Math.round(picture.width * x), Math.round(picture.height * y), 1, 1).data];
+    const belly = pixel(0.5, 0.65), foot = pixel(0.3, 0.88), ground = pixel(0.06, 0.06);
+    ok(belly[0] > 200 && belly[1] > 200 && belly[2] > 180, "the print is a penguin: white belly " + belly);
+    ok(foot[0] > 200 && foot[1] > 140 && foot[2] < 80, "yellow feet " + foot);
+    ok(ground[0] < 60 && ground[1] < 60 && ground[2] < 60, "on a dark ground " + ground);
+    ok(lamp.isSpotLight && lamp.visible, "a lamp");
+    const lampAt = lamp.getWorldPosition(new V()), aimedAt = lamp.target.getWorldPosition(new V());
+    ok(lampAt.y > boxOf(print).max.y && aimedAt.y < lampAt.y - 500, "above the print, pointing down at it");
+    near(lampAt.x, middle, 2, "in the middle");
+
+    // guitar: hanging on the wall right of the desk, head up
+    ok(guitar.min.z - walls.back < 60 && guitar.max.z - walls.back < 500, "the guitar hangs flat on the back wall");
+    ok(guitar.min.x > desk.max.x, "right of the desk");
+    ok(guitar.min.y > desk.max.y, "above the desk top's height, off the floor");
+    ok(guitar.max.y - guitar.min.y > 2.5 * (guitar.max.x - guitar.min.x), "upright");
+
+    // plant: on the floor in the corner, between the guitar and the window's wall
+    near(plant.min.y, walls.floor, 2, "the plant stands on the floor");
+    ok((plant.min.x + plant.max.x) / 2 > guitar.max.x, "right of the guitar");
+    ok(walls.right - plant.max.x < 600 && plant.min.z - walls.back < 600, "in the corner");
+    ok(plant.max.y < guitar.max.y, "lower than the guitar");
+
+    // nothing of it gets in the way of what the page is about
+    const photo = M.parts.frame.userData.photo.getWorldPosition(new V());
+    const bezel = new V(0, boxOf(M.parts.monitor).max.y - 35, 38); // (the monitor's case, over the screen)
+    for (const view of ["free", "front"]) {
+        M.setView(view);
+        eq(firstSeen(photo), "frame", view + ": the photo");
+        eq(firstSeen(bezel), "monitor", view + ": the monitor");
+        // all over the terminal, the monitor's screen is what the scene shows
+        for (const c of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+            const at = M.toScreen(new V(c[0] * 380, c[1] * 280, 0));
+            eq(M.hitAt(at.x, at.y), { part: "monitor", code: null }, view + ": the terminal");
+        }
+    }
+});
+
+test("scenery: the room view stands back to show it all: from the menu, or a double click on a wall or the floor", async () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const stage = w.document.getElementById("stage3d");
+    const walls = roomWalls();
+    const free = M.poseOf("free");
+    const button = w.document.getElementById("view-room");
+    eq(button.title, "Room view");
+
+    button.click();
+    eq(M.view, "room");
+    eq(pressed(), ["room"]);
+    near(pose().theta, 0, 1e-6, "straight at the back wall");
+    ok(pose().radius > 2 * free.radius, "from much further than the three-quarter view: " + pose().radius);
+    ok(pose().radius <= M.controls.maxDistance, "within the farthest distance");
+    // everything is in the picture, and seen
+    for (const name of ["monitor", "tower", "desk", "keyboard"].concat(SCENERY)) {
+        const centre = M.toScreen(boxOf(M.parts[name]).getCenter(new V()));
+        ok(inWindow(centre), "the " + name + " is in the window: " + JSON.stringify(centre));
+        pointOn(name);
+    }
+    // the back wall from side to side, down to the floor
+    for (const x of [walls.left + 50, walls.right - 50]) {
+        const foot = M.toScreen(new V(x, walls.floor, walls.back));
+        ok(inWindow(foot), "the foot of the back wall at x = " + x + ": " + JSON.stringify(foot));
+    }
+    // and the whole poster, with nothing in front of it
+    const print = M.parts.poster.userData.print, size = print.geometry.parameters;
+    for (const c of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+        const corner = print.localToWorld(new V(c[0] * size.width * 0.48, c[1] * size.height * 0.48, 0));
+        ok(inWindow(M.toScreen(corner)), "the print is in the window");
+        eq(firstSeen(corner), "poster", "nothing stands in front of the print");
+    }
+    ok(w.document.activeElement !== button, "button does not keep focus");
+    eq(run("pwd"), ["/home/emerson"], "typing still goes to the terminal");
+
+    // a double click on a bare wall, or on the floor
+    M.setView("free");
+    eq(M.hitAt(3, 3), { part: "room", code: null });
+    dblclickAt({ x: 3, y: 3 });
+    eq(M.view, "room", "double click on a wall");
+    near(pose().radius, M.poseOf("room").radius, 1e-3);
+    M.setView("free");
+    const desk = boxOf(M.parts.desk);
+    // (looking down at the floorboards beside the desk)
+    M.applyPose({ target: new V(desk.max.x + 1200, walls.floor, desk.max.z), theta: 0, phi: 0.8, radius: 3000 });
+    M.render();
+    const floor = { x: Math.round(stage.clientWidth / 2), y: Math.round(stage.clientHeight / 2) };
+    eq(M.hitAt(floor.x, floor.y), { part: "room", code: null });
+    near(M.cast(floor.x, floor.y).point.y, walls.floor, 1, "the floor is what is in the middle of the window");
+    dblclickAt(floor);
+    eq(M.view, "room", "double click on the floor");
+
+    // a narrow window cannot take the room in from inside it: the camera backs out, as far as it may go
+    try {
+        await setViewport(800);
+        eq(M.view, "room");
+        ok(pose().radius <= M.controls.maxDistance + 1e-6, "no further than the farthest distance: " + pose().radius);
+        ok(inWindow(M.toScreen(print)), "the poster is still in the window");
+    } finally {
+        await setViewport(1000);
+    }
+});
+
+test("scenery: a double click on the shelves, the poster, the guitar or the plant zooms in on it", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const size = (r) => Math.max(r.right - r.left, r.bottom - r.top);
+    for (const name of SCENERY) {
+        const part = M.parts[name];
+        const box = boxOf(part);
+        const centre = box.getCenter(new M.THREE.Vector3());
+        M.setView("room");
+        const before = M.camera.position.distanceTo(centre);
+        ok(!w.document.getElementById("view-" + name), name + ": no button of the menu for it");
+        dblclickAt(pointOn(name));
+        eq(M.view, name, "double click on the " + name);
+        eq(pressed(), [], name + ": none of the menu's");
+        const view = M.poseOf(name);
+        near(pose().radius, view.radius, 1e-3, name + ": at its view's distance");
+        ok(M.camera.position.distanceTo(centre) < before, name + ": nearer than in the room view");
+
+        // all of it, filling the window, with nothing but the wall behind it on the line of sight
+        const r = drawnBox(boxCorners(box.min, box.max));
+        ok(r.left > 0 && r.right < stage.clientWidth && r.top > 0 && r.bottom < stage.clientHeight, name + ": all of it is in the window: " + JSON.stringify(r));
+        ok(size(r) > 0.6 * Math.min(stage.clientWidth, stage.clientHeight), name + ": it fills the window: " + size(r));
+        ok(box.containsPoint(pose().target), name + ": the camera turns around it");
+        ok([name, "room"].includes(firstSeen(pose().target)), name + ": nothing stands in front of it: " + firstSeen(pose().target));
+        pointOn(name);
+
+        // the wheel may come closer, but the orbit stays out of the item
+        eq(M.controls.minDistance, view.min, name + ": the view sets how close the camera may orbit");
+        ok(view.min < view.radius, name + ": room to come closer");
+        for (let theta = -Math.PI; theta < Math.PI; theta += Math.PI / 4) {
+            M.applyPose({ target: view.target, theta, phi: 1.2, radius: view.min });
+            ok(!box.containsPoint(M.camera.position), name + ": the camera stays out of it (theta " + theta.toFixed(2) + ")");
+        }
+    }
+    // the poster is looked at straight on, the others a little from the side
+    M.setView("poster");
+    near(pose().theta, 0, 1e-6, "poster: from right in front");
+    near(pose().phi, Math.PI / 2, 1e-6, "poster: at its own height");
+    M.setView("shelf");
+    ok(pose().theta > 0.1, "shelves: from the desk's side");
+    // and from one item to the next, as with the ones on the desk
+    M.setView("guitar");
+    dblclickAt(pointOn("poster"));
+    eq(M.view, "poster", "from the guitar to the poster beside it");
+
+    w.document.getElementById("view-free").click();
+    eq(M.controls.minDistance, M.poseOf("free").min, "a named view puts the limit back");
 });
 
 // --------------------------------------------------------------- computer
@@ -1836,4 +2140,41 @@ test("keyboard: keys hidden behind the monitor are not pressed, and only exist i
     }
     click("KeyG");
     eq(line(), "g|", "back with the 3D scene");
+});
+
+test("3D monitor: shadows are kept between frames, and worked out again when a key or a button moves", () => {
+    const M = w.Monitor3D;
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    ok(!shadows.autoUpdate, "not redone on every frame");
+    M.render();
+    ok(!shadows.needsUpdate, "up to date once drawn");
+    drag(stage, 150, 0);
+    wheel(stage, -100);
+    ok(!shadows.needsUpdate, "moving the camera does not change them");
+    M.setView("free");
+
+    keyDown("KeyA");
+    ok(shadows.needsUpdate, "a key went down");
+    M.render();
+    ok(!shadows.needsUpdate);
+    keyUp("KeyA");
+    ok(shadows.needsUpdate, "and came up");
+    M.render();
+    clearLine();
+    realKey("keydown", "KeyB", "b");
+    ok(shadows.needsUpdate, "a key of the real keyboard moves its key of the model");
+    realKey("keyup", "KeyB", "b");
+    M.render();
+    clearLine();
+
+    const reset = w.document.getElementById("pc-reset");
+    const fire = (type) => reset.dispatchEvent(new w.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0 }));
+    fire("pointerdown");
+    ok(shadows.needsUpdate, "a button of the tower pushed in");
+    M.render();
+    fire("pointerup");
+    ok(shadows.needsUpdate, "and let go");
+    M.render();
+    ok(!shadows.needsUpdate);
 });

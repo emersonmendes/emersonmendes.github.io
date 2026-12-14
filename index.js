@@ -37,6 +37,7 @@ var I18n = {
             "ui.view": "Monitor view",
             "ui.frontView": "Front view (centered)",
             "ui.freeView": "3D view",
+            "ui.roomView": "Room view",
             "ui.viewHint": "Drag to rotate · Right-drag to move · Scroll to zoom · Double-click to focus",
             "ui.pcPower": "Power computer on/off",
             "ui.pcReset": "Reset computer",
@@ -71,6 +72,7 @@ var I18n = {
             "ui.view": "Vista do monitor",
             "ui.frontView": "Vista frontal (centralizar)",
             "ui.freeView": "Vista 3D",
+            "ui.roomView": "Vista da sala",
             "ui.viewHint": "Arraste para girar · Botão direito para mover · Role para dar zoom · Duplo clique para focar",
             "ui.pcPower": "Ligar/desligar o computador",
             "ui.pcReset": "Reiniciar o computador",
@@ -105,6 +107,7 @@ var I18n = {
             "ui.view": "Vista del monitor",
             "ui.frontView": "Vista frontal (centrar)",
             "ui.freeView": "Vista 3D",
+            "ui.roomView": "Vista de la habitación",
             "ui.viewHint": "Arrastra para girar · Botón derecho para mover · Desplaza para hacer zoom · Doble clic para enfocar",
             "ui.pcPower": "Encender/apagar el ordenador",
             "ui.pcReset": "Reiniciar el ordenador",
@@ -177,6 +180,7 @@ var I18n = {
         $("#view-menu").attr("aria-label", I18n.t("ui.view"));
         $("#view-front").attr("aria-label", I18n.t("ui.frontView")).attr("title", I18n.t("ui.frontView"));
         $("#view-free").attr("aria-label", I18n.t("ui.freeView")).attr("title", I18n.t("ui.freeView"));
+        $("#view-room").attr("aria-label", I18n.t("ui.roomView")).attr("title", I18n.t("ui.roomView"));
         $("#view-hint").text(I18n.t("ui.viewHint"));
         $("#pc-power").attr("aria-label", I18n.t("ui.pcPower")).attr("title", I18n.t("ui.pcPower"));
         $("#pc-reset").attr("aria-label", I18n.t("ui.pcReset")).attr("title", I18n.t("ui.pcReset"));

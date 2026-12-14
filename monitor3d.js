@@ -106,6 +106,38 @@ var KB_WELLS = (function () {
     ];
 })();
 
+// The room around the desk, which stands against its back wall: about 4 × 3.6 m, 2.6 m high
+var CM = 28;                            // model units to the centimetre (the desk is about 110 cm wide)
+var ROOM_X0 = -5400;                    // left wall
+var ROOM_X1 = 5800;                     // right wall, the one with the window
+var ROOM_Z0 = DESK_Z0 - 140;            // back wall
+var ROOM_Z1 = ROOM_Z0 + 360 * CM;       // front wall
+var CEILING_Y = FLOOR_Y + 260 * CM;
+var SKIRTING = { h: 8 * CM, d: 1.2 * CM };
+// (in front of the desk, where the chair would be)
+var RUG = { x0: -2700, x1: 3300, z0: DESK_Z1 + 250, z1: DESK_Z1 + 250 + 150 * CM, h: 16 };
+// Window in the right wall, behind a venetian blind. SUN is the way its light comes in:
+// what gets through the blind lands on the back wall and on the floor before it
+var WINDOW = { z0: ROOM_Z0 + 22 * CM, z1: ROOM_Z0 + 162 * CM, y0: FLOOR_Y + 90 * CM, y1: FLOOR_Y + 225 * CM };
+var BLIND = { pitch: 150, slat: 170, tilt: 0.45, off: 120 }; // slats: how far apart, how wide, how tilted; off the wall
+var SUN = [-0.5, -0.9, -0.6];
+// Against the back wall, from left to right: the shelves, the poster over the desk and
+// the guitar; the plant stands in the corner under the window
+var SHELF_X = -3750;
+var SHELF_W = 104 * CM;
+var SHELF_D = 32 * CM;
+var SHELF_H = 172 * CM;
+var SHELF_BOARDS = [10 * CM, 55.5 * CM, 96 * CM, 137 * CM]; // top of each board, above the floor
+var POSTER_X = 300;
+var POSTER_Y = GROUND_Y + 2460;         // its centre: the tower must not cover it seen from the front
+var POSTER_W = 60 * CM;                 // the print; the moulding goes around it
+var POSTER_H = 64 * CM;
+var GUITAR_X = 3550;
+var GUITAR_Y = FLOOR_Y + 90 * CM;       // bottom of its body
+var PLANT_X = 4850;
+var PLANT_Z = ROOM_Z0 + 34 * CM;
+var COLOR_WALL = 0x3a3a41;
+
 var LANG_X = { en: 70, pt: 150, es: 230 };
 var POWER_X = 420;
 var POWER_LED_X = 366;
@@ -121,13 +153,25 @@ var LED_OFF = 0x6f726a;
 
 var FOV = 35;
 var MIN_DISTANCE = 700;  // closest the camera gets to the monitor's centre
+var MAX_DISTANCE = 12000; // farthest: enough to stand back from the whole room (outside it, its walls are seen through)
 var ZOOM_CLEAR = 240;    // closest the wheel brings it to what is under the pointer
 // The orbit centre (dragged with the right button, moved by zooming at the pointer)
-// stays in this ball around the desk and what stands on it: the scene cannot get lost
-var ROAM_CENTRE = [(DESK_X0 + DESK_X1) / 2, (FLOOR_Y + GROUND_Y + TOWER_H) / 2, (DESK_Z0 + DESK_Z1) / 2];
-var ROAM_RADIUS = 2200;
-/** Double-click on a model → the view that zooms in on it. */
-var PART_VIEW = { monitor: "front", keyboard: "keyboard", tower: "tower", frame: "frame" };
+// stays in this ball, which takes in the room's back half and all that stands in it:
+// the scene cannot get lost
+var ROAM_CENTRE = [(ROOM_X0 + ROOM_X1) / 2, FLOOR_Y + 105 * CM, ROOM_Z0 + 100 * CM];
+var ROAM_RADIUS = 5200;
+/** Double-click on a model → the view that zooms in on it (on a wall or the floor: the whole room). */
+var PART_VIEW = {
+    monitor: "front", keyboard: "keyboard", tower: "tower", frame: "frame",
+    shelf: "shelf", poster: "poster", guitar: "guitar", plant: "plant", room: "room"
+};
+/** The scenery's views: from which side (theta, phi) each item is looked at, and how much air around it. */
+var SCENERY_VIEW = {
+    shelf: { theta: 0.3, phi: 1.46, margin: 1.12 },
+    poster: { theta: 0, phi: Math.PI / 2, margin: 1.2 },
+    guitar: { theta: 0.28, phi: 1.5, margin: 1.15 },
+    plant: { theta: -0.45, phi: 1.42, margin: 1.15 }
+};
 var CORNER_SEGMENTS = 8;
 
 // ------------------------------------------------------------------ geometry
@@ -241,12 +285,8 @@ function label(text, w, h, font) {
 
 var haloTexture = null;
 
-/**
- * A LED on a front-facing surface at depth z, added to `parent`. Drawn unlit (no
- * tone mapping) so it stays saturated, with a soft halo (mesh.userData.halo) when lit;
- * Monitor3D.setLed() switches it.
- */
-function buildLed(parent, x, y, z, radius) {
+/** A soft round spot of light, for LEDs and lamps. */
+function haloMap() {
     haloTexture = haloTexture || canvasTexture(64, 64, 1, function (ctx) {
         var g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
         g.addColorStop(0, "rgba(255, 255, 255, 0.9)");
@@ -255,6 +295,15 @@ function buildLed(parent, x, y, z, radius) {
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, 64, 64);
     });
+    return haloTexture;
+}
+
+/**
+ * A LED on a front-facing surface at depth z, added to `parent`. Drawn unlit (no
+ * tone mapping) so it stays saturated, with a soft halo (mesh.userData.halo) when lit;
+ * Monitor3D.setLed() switches it.
+ */
+function buildLed(parent, x, y, z, radius) {
     var mesh = new THREE.Mesh(
         new THREE.CylinderGeometry(radius, radius, 3, 20),
         new THREE.MeshBasicMaterial({ color: LED_OFF, toneMapped: false })
@@ -263,7 +312,7 @@ function buildLed(parent, x, y, z, radius) {
     mesh.position.set(x, y, z + 0.5);
     var halo = new THREE.Mesh(
         new THREE.PlaneGeometry(radius * 9, radius * 9),
-        new THREE.MeshBasicMaterial({ map: haloTexture, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
+        new THREE.MeshBasicMaterial({ map: haloMap(), transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
     );
     halo.position.set(x, y, z + 2.2);
     halo.raycast = function () {}; // light, not a thing: rays (Monitor3D.keyAt) go through
@@ -1007,7 +1056,7 @@ function buildFrame() {
         var ratio = tex.image.width / tex.image.height;
         if (Math.abs(ratio - FRAME_PHOTO_RATIO) > 0.001) layout(ratio);
         group.userData.loaded = true;
-        Monitor3D.requestRender();
+        Monitor3D.requestRender(true);
     });
 
     group.position.set(FRAME_X, GROUND_Y, FRAME_Z);
@@ -1244,29 +1293,916 @@ function buildKeyboard(leds, keys) {
     return group;
 }
 
-// --------------------------------------------------------------------- floor
+// ------------------------------------------------------------------- scenery
 
-/** A pool of light on the floor plus the desk's shadow (the page background shows around it). */
-function buildFloor() {
-    var group = new THREE.Group();
-    var glow = canvasTexture(256, 256, 1, function (ctx) {
-        var g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-        g.addColorStop(0, "rgba(150, 160, 178, 0.5)");
-        g.addColorStop(0.45, "rgba(120, 130, 148, 0.2)");
-        g.addColorStop(1, "rgba(100, 110, 128, 0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 256, 256);
+var UP = new THREE.Vector3(0, 1, 0);
+
+/** A repeatable source of numbers from 0 to 1: the scenery is the same on every load. */
+function seeded(seed) {
+    return function () {
+        seed = (seed + 0x6D2B79F5) | 0;
+        var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+/** Paints a whole geometry in one colour: the pieces of a fuse()d mesh each keep their own. */
+function tint(geo, color) {
+    var c = new THREE.Color(color);
+    var n = geo.attributes.position.count;
+    var data = new Float32Array(n * 3);
+    for (var i = 0; i < n; i++) {
+        data[i * 3] = c.r;
+        data[i * 3 + 1] = c.g;
+        data[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(data, 3));
+    return geo;
+}
+
+/**
+ * One mesh out of many tint()ed geometries, each already in its place: books, leaves
+ * and slats by the hundred then cost a single draw call. The material has to be one
+ * with vertexColors.
+ */
+function fuse(geos, material) {
+    var flat = geos.map(function (g) {
+        return g.index ? g.toNonIndexed() : g;
     });
-    var pool = new THREE.Mesh(
-        new THREE.PlaneGeometry(14000, 14000),
-        new THREE.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false })
+    var count = flat.reduce(function (n, g) {
+        return n + g.attributes.position.count;
+    }, 0);
+    var data = { position: new Float32Array(count * 3), normal: new Float32Array(count * 3), color: new Float32Array(count * 3) };
+    var at = 0;
+    flat.forEach(function (g) {
+        for (var name in data) data[name].set(g.attributes[name].array, at * 3);
+        at += g.attributes.position.count;
+    });
+    var geo = new THREE.BufferGeometry();
+    for (var name in data) geo.setAttribute(name, new THREE.BufferAttribute(data[name], 3));
+    var mesh = new THREE.Mesh(geo, material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+}
+
+/** Pieces for fuse(): a box around (x, y, z)... */
+function boxAt(w, h, d, x, y, z, color) {
+    return tint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), color);
+}
+
+/** ...an upright cylinder or cone (r0 at the bottom, r1 at the top) standing on (x, y, z)... */
+function tubAt(r0, r1, h, x, y, z, color, segments) {
+    return tint(new THREE.CylinderGeometry(r1, r0, h, segments || 24).translate(x, y + h / 2, z), color);
+}
+
+/** ...a ball, or with three different radii an egg, around (x, y, z)... */
+function ballAt(rx, ry, rz, x, y, z, color) {
+    return tint(new THREE.SphereGeometry(1, 20, 14).scale(rx, ry, rz).translate(x, y, z), color);
+}
+
+/** ...and a thin rod from one point to another. */
+function rodAt(from, to, r, color) {
+    var dir = to.clone().sub(from);
+    var len = dir.length();
+    return tint(aim(new THREE.CylinderGeometry(r, r, len, 6).translate(0, len / 2, 0), from, dir), color);
+}
+
+/**
+ * Moves a geometry that was built along +y so that it starts at `from` and points
+ * along `dir`, with its +z side turned up as far as that goes; `roll` turns it around
+ * itself first.
+ */
+function aim(geo, from, dir, roll) {
+    var y = dir.clone().normalize();
+    var x = new THREE.Vector3().crossVectors(y, UP);
+    if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
+    x.normalize();
+    var z = new THREE.Vector3().crossVectors(x, y);
+    if (roll) geo.rotateY(roll);
+    return geo.applyMatrix4(new THREE.Matrix4().makeBasis(x, y, z).setPosition(from));
+}
+
+/** Turns pieces built in centimetres around their own origin into model units, standing at (x, y, z). */
+function stand(geos, x, y, z) {
+    geos.forEach(function (g) {
+        g.scale(CM, CM, CM).translate(x, y, z);
+    });
+    return geos;
+}
+
+/**
+ * A leaf: stalk at the origin, tip at +y, lying in the xy plane with its upper side
+ * to +z; folded along the midrib and drooping towards the tip (both as a share of
+ * its length).
+ */
+function leafGeometry(length, width, droop, fold) {
+    var N = 6;
+    var pos = [], idx = [];
+    for (var i = 0; i <= N; i++) {
+        var t = i / N;
+        var half = width / 2 * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.75)), 0.85);
+        var y = length * t, z = -droop * length * t * t;
+        pos.push(-half, y, z + fold * half, 0, y, z, half, y, z + fold * half);
+    }
+    for (i = 0; i < N; i++) {
+        var a = i * 3;
+        idx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3, a + 1, a + 2, a + 4, a + 2, a + 5, a + 4);
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/** The glow around a lamp: a spot of light that always faces the camera. Light, not a thing: rays go through. */
+function glow(color, size) {
+    var sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: haloMap(), color: color, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending
+    }));
+    sprite.scale.set(size, size, 1);
+    sprite.raycast = function () {};
+    return sprite;
+}
+
+/** Light that is painted on a surface rather than worked out: a see-through plane that only adds to what is behind it. */
+function lightDecal(w, h, map) {
+    var mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({
+        map: map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+    }));
+    mesh.raycast = function () {};
+    return mesh;
+}
+
+function rectPath(path, hw, hh) {
+    path.moveTo(-hw, -hh);
+    path.lineTo(hw, -hh);
+    path.lineTo(hw, hh);
+    path.lineTo(-hw, hh);
+    path.closePath();
+    return path;
+}
+
+// ---------------------------------------------------------------------- room
+
+/** Floorboards running along x: a patch of them, which repeats without a seam. */
+function floorboards() {
+    var rand = seeded(7);
+    var S = 1024, ROWS = 8;
+    var rowH = S / ROWS;
+    var tex = canvasTexture(S, S, 1, function (ctx) {
+        for (var r = 0; r < ROWS; r++) {
+            var y = r * rowH;
+            // two boards to the row, butted at different places; the second one wraps around
+            var joints = [rand() * S * 0.5, S * 0.5 + rand() * S * 0.5];
+            joints.forEach(function (x0, i) {
+                var len = (i ? joints[0] + S : joints[1]) - x0;
+                var light = 0.9 + rand() * 0.2;
+                ctx.fillStyle = "rgb(" + Math.round(112 * light) + "," + Math.round(68 * light) + "," + Math.round(40 * light) + ")";
+                ctx.fillRect(x0, y, len, rowH);
+                ctx.fillRect(x0 - S, y, len, rowH);
+            });
+            // grain: long, slightly wavy streaks
+            for (var g = 0; g < 46; g++) {
+                var gy = y + 3 + rand() * (rowH - 6);
+                var gx = rand() * S, glen = 150 + rand() * 600, wave = (rand() - 0.5) * 8;
+                ctx.strokeStyle = rand() < 0.7 ? "rgba(52, 26, 10, " + (0.06 + rand() * 0.14) + ")" : "rgba(255, 214, 170, " + (0.04 + rand() * 0.07) + ")";
+                ctx.lineWidth = 0.6 + rand() * 1.6;
+                [0, -S].forEach(function (shift) {
+                    ctx.beginPath();
+                    ctx.moveTo(gx + shift, gy);
+                    ctx.quadraticCurveTo(gx + shift + glen / 2, gy + wave, gx + shift + glen, gy);
+                    ctx.stroke();
+                });
+            }
+            // the gaps between boards
+            ctx.fillStyle = "rgba(30, 14, 6, 0.7)";
+            ctx.fillRect(0, y, S, 1.5);
+            joints.forEach(function (x0) {
+                ctx.fillRect(x0, y, 1.5, rowH);
+            });
+        }
+    });
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+}
+
+/** Short pile of the rug: a speckle of lighter and darker tufts. */
+function rugPile() {
+    var rand = seeded(3);
+    var tex = canvasTexture(256, 256, 1, function (ctx) {
+        ctx.fillStyle = "#756d63";
+        ctx.fillRect(0, 0, 256, 256);
+        for (var i = 0; i < 9000; i++) {
+            ctx.fillStyle = rand() < 0.5 ? "rgba(255, 250, 240, " + rand() * 0.16 + ")" : "rgba(30, 24, 20, " + rand() * 0.2 + ")";
+            ctx.fillRect(rand() * 256, rand() * 256, 1 + rand() * 2, 1 + rand() * 3);
+        }
+    });
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+}
+
+/** What is seen between the slats of the blind: trees in the sun, out of focus. */
+function gardenView() {
+    var rand = seeded(21);
+    return canvasTexture(256, 256, 1, function (ctx) {
+        var sky = ctx.createLinearGradient(0, 0, 0, 256);
+        sky.addColorStop(0, "#f4f6ec");
+        sky.addColorStop(0.45, "#dbe8bd");
+        sky.addColorStop(1, "#8fb04f");
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, 256, 256);
+        if ("filter" in ctx) ctx.filter = "blur(5px)";
+        var greens = ["#3f6f22", "#5d8f2f", "#7fae3e", "#a9c95a", "#2f5a1c", "#c9da7a"];
+        for (var i = 0; i < 90; i++) {
+            ctx.fillStyle = greens[Math.floor(rand() * greens.length)];
+            ctx.globalAlpha = 0.5 + rand() * 0.4;
+            ctx.beginPath();
+            ctx.arc(rand() * 256, 50 + rand() * 220, 10 + rand() * 34, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    });
+}
+
+/**
+ * The room: floor, rug, four walls (dark, like the reference picture), ceiling and the
+ * window with its blind. Every surface faces inwards only, so a camera that backs out
+ * through a wall sees the room through it. Nothing here casts a shadow; the sunlight
+ * that falls through the blind is painted on (see `sunlight`).
+ */
+function buildRoom() {
+    var group = new THREE.Group();
+    group.name = "room";
+    var w = ROOM_X1 - ROOM_X0, d = ROOM_Z1 - ROOM_Z0, h = CEILING_Y - FLOOR_Y;
+    var cx = (ROOM_X0 + ROOM_X1) / 2, cy = (FLOOR_Y + CEILING_Y) / 2, cz = (ROOM_Z0 + ROOM_Z1) / 2;
+    // (dithered: the lamp's light fades across the wall too slowly for 8 bits a colour)
+    var paint = new THREE.MeshStandardMaterial({ color: COLOR_WALL, roughness: 0.92, dithering: true });
+    var add = function (mesh, x, y, z) {
+        mesh.position.set(x, y, z);
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        return mesh;
+    };
+
+    var TILE = 100 * CM; // what the floorboards' picture covers: eight boards across, and twice that along them
+    var boards = floorboards();
+    boards.repeat.set(w / (2 * TILE), d / TILE);
+    var floor = add(new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: boards, roughness: 0.55 })), cx, FLOOR_Y, cz);
+    floor.rotation.x = -Math.PI / 2;
+
+    var pile = rugPile();
+    pile.repeat.set((RUG.x1 - RUG.x0) / 500, (RUG.z1 - RUG.z0) / 500);
+    var rugMaterial = new THREE.MeshStandardMaterial({ map: pile, roughness: 0.95 });
+    add(new THREE.Mesh(new THREE.BoxGeometry(RUG.x1 - RUG.x0, RUG.h, RUG.z1 - RUG.z0), rugMaterial),
+        (RUG.x0 + RUG.x1) / 2, FLOOR_Y + RUG.h / 2, (RUG.z0 + RUG.z1) / 2);
+
+    // walls: the right one has the window's opening (drawn in z and y: the plane is turned to face the room)
+    add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), paint), cx, cy, ROOM_Z0);
+    add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), paint), cx, cy, ROOM_Z1).rotation.y = Math.PI;
+    add(new THREE.Mesh(new THREE.PlaneGeometry(d, h), paint), ROOM_X0, cy, cz).rotation.y = Math.PI / 2;
+    var right = new THREE.Shape();
+    right.moveTo(ROOM_Z0, FLOOR_Y);
+    right.lineTo(ROOM_Z1, FLOOR_Y);
+    right.lineTo(ROOM_Z1, CEILING_Y);
+    right.lineTo(ROOM_Z0, CEILING_Y);
+    right.closePath();
+    var opening = new THREE.Path();
+    opening.moveTo(WINDOW.z0, WINDOW.y0);
+    opening.lineTo(WINDOW.z0, WINDOW.y1);
+    opening.lineTo(WINDOW.z1, WINDOW.y1);
+    opening.lineTo(WINDOW.z1, WINDOW.y0);
+    opening.closePath();
+    right.holes.push(opening);
+    add(new THREE.Mesh(new THREE.ShapeGeometry(right), paint), ROOM_X1, 0, 0).rotation.y = -Math.PI / 2;
+    var ceiling = add(new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color: 0x55555c, roughness: 0.95 })), cx, CEILING_Y, cz);
+    ceiling.rotation.x = Math.PI / 2;
+
+    var dark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+    var SKIRT = 0x1b1b1f, FRAME = 0x141416;
+    var trim = [
+        boxAt(w, SKIRTING.h, SKIRTING.d, cx, FLOOR_Y + SKIRTING.h / 2, ROOM_Z0 + SKIRTING.d / 2, SKIRT),
+        boxAt(w, SKIRTING.h, SKIRTING.d, cx, FLOOR_Y + SKIRTING.h / 2, ROOM_Z1 - SKIRTING.d / 2, SKIRT),
+        boxAt(SKIRTING.d, SKIRTING.h, d, ROOM_X0 + SKIRTING.d / 2, FLOOR_Y + SKIRTING.h / 2, cz, SKIRT),
+        boxAt(SKIRTING.d, SKIRTING.h, d, ROOM_X1 - SKIRTING.d / 2, FLOOR_Y + SKIRTING.h / 2, cz, SKIRT)
+    ];
+
+    // window: a frame with two sashes in the opening, a sill, and the garden beyond
+    var T = 70;                        // width of the frame's members
+    var wz = (WINDOW.z0 + WINDOW.z1) / 2, wy = (WINDOW.y0 + WINDOW.y1) / 2;
+    var wl = WINDOW.z1 - WINDOW.z0, wh = WINDOW.y1 - WINDOW.y0;
+    var fx = ROOM_X1 + 40;             // the frame sits in the wall, mostly outside
+    trim.push(
+        boxAt(160, T, wl, fx, WINDOW.y1 - T / 2, wz, FRAME),
+        boxAt(160, T, wl, fx, WINDOW.y0 + T / 2, wz, FRAME),
+        boxAt(160, wh, T, fx, wy, WINDOW.z0 + T / 2, FRAME),
+        boxAt(160, wh, T, fx, wy, WINDOW.z1 - T / 2, FRAME),
+        boxAt(160, wh, T, fx, wy, wz, FRAME),
+        boxAt(240, 40, wl + 160, ROOM_X1 - 110, WINDOW.y0 - 20, wz, FRAME)
     );
-    var shadow = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), new THREE.ShadowMaterial({ opacity: 0.42 }));
-    shadow.receiveShadow = true;
-    shadow.renderOrder = 1;
-    group.add(pool, shadow);
-    group.rotation.x = -Math.PI / 2;
-    group.position.set((DESK_X0 + DESK_X1) / 2, FLOOR_Y, (DESK_Z0 + DESK_Z1) / 2);
+    var garden = add(new THREE.Mesh(
+        new THREE.PlaneGeometry(wl + 1600, wh + 1500),
+        new THREE.MeshBasicMaterial({ map: gardenView(), toneMapped: false })
+    ), ROOM_X1 + 300, wy - 150, wz + 200);
+    garden.rotation.y = -Math.PI / 2;
+    garden.receiveShadow = false;
+
+    // venetian blind: head rail, slats (tilted, the outer edge up), bottom rail and cords
+    var bx = ROOM_X1 - BLIND.off;
+    var slatLen = wl - 2 * T - 20;
+    var slatTop = WINDOW.y1 - T - 110, slatBottom = WINDOW.y0 + T + 60;
+    trim.push(boxAt(90, 80, slatLen + 30, bx, WINDOW.y1 - T - 40, wz, FRAME));
+    for (var sy = slatTop; sy > slatBottom; sy -= BLIND.pitch) {
+        trim.push(tint(new THREE.BoxGeometry(BLIND.slat, 6, slatLen).rotateZ(BLIND.tilt).translate(bx, sy, wz), 0x1d1d20));
+    }
+    trim.push(boxAt(56, 34, slatLen, bx, slatBottom - 20, wz, FRAME));
+    [-0.36, 0, 0.36].forEach(function (k) {
+        trim.push(boxAt(5, slatTop - slatBottom + 60, 5, bx + 30, (slatTop + slatBottom) / 2, wz + k * slatLen, 0x2a2a2e));
+    });
+    var trimMesh = fuse(trim, dark);
+    trimMesh.castShadow = false;
+    group.add(trimMesh);
+
+    // sunlight: each gap between two slats lets a strip of light through, which lands
+    // on the back wall or, lower down, on the floor first; both are drawn from where
+    // the gaps' corners fall along SUN, so the stripes agree with the blind
+    var sun = new THREE.Vector3().fromArray(SUN).normalize();
+    var sashes = [[WINDOW.z0 + T, wz - T / 2], [wz + T / 2, WINDOW.z1 - T]];
+    var PATCH_W = 150 * CM, PATCH_H = 215 * CM, PATCH_D = 110 * CM; // how far the light reaches: along the wall, up it, across the floor
+    var onWall = function (y, z) {
+        var t = (ROOM_Z0 - z) / sun.z;
+        return [bx + sun.x * t - (ROOM_X1 - PATCH_W), FLOOR_Y + PATCH_H - (y + sun.y * t)];
+    };
+    var onFloor = function (y, z) {
+        var t = (FLOOR_Y - y) / sun.y;
+        return [bx + sun.x * t - (ROOM_X1 - PATCH_W), z + sun.z * t - ROOM_Z0];
+    };
+    var sunlight = function (wPatch, hPatch, land) {
+        return canvasTexture(wPatch, hPatch, 0.22, function (ctx) {
+            if ("filter" in ctx) ctx.filter = "blur(2px)";
+            ctx.fillStyle = "rgba(255, 186, 112, 0.24)";
+            for (var y = slatTop; y > slatBottom; y -= BLIND.pitch) {
+                sashes.forEach(function (sash) {
+                    var y0 = y - BLIND.pitch * 0.26, y1 = y - BLIND.pitch * 0.74;
+                    var corners = [land(y0, sash[0]), land(y0, sash[1]), land(y1, sash[1]), land(y1, sash[0])];
+                    ctx.beginPath();
+                    corners.forEach(function (c, i) {
+                        if (i) ctx.lineTo(c[0], c[1]);
+                        else ctx.moveTo(c[0], c[1]);
+                    });
+                    ctx.closePath();
+                    ctx.fill();
+                });
+            }
+            // weaker the further it lands from the window
+            if ("filter" in ctx) ctx.filter = "none";
+            var fade = ctx.createLinearGradient(0, 0, wPatch, 0);
+            fade.addColorStop(0, "rgba(0, 0, 0, 0.25)");
+            fade.addColorStop(1, "rgba(0, 0, 0, 1)");
+            ctx.globalCompositeOperation = "destination-in";
+            ctx.fillStyle = fade;
+            ctx.fillRect(0, 0, wPatch, hPatch);
+        });
+    };
+    add(lightDecal(PATCH_W, PATCH_H, sunlight(PATCH_W, PATCH_H, onWall)), ROOM_X1 - PATCH_W / 2, FLOOR_Y + PATCH_H / 2, ROOM_Z0 + 2);
+    // (just above the rug, which it crosses)
+    add(lightDecal(PATCH_W, PATCH_D, sunlight(PATCH_W, PATCH_D, onFloor)), ROOM_X1 - PATCH_W / 2, FLOOR_Y + RUG.h + 1, ROOM_Z0 + PATCH_D / 2)
+        .rotation.x = -Math.PI / 2;
+
+    return group;
+}
+
+// -------------------------------------------------------------------- poster
+
+/** The poster's print: a penguin sitting on a dark ground. Drawn in a 600 × 640 box, whatever the print's size. */
+function penguinPrint(w, h) {
+    return canvasTexture(w, h, 0.6, function (ctx) {
+        ctx.scale(w / 600, h / 640);
+        var ground = ctx.createRadialGradient(300, 330, 40, 300, 330, 430);
+        ground.addColorStop(0, "#2b2d33");
+        ground.addColorStop(1, "#17181c");
+        ctx.fillStyle = ground;
+        ctx.fillRect(0, 0, 600, 640);
+
+        var fill = function (color, d) {
+            ctx.fillStyle = color;
+            ctx.fill(new Path2D(d));
+        };
+        /** Draws something on the left and its mirror image on the right. */
+        var both = function (draw) {
+            draw();
+            ctx.save();
+            ctx.translate(600, 0);
+            ctx.scale(-1, 1);
+            draw();
+            ctx.restore();
+        };
+        var oval = function (color, x, y, rx, ry) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+        };
+        var BLACK = "#0b0b0d", CREAM = "#f3eee2", YELLOW = "#f6b800", OCHRE = "#d99400";
+
+        // body and head, with a faint rim so that it stands out of the ground
+        var body = "M300,96 C352,96 388,138 388,196 C388,246 420,286 452,352 C486,424 478,508 430,540 " +
+            "C390,566 210,566 170,540 C122,508 114,424 148,352 C180,286 212,246 212,196 C212,138 248,96 300,96 Z";
+        var flipper = "M160,338 C120,372 94,440 110,502 C118,524 136,518 144,496 C156,452 176,400 198,366 Z";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.13)";
+        ctx.lineWidth = 5;
+        ctx.stroke(new Path2D(body));
+        both(function () {
+            ctx.stroke(new Path2D(flipper));
+        });
+        fill(BLACK, body);
+        // belly
+        var belly = ctx.createLinearGradient(190, 0, 420, 0);
+        belly.addColorStop(0, "#fbf8f0");
+        belly.addColorStop(1, "#ddd5c4");
+        fill(belly, "M300,262 C344,262 372,300 394,356 C424,432 416,506 380,528 C346,548 254,548 220,528 " +
+            "C184,506 176,432 206,356 C228,300 256,262 300,262 Z");
+        both(function () {
+            fill(BLACK, flipper);
+            // feet
+            fill(YELLOW, "M200,516 C160,506 116,524 100,554 C90,576 108,594 140,596 C182,600 236,596 256,576 C270,560 254,530 230,520 Z");
+            fill(OCHRE, "M110,574 C126,588 196,592 250,574 C240,592 190,600 140,596 C122,594 112,586 110,574 Z");
+        });
+        // eyes
+        oval(CREAM, 273, 188, 23, 31);
+        oval(CREAM, 327, 188, 25, 33);
+        oval(BLACK, 281, 195, 9, 13);
+        oval(BLACK, 319, 195, 10, 14);
+        oval("#ffffff", 284, 189, 3, 3.5);
+        oval("#ffffff", 322, 189, 3, 3.5);
+        // beak
+        fill(YELLOW, "M244,238 C260,216 282,206 300,206 C318,206 340,216 356,238 C340,252 320,258 300,258 C280,258 260,252 244,238 Z");
+        fill(OCHRE, "M254,244 C276,256 324,256 346,244 C332,262 316,270 300,270 C284,270 268,262 254,244 Z");
+        oval("rgba(255, 236, 150, 0.55)", 300, 224, 26, 6);
+    });
+}
+
+/**
+ * Framed poster on the back wall, over the desk, and the lamp that lights it from
+ * above (a real spotlight, without shadows, close to the wall). Built around the
+ * print's centre; group.userData.print is the print and .lamp the light.
+ */
+function buildPoster() {
+    var group = new THREE.Group();
+    group.name = "poster";
+    var BORDER = 2 * CM, DEPTH = 1.6 * CM, FILLET = 0.45 * CM;
+    var hw = POSTER_W / 2, hh = POSTER_H / 2;
+    var black = new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.45 });
+    var gold = new THREE.MeshStandardMaterial({ color: 0xb8935a, roughness: 0.35, metalness: 0.7 });
+    var add = function (mesh, x, y, z) {
+        mesh.position.set(x, y, z);
+        mesh.castShadow = mesh.receiveShadow = true;
+        group.add(mesh);
+        return mesh;
+    };
+    /** A flat frame between two rectangles, standing out from the wall. */
+    var frame = function (outerHW, outerHH, innerHW, innerHH, depth) {
+        var shape = rectPath(new THREE.Shape(), outerHW, outerHH);
+        shape.holes.push(rectPath(new THREE.Path(), innerHW, innerHH));
+        return new THREE.ExtrudeGeometry(shape, { depth: depth, bevelEnabled: false });
+    };
+    add(new THREE.Mesh(frame(hw + BORDER, hh + BORDER, hw, hh, DEPTH), black), 0, 0, 0);
+    add(new THREE.Mesh(frame(hw, hh, hw - FILLET, hh - FILLET, DEPTH * 0.55), gold), 0, 0, 0);
+    var print = add(new THREE.Mesh(
+        new THREE.PlaneGeometry((hw - FILLET) * 2, (hh - FILLET) * 2),
+        new THREE.MeshStandardMaterial({ map: penguinPrint(POSTER_W, POSTER_H), roughness: 0.8 })
+    ), 0, 0, DEPTH * 0.3);
+    print.castShadow = false;
+    // (the board behind it, for whoever looks at the room from behind this wall)
+    add(new THREE.Mesh(new THREE.BoxGeometry(hw * 2, hh * 2, 4), new THREE.MeshStandardMaterial({ color: 0x6f5a41, roughness: 0.9 })), 0, 0, 4);
+
+    // lamp: a small can on an arm, pointing down the wall
+    var LAMP_Y = hh + BORDER + 11 * CM, LAMP_Z = 8 * CM, LAMP_R = 3 * CM, LAMP_H = 7 * CM;
+    var metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.4 });
+    var BLACK = 0x111113;
+    add(fuse([
+        tint(new THREE.CylinderGeometry(1.8 * CM, 1.8 * CM, 0.6 * CM, 20).rotateX(Math.PI / 2).translate(0, LAMP_Y + LAMP_H * 0.75, 0.3 * CM), BLACK),
+        tint(new THREE.CylinderGeometry(0.5 * CM, 0.5 * CM, LAMP_Z, 10).rotateX(Math.PI / 2).translate(0, LAMP_Y + LAMP_H * 0.75, LAMP_Z / 2), BLACK),
+        tubAt(LAMP_R, LAMP_R, LAMP_H, 0, LAMP_Y, LAMP_Z, BLACK, 28)
+    ], metal), 0, 0, 0);
+    var bulb = add(new THREE.Mesh(
+        new THREE.CircleGeometry(LAMP_R - 6, 28),
+        new THREE.MeshBasicMaterial({ color: 0xffd9a0, toneMapped: false })
+    ), 0, LAMP_Y - 0.5, LAMP_Z);
+    bulb.rotation.x = Math.PI / 2;
+    bulb.castShadow = bulb.receiveShadow = false;
+    var halo = glow(0xffb866, 9 * CM);
+    halo.position.set(0, LAMP_Y - 20, LAMP_Z);
+    group.add(halo);
+
+    var lamp = new THREE.SpotLight(0xffc88a, 9, 125 * CM, 0.8, 0.85, 0);
+    lamp.position.set(0, LAMP_Y - 10, LAMP_Z);
+    lamp.target.position.set(0, -hh * 0.5, 0.5 * CM);
+    group.add(lamp, lamp.target);
+
+    group.userData.print = print;
+    group.userData.lamp = lamp;
+    group.position.set(POSTER_X, POSTER_Y, ROOM_Z0 + 2);
+    return group;
+}
+
+// -------------------------------------------------------------------- guitar
+
+/**
+ * Classical guitar hanging by its head from a hook on the back wall. Built in
+ * centimetres (the group is scaled): origin at the bottom of the body, on its back,
+ * y up the neck, z away from the wall.
+ */
+function buildGuitar() {
+    var group = new THREE.Group();
+    group.name = "guitar";
+    var V = THREE.Vector3;
+    var BODY = 49, DEPTH = 9.5;        // length and thickness of the body
+    var SCALE = 65;                    // sounding length of the strings, nut to saddle
+    var NUT = BODY + SCALE / 2;        // the neck meets the body at the 12th fret, half way
+    var SADDLE = NUT - SCALE;
+    var HEAD = 18.5;
+    var OFF_WALL = 1.5;
+    var SPRUCE = 0xd9a253, MAHOGANY = 0x7a4222, EBONY = 0x1a1512, BONE = 0xece6d6, ROSEWOOD = 0x3b2313, STEEL = 0x111113;
+    /** Distance from the nut of the nth fret. */
+    var fret = function (n) {
+        return SCALE * (1 - Math.pow(2, -n / 12));
+    };
+    var BOARD_END = NUT - fret(19) - 0.7; // the fingerboard runs on to the soundhole
+    /** Half the width of the fingerboard at a height: it widens from the nut down. */
+    var boardHW = function (y) {
+        return 2.6 + 0.5 * (NUT - y) / (SCALE / 2);
+    };
+
+    // body: half of its outline from the bottom up, mirrored, with a spline through it
+    var half = [[0, 0], [7.5, 0.35], [13.5, 2.6], [17.2, 7], [18.5, 12.5], [17.2, 18.5], [13.8, 23.8], [12.2, 27.6],
+        [12.7, 31.5], [13.9, 36], [13.4, 41], [10.6, 45.4], [5.6, 48.3], [0, 49]];
+    var loop = half.concat(half.slice(1, -1).reverse().map(function (p) {
+        return [-p[0], p[1]];
+    }));
+    var outline = new THREE.CatmullRomCurve3(loop.map(function (p) {
+        return new V(p[0], p[1], 0);
+    }), true).getPoints(140).map(function (p) {
+        return new THREE.Vector2(p.x, p.y);
+    });
+    var body = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(new THREE.Shape(outline), { depth: DEPTH - 0.6, bevelEnabled: true, bevelThickness: 0.3, bevelSize: 0.3, bevelSegments: 3 }),
+        // (the soundboard and the back; the sides, with the edge as the binding)
+        [new THREE.MeshStandardMaterial({ color: SPRUCE, roughness: 0.3 }), new THREE.MeshStandardMaterial({ color: 0x5f3018, roughness: 0.3 })]
+    );
+    body.position.z = 0.3;
+    body.castShadow = body.receiveShadow = true;
+    // (the back is of the sides' wood: a sheet of it over the other end of the body)
+    var back = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(outline)), body.material[1]);
+    back.rotation.y = Math.PI;
+    back.position.z = -0.02;
+    group.add(body, back);
+
+    var parts = [];
+    var top = DEPTH + 0.02;            // just above the soundboard
+    /** A flat piece between two heights, as wide as `hw` says at each: neck, fingerboard. */
+    var taper = function (y0, y1, hw, z, depth, color) {
+        var shape = new THREE.Shape();
+        shape.moveTo(-hw(y0), y0);
+        shape.lineTo(hw(y0), y0);
+        shape.lineTo(hw(y1), y1);
+        shape.lineTo(-hw(y1), y1);
+        shape.closePath();
+        return tint(new THREE.ExtrudeGeometry(shape, { depth: depth, bevelEnabled: false }).translate(0, 0, z), color);
+    };
+    // soundhole and the rosette around it
+    var HOLE_Y = BOARD_END - 4.6, HOLE_R = 4.25;
+    parts.push(
+        tint(new THREE.CircleGeometry(HOLE_R, 40).translate(0, HOLE_Y, top + 0.02), 0x050403),
+        tint(new THREE.RingGeometry(HOLE_R + 0.25, HOLE_R + 0.5, 48).translate(0, HOLE_Y, top), ROSEWOOD),
+        tint(new THREE.RingGeometry(HOLE_R + 0.5, HOLE_R + 1.6, 48).translate(0, HOLE_Y, top), 0x9a5a2b),
+        tint(new THREE.RingGeometry(HOLE_R + 0.9, HOLE_R + 1.2, 48).translate(0, HOLE_Y, top + 0.01), 0xe2c48a),
+        tint(new THREE.RingGeometry(HOLE_R + 1.6, HOLE_R + 1.85, 48).translate(0, HOLE_Y, top), ROSEWOOD)
+    );
+    // bridge: the strings are tied to its block and go over the saddle
+    parts.push(
+        boxAt(18.5, 2.8, 0.8, 0, SADDLE - 0.7, DEPTH + 0.4, ROSEWOOD),
+        boxAt(8.6, 1.1, 0.4, 0, SADDLE - 1.3, DEPTH + 0.95, 0x2a180d),
+        boxAt(8.2, 0.28, 0.5, 0, SADDLE, DEPTH + 0.95, BONE)
+    );
+    // neck, heel and fingerboard with its frets
+    parts.push(
+        taper(BODY - 0.4, NUT, boardHW, DEPTH - 2.2, 2.2, MAHOGANY),
+        boxAt(5.6, 3.4, DEPTH - 3.2, 0, BODY + 1.4, (DEPTH - 1.2) / 2, MAHOGANY),
+        taper(BOARD_END, NUT, boardHW, DEPTH, 0.6, EBONY),
+        boxAt(5.2, 0.5, 0.5, 0, NUT + 0.25, DEPTH + 0.55, BONE)
+    );
+    for (var n = 1; n <= 19; n++) {
+        var fy = NUT - fret(n);
+        parts.push(boxAt(boardHW(fy) * 2, 0.2, 0.14, 0, fy, DEPTH + 0.65, 0xcfcdc4));
+    }
+    // head: slotted, with three rollers in each slot and their pegs out the sides
+    var headShape = new THREE.Shape();
+    [[-2.7, 0.5], [2.7, 0.5], [3.6, 3.4], [3.6, HEAD - 2.4], [2.7, HEAD - 0.6], [1.2, HEAD - 1], [0, HEAD],
+        [-1.2, HEAD - 1], [-2.7, HEAD - 0.6], [-3.6, HEAD - 2.4], [-3.6, 3.4]].forEach(function (p, i) {
+        if (i) headShape.lineTo(p[0], NUT + p[1]);
+        else headShape.moveTo(p[0], NUT + p[1]);
+    });
+    headShape.closePath();
+    var HEAD_Z = DEPTH - 2.2, HEAD_T = 1.7;
+    var ROLLERS = [5.4, 9.2, 13];
+    [-1, 1].forEach(function (side) {
+        headShape.holes.push(roundedRect(new THREE.Path(), side * 1.45 - 0.7, NUT + 4, side * 1.45 + 0.7, NUT + 14.6, 0.65));
+        parts.push(boxAt(0.16, 11.6, 1.3, side * 3.68, NUT + 9.2, HEAD_Z + HEAD_T / 2, 0xb89a57));
+        ROLLERS.forEach(function (ry) {
+            var y = NUT + ry;
+            parts.push(
+                tint(new THREE.CylinderGeometry(0.42, 0.42, 1.4, 10).rotateZ(Math.PI / 2).translate(side * 1.45, y, HEAD_Z + HEAD_T / 2), BONE),
+                tint(new THREE.CylinderGeometry(0.17, 0.17, 1.7, 6).rotateZ(Math.PI / 2).translate(side * 4.5, y, HEAD_Z + 0.5), 0xb9b5a8),
+                ballAt(0.5, 1, 0.7, side * 5.6, y, HEAD_Z + 0.5, BONE)
+            );
+        });
+    });
+    parts.push(tint(new THREE.ExtrudeGeometry(headShape, { depth: HEAD_T, bevelEnabled: false }).translate(0, 0, HEAD_Z), 0x4b2a17));
+    // strings: saddle to nut, then into the head to their rollers (the outer ones nearest the nut)
+    for (var i = 0; i < 6; i++) {
+        var k = i - 2.5;
+        var bass = i < 3;
+        var color = bass ? 0xc9c3ae : 0xf2f0e6;
+        var r = [0.06, 0.052, 0.045, 0.05, 0.043, 0.036][i];
+        var atSaddle = new V(k * 1.16, SADDLE, DEPTH + 1.22);
+        var atNut = new V(k * 0.86, NUT + 0.25, DEPTH + 0.85);
+        var roller = new V((bass ? -1 : 1) * 1.45, NUT + ROLLERS[bass ? i : 5 - i], HEAD_Z + HEAD_T / 2 + 0.42);
+        parts.push(rodAt(atSaddle, atNut, r, color), rodAt(atNut, roller, r, color), rodAt(new V(k * 1.16, SADDLE - 1.3, DEPTH + 1.15), atSaddle, r, color));
+    }
+    // the hook: a plate on the wall, an arm, and a fork under the head, where it widens
+    var HOOK_Y = NUT - 0.4, FORK_Z = DEPTH - 3.1;
+    parts.push(
+        boxAt(3, 9, 0.8, 0, HOOK_Y, 0.4 - OFF_WALL, STEEL),
+        rodAt(new V(0, HOOK_Y, -OFF_WALL), new V(0, HOOK_Y, FORK_Z), 0.6, STEEL),
+        boxAt(7.6, 0.9, 0.9, 0, HOOK_Y, FORK_Z, STEEL)
+    );
+    [-1, 1].forEach(function (side) {
+        parts.push(rodAt(new V(side * 3.35, HOOK_Y, FORK_Z), new V(side * 3.35, HOOK_Y + 0.5, DEPTH + 0.5), 0.5, STEEL));
+    });
+    group.add(fuse(parts, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35 })));
+
+    group.scale.setScalar(CM);
+    group.position.set(GUITAR_X, GUITAR_Y, ROOM_Z0 + OFF_WALL * CM);
+    return group;
+}
+
+// -------------------------------------------------------------------- shelves
+
+/** A penguin figurine, about 18 cm tall (pieces in centimetres, standing on the origin and facing +z). */
+function penguinFigure() {
+    var BLACK = 0x111113, WHITE = 0xf2efe6, YELLOW = 0xf0ad1c;
+    var pieces = [
+        ballAt(5.6, 7, 5.2, 0, 7, 0, BLACK),
+        ballAt(4.4, 5.7, 3.6, 0, 6.4, 2.2, WHITE),
+        ballAt(4, 3.8, 3.8, 0, 14.2, 0.2, BLACK),
+        ballAt(1.9, 0.75, 1.7, 0, 13.5, 3.3, YELLOW)
+    ];
+    [-1, 1].forEach(function (side) {
+        pieces.push(
+            ballAt(1.05, 1.35, 0.5, side * 1.15, 15.1, 3.4, WHITE),
+            ballAt(0.42, 0.55, 0.25, side * 1, 15, 3.82, BLACK),
+            ballAt(2.6, 0.75, 3.4, side * 2.9, 0.7, 2.6, YELLOW),
+            tint(new THREE.SphereGeometry(1, 16, 12).scale(1.1, 4.6, 2.6).rotateZ(side * 0.3).translate(side * 5.5, 7.4, 0), BLACK)
+        );
+    });
+    return pieces;
+}
+
+/** A coffee mug (in centimetres), handle to the right. */
+function mug() {
+    var BLACK = 0x161618;
+    return [
+        tubAt(3.7, 4, 9.5, 0, 0, 0, BLACK, 28),
+        tint(new THREE.CircleGeometry(3.45, 28).rotateX(-Math.PI / 2).translate(0, 9.52, 0), 0x2a1a10),
+        tint(new THREE.TorusGeometry(2.5, 0.55, 8, 18, Math.PI).rotateZ(-Math.PI / 2).translate(3.9, 4.8, 0), BLACK)
+    ];
+}
+
+/**
+ * The shelves: black steel posts, wooden boards with a strip of warm light under the
+ * upper ones, and on them books, a trailing plant, a penguin, a cage lamp, a mug, a
+ * small plant and two storage boxes. Built from the floor up, x centred, z = 0 at
+ * the back.
+ */
+function buildShelf() {
+    var group = new THREE.Group();
+    group.name = "shelf";
+    var V = THREE.Vector3;
+    var rand = seeded(11);
+    var W = SHELF_W, D = SHELF_D, H = SHELF_H;
+    var POST = 2.2 * CM, BOARD = 2.6 * CM, RAIL = 1.4 * CM;
+    var OFF_WALL = SKIRTING.d;         // it stands against the skirting board
+    var STEEL = 0x18181a, WOOD = 0x93603a;
+    var matte = [], gloss = [], leaves = [], lit = [];
+
+    // frame: four posts, joined at the top and under every board
+    [-1, 1].forEach(function (side) {
+        [POST / 2, D - POST / 2].forEach(function (z) {
+            matte.push(boxAt(POST, H, POST, side * (W - POST) / 2, H / 2, z, STEEL));
+        });
+        matte.push(boxAt(RAIL, RAIL, D - POST, side * (W - POST) / 2, H - RAIL / 2, D / 2, STEEL));
+    });
+    var rails = function (y) {
+        [POST / 2, D - POST / 2].forEach(function (z) {
+            matte.push(boxAt(W - POST, RAIL, RAIL, 0, y, z, STEEL));
+        });
+    };
+    rails(H - RAIL / 2);
+    var strip = canvasTexture(8, 64, 1, function (ctx) { // light fading away from the strip
+        var g = ctx.createLinearGradient(0, 0, 0, 64);
+        g.addColorStop(0, "rgba(255, 168, 82, 0.62)");
+        g.addColorStop(0.3, "rgba(255, 150, 66, 0.26)");
+        g.addColorStop(1, "rgba(255, 140, 60, 0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 8, 64);
+    });
+    SHELF_BOARDS.forEach(function (top, i) {
+        matte.push(boxAt(W - 10, BOARD, D - 10, 0, top - BOARD / 2, D / 2, WOOD));
+        rails(top - BOARD - RAIL / 2);
+        if (!i) return;
+        // the strip under this board, and its light on the wall and on the board below
+        var under = top - BOARD, bay = under - SHELF_BOARDS[i - 1];
+        lit.push(boxAt(W - 2 * POST - 40, 9, 26, 0, under - 5, 3.2 * CM, 0xffd29a));
+        var onWall = lightDecal(W - 2 * POST, bay, strip);
+        onWall.position.set(0, under - bay / 2, 3 - OFF_WALL);
+        var onBoard = lightDecal(W - 2 * POST, D * 0.8, strip);
+        onBoard.position.set(0, SHELF_BOARDS[i - 1] + 1.5, D * 0.4);
+        onBoard.rotation.x = -Math.PI / 2;
+        group.add(onWall, onBoard);
+    });
+
+    /** A row of books standing on a board from x0 to x1, spines to the front. */
+    var books = function (x0, x1, y, palette) {
+        var x = x0;
+        while (true) {
+            var t = (2 + rand() * 2.6) * CM, h = (19 + rand() * 7) * CM, d = (14 + rand() * 4) * CM;
+            if (x + t > x1) break;
+            var color = palette[Math.floor(rand() * palette.length)];
+            var front = D - 4 * CM - rand() * 1.2 * CM;
+            var COVER = 7;
+            matte.push(
+                boxAt(COVER, h, d, x + COVER / 2, y + h / 2, front - d / 2, color),
+                boxAt(COVER, h, d, x + t - COVER / 2, y + h / 2, front - d / 2, color),
+                boxAt(t, h, COVER, x + t / 2, y + h / 2, front - COVER / 2, color),
+                boxAt(t - 2 * COVER, h - 16, d - 14, x + t / 2, y + h / 2, front - COVER - (d - 14) / 2, 0xe6dfcc)
+            );
+            // a band across the spine, where the title goes
+            if (rand() < 0.7) matte.push(boxAt(t * 0.8, (1 + rand() * 3) * CM, 2, x + t / 2, y + h * (0.55 + rand() * 0.3), front + 0.5, rand() < 0.5 ? 0xd9c48a : 0xefeadb));
+            x += t + 3;
+        }
+    };
+    var board = function (i) {
+        return SHELF_BOARDS[i];
+    };
+    books(0.1 * W, 0.44 * W, board(3), [0x1b1b1e, 0xe2dccb, 0x3a3a3d, 0x8c2a22, 0xb7a078, 0x27272b]);
+    books(-0.45 * W, -0.1 * W, board(1), [0xc9a23c, 0xe2dccb, 0xa83a2a, 0x2f6f7a, 0x26354f, 0x6b6b68, 0x74803c, 0x8c2a22]);
+
+    // two storage boxes with their lids on the bottom board
+    [[-0.22 * W, 40 * CM], [0.24 * W, 36 * CM]].forEach(function (b) {
+        var bw = b[1], bh = 19 * CM, bd = 27 * CM;
+        var y = board(0), z = D / 2 + 10;
+        matte.push(
+            boxAt(bw, bh, bd, b[0], y + bh / 2, z, 0x2d2d31),
+            boxAt(bw + 26, bh * 0.24, bd + 26, b[0], y + bh * 0.9, z, 0x252528),
+            boxAt(6 * CM, 2.4 * CM, 6, b[0], y + bh * 0.42, z + bd / 2 + 2, 0x6f6f73)
+        );
+    });
+
+    // penguin and cage lamp
+    gloss.push.apply(gloss, stand(penguinFigure(), -0.14 * W, board(2), D * 0.55));
+    var LAMP_X = 0.17 * W, LAMP_Z = D * 0.52;
+    var cage = [tubAt(4.6, 4.6, 1.2, 0, 0, 0, STEEL, 28), tubAt(1.3, 1.3, 2.4, 0, 1.2, 0, 0xa8884a, 14), tubAt(1.1, 1.1, 0.7, 0, 13, 0, STEEL, 12)];
+    for (var b = 0; b < 8; b++) {
+        var a = b / 8 * Math.PI * 2;
+        var px = Math.cos(a) * 4.3, pz = Math.sin(a) * 4.3;
+        cage.push(rodAt(new V(px, 1.2, pz), new V(px, 12.4, pz), 0.17, STEEL), rodAt(new V(px, 12.4, pz), new V(0, 13.3, 0), 0.17, STEEL));
+    }
+    [1.3, 6.8, 12.4].forEach(function (y) {
+        cage.push(tint(new THREE.TorusGeometry(4.3, 0.19, 6, 32).rotateX(Math.PI / 2).translate(0, y, 0), STEEL));
+    });
+    matte.push.apply(matte, stand(cage, LAMP_X, board(2), LAMP_Z));
+    lit.push(tint(new THREE.SphereGeometry(2.5 * CM, 20, 14).scale(1, 1.3, 1).translate(LAMP_X, board(2) + 7.2 * CM, LAMP_Z), 0xffc066));
+    var bulbGlow = glow(0xff9d3c, 22 * CM);
+    bulbGlow.position.set(LAMP_X, board(2) + 7.2 * CM, LAMP_Z);
+    group.add(bulbGlow);
+
+    // mug and a small plant in a concrete pot
+    gloss.push.apply(gloss, stand(mug(), 0.04 * W, board(1), D * 0.55));
+    var POT_X = 0.3 * W, POT_Z = D * 0.5;
+    matte.push.apply(matte, stand([
+        tubAt(4.6, 5.8, 8.5, 0, 0, 0, 0xa9a69f, 24),
+        tint(new THREE.CircleGeometry(5.2, 24).rotateX(-Math.PI / 2).translate(0, 8.52, 0), 0x2b1f16)
+    ], POT_X, board(1), POT_Z));
+    var GREENS = [0x3f7d3a, 0x4a8c41, 0x356d33, 0x58993f];
+    for (var l = 0; l < 34; l++) {
+        var la = l * 2.4, spread = 0.25 + rand() * 1.1;
+        var len = (6 + rand() * 6) * CM;
+        leaves.push(tint(aim(
+            leafGeometry(len, len * 0.36, 0.25, 0.25),
+            new V(POT_X + Math.cos(la) * 1.5 * CM, board(1) + 8.4 * CM, POT_Z + Math.sin(la) * 1.5 * CM),
+            new V(Math.cos(la) * spread, 1, Math.sin(la) * spread), rand() * 0.6
+        ), GREENS[l % GREENS.length]));
+    }
+
+    // trailing plant on the top board: a bush over its pot, and strands hanging down the front of the shelves
+    var VINE_X = -0.33 * W, VINE_Z = D * 0.55, VINE_Y = board(3) + 11 * CM;
+    var LIMES = [0x6fa832, 0x86bb3f, 0x5c962c, 0x9bc94e];
+    matte.push.apply(matte, stand([
+        tubAt(6, 7.4, 11, 0, 0, 0, 0x2a2a2d, 24),
+        tint(new THREE.CircleGeometry(6.8, 24).rotateX(-Math.PI / 2).translate(0, 11.02, 0), 0x2b1f16)
+    ], VINE_X, board(3), VINE_Z));
+    var vineLeaf = function (at, dir, size) {
+        leaves.push(tint(aim(leafGeometry(size, size * 0.72, 0.2, 0.18), at, dir, (rand() - 0.5) * 0.9), LIMES[Math.floor(rand() * LIMES.length)]));
+    };
+    for (l = 0; l < 46; l++) {
+        var ba = l * 2.4, lean = 0.2 + rand() * 1.5;
+        vineLeaf(
+            new V(VINE_X + Math.cos(ba) * 3 * CM, VINE_Y + rand() * 5 * CM, VINE_Z + Math.sin(ba) * 3 * CM),
+            new V(Math.cos(ba) * lean, 1.1 - lean * 0.45, Math.sin(ba) * lean), (4.5 + rand() * 3) * CM
+        );
+    }
+    for (var s = 0; s < 8; s++) {
+        var sx = VINE_X + (s - 4.6) * 3.4 * CM + rand() * 2 * CM;
+        var drop = (22 + rand() * 30 + (7 - s) * 6.5) * CM; // the longest at the left end
+        var out = D + (1.5 + rand() * 3) * CM;
+        var strand = new THREE.CatmullRomCurve3([
+            new V(VINE_X + (sx - VINE_X) * 0.3, VINE_Y, VINE_Z + 4 * CM),
+            new V(VINE_X + (sx - VINE_X) * 0.8, VINE_Y + 2 * CM, D - 3 * CM),
+            new V(sx, board(3) - 3 * CM, out),
+            new V(sx + (rand() - 0.5) * 3 * CM, board(3) - drop * 0.5, out + (rand() - 0.5) * 2 * CM),
+            new V(sx + (rand() - 0.5) * 4 * CM, board(3) - drop, out)
+        ]);
+        leaves.push(tint(new THREE.TubeGeometry(strand, 28, 0.22 * CM, 4), 0x5a8a2e));
+        var count = Math.round(strand.getLength() / (3.6 * CM));
+        for (var j = 1; j <= count; j++) {
+            var t = j / count;
+            vineLeaf(strand.getPointAt(t), new V((rand() - 0.5) * 1.6, -0.9 + rand() * 0.5, 0.35 + rand() * 0.6), (4 + rand() * 3) * CM);
+        }
+    }
+
+    group.add(
+        fuse(matte, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })),
+        fuse(gloss, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 })),
+        fuse(leaves, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide }))
+    );
+    // (what shines is drawn unlit: strips and bulb)
+    var shining = fuse(lit, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
+    shining.castShadow = shining.receiveShadow = false;
+    group.add(shining);
+
+    group.position.set(SHELF_X, FLOOR_Y, ROOM_Z0 + OFF_WALL);
+    return group;
+}
+
+// --------------------------------------------------------------------- plant
+
+/** Floor plant in the corner: a black pot and big pointed leaves, each on its own stalk. */
+function buildPlant() {
+    var group = new THREE.Group();
+    group.name = "plant";
+    var V = THREE.Vector3;
+    var rand = seeded(5);
+    var POT_H = 32 * CM, R0 = 11.5 * CM, R1 = 14.5 * CM;
+    var LEAVES = 16;
+    var GREENS = [0x2f6f37, 0x347a3c, 0x27602f, 0x3d8442];
+    var CLEAR = 3 * CM;                // between a leaf and a wall
+    var solid = [
+        tubAt(R0, R1, POT_H, 0, 0, 0, 0x161618, 36),
+        tint(new THREE.CircleGeometry(R1 - 1 * CM, 36).rotateX(-Math.PI / 2).translate(0, POT_H + 0.6, 0), 0x2b1f16)
+    ];
+    var leaves = [];
+    for (var i = 0; i < LEAVES; i++) {
+        var a = i * 2.4 + rand() * 0.5;
+        var outward = new V(Math.cos(a), 0, Math.sin(a));
+        var stalk = (20 + rand() * 20) * CM * (1.15 - 0.4 * i / LEAVES);
+        var length = (25 + rand() * 12) * CM;
+        var from = outward.clone().multiplyScalar(2.5 * CM).setY(POT_H);
+        var lean = 0.2 + 0.55 * i / LEAVES + rand() * 0.15; // the later leaves, which are the outer ones, lean out more
+        var end, dir;
+        // (a leaf that would go through a wall stands up straighter instead)
+        for (var attempt = 0; attempt < 6; attempt++) {
+            end = from.clone().addScaledVector(outward, stalk * Math.sin(lean)).add(new V(0, stalk * Math.cos(lean), 0));
+            dir = outward.clone().multiplyScalar(Math.sin(lean * 1.5)).add(new V(0, Math.cos(lean * 1.5), 0));
+            // (its tip, and half way there, where it is widest)
+            var reach = [0.5, 1].map(function (share) {
+                return end.clone().addScaledVector(dir, length * share);
+            });
+            var wide = length * 0.22 + CLEAR;
+            if (reach.every(function (p) {
+                return PLANT_X + p.x + wide < ROOM_X1 && PLANT_Z + p.z - wide > ROOM_Z0;
+            })) break;
+            lean *= 0.6;
+        }
+        var bend = from.clone().add(new V(0, stalk * 0.65, 0)).addScaledVector(outward, stalk * Math.sin(lean) * 0.15);
+        solid.push(tint(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(from, bend, end), 8, 0.42 * CM, 5), 0x2c5f2f));
+        leaves.push(tint(aim(leafGeometry(length, length * 0.4, 0.2 + rand() * 0.14, 0.22), end, dir, (rand() - 0.5) * 0.5), GREENS[i % GREENS.length]));
+    }
+    group.add(
+        fuse(solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 })),
+        fuse(leaves, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, side: THREE.DoubleSide }))
+    );
+    group.position.set(PLANT_X, FLOOR_Y, PLANT_Z);
     return group;
 }
 
@@ -1281,8 +2217,9 @@ var Monitor3D = {
     animate: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches),
     /**
      * "front" (the monitor alone, centred and straight: how the page starts), "free" (the
-     * three-quarter view of the whole desk), one of the other items up close ("keyboard",
-     * "tower", "frame"), or "custom" once the user moved the camera.
+     * three-quarter view of the whole desk), "room" (the room, from its far end), one of
+     * the other items up close ("keyboard", "tower", "frame", and of the scenery "shelf",
+     * "poster", "guitar", "plant"), or "custom" once the user moved the camera.
      */
     view: "front",
     MOVE_MS: 800,
@@ -1296,7 +2233,10 @@ var Monitor3D = {
     buttons: {},
     /** Keycaps of the keyboard, by the key's code ("KeyA", "Enter"...). */
     keys: {},
-    /** The models, by name: monitor, tower, desk, frame (the picture frame), keyboard. */
+    /**
+     * The models, by name: monitor, tower, desk, frame (the picture frame), keyboard, and
+     * the scenery around them: room (floor, walls, window), shelf, poster, guitar, plant.
+     */
     parts: {},
     /**
      * True on GPUs whose driver cannot be trusted with the terminal's 3D-transformed
@@ -1389,6 +2329,37 @@ var Monitor3D = {
                 phi: Math.PI / 2 - FRAME_LEAN,
                 radius: Monitor3D.fitDistance(size.w * 1.2, size.h * 1.2),
                 min: Monitor3D.reach(parts.frame, target) + CLEAR
+            };
+        }
+        if (view === "room") {
+            // from the far end, at eye level: the back wall from the shelves to the window,
+            // as in the reference picture. In a narrow window that is outside the room,
+            // looking in through the front wall
+            target = new THREE.Vector3((ROOM_X0 + ROOM_X1) / 2, FLOOR_Y + 108 * CM, ROOM_Z0 + 70 * CM);
+            return {
+                target: target,
+                theta: 0,
+                phi: 1.47,
+                radius: Math.min(Monitor3D.fitDistance((ROOM_X1 - ROOM_X0) * 1.08, 250 * CM) - (target.z - ROOM_Z0), MAX_DISTANCE),
+                min: MIN_DISTANCE
+            };
+        }
+        if (SCENERY_VIEW[view]) {
+            // an item of the scenery: all of it, from its better side
+            var from = SCENERY_VIEW[view];
+            Monitor3D.scene.updateMatrixWorld();
+            var box = new THREE.Box3().setFromObject(parts[view]);
+            var extent = box.getSize(new THREE.Vector3());
+            target = box.getCenter(new THREE.Vector3());
+            // (how wide and how deep the box is, seen from that side)
+            var across = Math.abs(Math.cos(from.theta)) * extent.x + Math.abs(Math.sin(from.theta)) * extent.z;
+            var deep = Math.abs(Math.sin(from.theta)) * extent.x + Math.abs(Math.cos(from.theta)) * extent.z;
+            return {
+                target: target,
+                theta: from.theta,
+                phi: from.phi,
+                radius: Monitor3D.fitDistance(across * from.margin, extent.y * from.margin) + deep / 2,
+                min: Monitor3D.reach(parts[view], target) + CLEAR
             };
         }
         // three-quarter view, a little from above, of the monitor with the keyboard in
@@ -1506,11 +2477,11 @@ var Monitor3D = {
         if (!Monitor3D.enabled) return false;
         var c = Monitor3D.controls, cam = Monitor3D.camera;
         var forward = c.target.clone().sub(cam.position).normalize();
-        var hit = Monitor3D.cast(clientX, clientY, true);
+        var hit = Monitor3D.cast(clientX, clientY);
         var ray = Monitor3D.raycaster.ray;
         var depth = hit && hit.point.clone().sub(cam.position).dot(forward);
-        // over the background (or the floor in the distance): the spot of the ray that is
-        // as deep as the orbit centre
+        // over the background (outside the room, looking past it) or something too far
+        // away: the spot of the ray that is as deep as the orbit centre
         var spot = hit && depth <= c.maxDistance ? hit.point.clone() :
             ray.at(cam.position.distanceTo(c.target) / ray.direction.dot(forward), new THREE.Vector3());
         depth = spot.clone().sub(cam.position).dot(forward);
@@ -1539,10 +2510,10 @@ var Monitor3D = {
 
     /**
      * Casts a ray from the camera through a point of the page: the first of the models
-     * it meets (three.js' intersection: object, point, distance), or undefined. With
-     * `floor`, the floor counts too. Monitor3D.raycaster.ray is left holding the ray.
+     * it meets (three.js' intersection: object, point, distance), the room's walls and
+     * floor included, or undefined. Monitor3D.raycaster.ray is left holding the ray.
      */
-    cast: function (clientX, clientY, floor) {
+    cast: function (clientX, clientY) {
         var r = Monitor3D.stage().getBoundingClientRect();
         var point = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2);
         Monitor3D.scene.updateMatrixWorld();
@@ -1550,14 +2521,14 @@ var Monitor3D = {
         Monitor3D.raycaster.setFromCamera(point, Monitor3D.camera);
         var solids = [Monitor3D.screenMesh];
         for (var name in Monitor3D.parts) solids.push(Monitor3D.parts[name]);
-        if (floor) solids.push(Monitor3D.floor);
         return Monitor3D.raycaster.intersectObjects(solids, true)[0];
     },
 
     /**
      * What the scene draws at a point of the page: { part, code } with the name of the
-     * model in front there ("monitor", "keyboard"...) and, on a key of the keyboard,
-     * the key's code. Null where there is none (the floor, the background).
+     * model in front there ("monitor", "keyboard", "guitar"... or "room" for its walls
+     * and floor) and, on a key of the keyboard, the key's code. Null where there is
+     * none: the page's background, seen from outside the room.
      */
     hitAt: function (clientX, clientY) {
         if (!Monitor3D.enabled) return null;
@@ -1580,13 +2551,17 @@ var Monitor3D = {
     /** The keys and lock LEDs of the keyboard follow Keyboard (index.js). */
     syncKeys: function () {
         var K = window.Keyboard;
+        var moved = false; // (a LED alone changes no shadow)
         for (var code in Monitor3D.keys) {
-            Monitor3D.keys[code].position.z = K.isDown(code) ? -KB_TRAVEL : 0;
+            var key = Monitor3D.keys[code];
+            var z = K.isDown(code) ? -KB_TRAVEL : 0;
+            if (key.position.z !== z) moved = true;
+            key.position.z = z;
         }
         for (var lock in K.locks) {
             Monitor3D.setLed(Monitor3D.leds[lock], K.led(lock) ? LED_GREEN : null);
         }
-        Monitor3D.requestRender();
+        Monitor3D.requestRender(moved);
     },
 
     // ------------------------------------------------------------- lifecycle
@@ -1600,6 +2575,8 @@ var Monitor3D = {
         webgl.toneMappingExposure = 1;
         webgl.shadowMap.enabled = true;
         webgl.shadowMap.type = THREE.VSMShadowMap;
+        webgl.shadowMap.autoUpdate = false; // see requestRender
+        webgl.shadowMap.needsUpdate = true;
         webgl.domElement.className = "stage3d-canvas";
         webgl.domElement.setAttribute("aria-hidden", "true");
 
@@ -1616,17 +2593,35 @@ var Monitor3D = {
 
         // Key light from the upper right, like the reference picture
         var key = new THREE.DirectionalLight(0xfff4e6, 1.7);
-        // (the shadow has to reach from the top of the tower down to the floor under the desk)
         key.target.position.set(300, -900, BODY_Z - 100);
-        key.position.copy(key.target.position).add(new THREE.Vector3(700, 1900, 1200).setLength(5200));
+        key.position.copy(key.target.position).add(new THREE.Vector3(700, 1900, 1200).setLength(9000));
         key.castShadow = true;
-        key.shadow.mapSize.set(2048, 2048);
-        key.shadow.camera.left = -2900;
-        key.shadow.camera.right = 2900;
-        key.shadow.camera.top = 2900;
-        key.shadow.camera.bottom = -2900;
-        key.shadow.camera.near = 500;
-        key.shadow.camera.far = 10500;
+        key.shadow.mapSize.set(4096, 4096);
+        // Its shadows have to reach whatever stands on the desk, against the back wall
+        // or on the floor before it, from one side wall to the other: the shadow
+        // camera's box is fitted around that part of the room, as the light sees it
+        var lit = new THREE.Box3(
+            new THREE.Vector3(ROOM_X0, FLOOR_Y, ROOM_Z0),
+            new THREE.Vector3(ROOM_X1, FLOOR_Y + 200 * CM, DESK_Z1 + 20 * CM)
+        );
+        var back = key.position.clone().sub(key.target.position).normalize();
+        var side = new THREE.Vector3().crossVectors(UP, back).normalize();
+        var up = new THREE.Vector3().crossVectors(back, side);
+        var seen = new THREE.Box3();
+        [lit.min.x, lit.max.x].forEach(function (x) {
+            [lit.min.y, lit.max.y].forEach(function (y) {
+                [lit.min.z, lit.max.z].forEach(function (z) {
+                    var p = new THREE.Vector3(x, y, z).sub(key.position);
+                    seen.expandByPoint(new THREE.Vector3(p.dot(side), p.dot(up), -p.dot(back)));
+                });
+            });
+        });
+        key.shadow.camera.left = seen.min.x;
+        key.shadow.camera.right = seen.max.x;
+        key.shadow.camera.bottom = seen.min.y;
+        key.shadow.camera.top = seen.max.y;
+        key.shadow.camera.near = Math.max(seen.min.z - 200, 100);
+        key.shadow.camera.far = seen.max.z + 200;
         key.shadow.bias = -0.0006;
         key.shadow.normalBias = 4;
         key.shadow.radius = 9;
@@ -1647,15 +2642,20 @@ var Monitor3D = {
         ScreenTexture.init();
         Monitor3D.screenMesh = buildScreen();
         Monitor3D.screenMesh.material.uniforms.uMap.value = ScreenTexture.texture;
-        Monitor3D.floor = buildFloor();
-        scene.add(parts.monitor, parts.tower, parts.desk, parts.frame, parts.keyboard, Monitor3D.screenMesh, Monitor3D.floor);
+        parts.room = buildRoom();
+        parts.shelf = buildShelf();
+        parts.poster = buildPoster();
+        parts.guitar = buildGuitar();
+        parts.plant = buildPlant();
+        scene.add(Monitor3D.screenMesh);
+        for (var name in parts) scene.add(parts[name]);
 
         var gl = webgl.getContext();
         var info = gl.getExtension("WEBGL_debug_renderer_info");
         Monitor3D.gpu = info ? gl.getParameter(info.UNMASKED_VENDOR_WEBGL) + " " + gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
         Monitor3D.brokenPerspective = Monitor3D.hasBrokenPerspective(Monitor3D.gpu);
 
-        var camera = new THREE.PerspectiveCamera(FOV, 1, 20, 20000);
+        var camera = new THREE.PerspectiveCamera(FOV, 1, 20, 40000);
         var controls = new OrbitControls(camera, stage);
         // left button turns, right button drags the scene across the window (any direction);
         // the wheel is ours (zoomAt), pinching is left to the controls
@@ -1667,7 +2667,7 @@ var Monitor3D = {
         controls.dampingFactor = 0.09;
         controls.rotateSpeed = 0.75;
         controls.minDistance = MIN_DISTANCE; // each view sets its own (poseOf)
-        controls.maxDistance = 7000; // far enough to take in the whole desk
+        controls.maxDistance = MAX_DISTANCE;
         controls.minPolarAngle = 0.3;
         controls.maxPolarAngle = 1.62; // just below eye level, never under the floor
 
@@ -1783,7 +2783,7 @@ var Monitor3D = {
                 var mesh = Monitor3D.buttons[name];
                 if (mesh.userData.restZ === undefined) mesh.userData.restZ = mesh.position.z;
                 mesh.position.z = mesh.userData.restZ - (down ? travel || 3 : 0);
-                Monitor3D.requestRender();
+                Monitor3D.requestRender(true);
             };
             el.addEventListener("pointerdown", function () { set(true); });
             ["pointerup", "pointerleave", "pointercancel"].forEach(function (type) {
@@ -1932,7 +2932,13 @@ var Monitor3D = {
         Monitor3D.needsRender = true;
     },
 
-    requestRender: function () {
+    /**
+     * Asks for a frame. The shadows are kept from one frame to the next (the light
+     * stands still, and so does nearly everything): `moved` says that something that
+     * casts one has moved, a key or a button, so they are worked out again.
+     */
+    requestRender: function (moved) {
+        if (moved && Monitor3D.webgl) Monitor3D.webgl.shadowMap.needsUpdate = true;
         Monitor3D.needsRender = true;
     },
 
