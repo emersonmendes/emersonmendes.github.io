@@ -123,8 +123,28 @@ var PAD_X = 955;                        // its centre
 var PAD_Z = 305;
 var MOUSE_CABLE_R = 4.5;
 
-// The room around the desk, which stands against its back wall: about 4 × 3.6 m, 2.6 m high
 var CM = 28;                            // model units to the centimetre (the desk is about 110 cm wide)
+
+// Mug of hot coffee on the desk, right of the monitor, behind the far left corner of the
+// mouse pad (the mouse's cable goes round it). The mug itself is in centimetres
+var MUG_X = 805;
+var MUG_Z = -210;
+var MUG_TURN = -0.4;                    // its print is turned to whoever sits at the desk (rad); the handle points at the monitor's back
+var MUG_R = 4;                          // radius and height (cm),
+var MUG_H = 9.5;
+var MUG_COFFEE = MUG_H - 1.3;           // and how high the coffee stands in it
+var MUG_WHITE = 0xf3f2ed;
+// its view: from which side (further left, the monitor would hide the handle), and how much is taken in (cm)
+var MUG_VIEW = { theta: -0.15, phi: 1.2, w: 22, h: 32 };
+// The steam over it: wisps of puffs that come off the coffee `spread` cm from its middle,
+// each puff going up `rise` cm in `life` seconds while it grows (`size`: across, newborn
+// and at the top) and the wisp it belongs to sways ever wider (`sway`, cm)
+var STEAM = { wisps: 3, puffs: 22, spread: 1.3, rise: 13, life: 5.5, size: [1.5, 4.2], sway: 1.9, alpha: 0.17 };
+var STEAM_COLOR = 0xf1f1f4;
+var STEAM_MS = 29;                      // no more than some 30 pictures of it a second: it is slow
+var STEAM_STILL = 1.7;                  // the moment it stays at where nothing should move by itself (s)
+
+// The room around the desk, which stands against its back wall: about 4 × 3.6 m, 2.6 m high
 var ROOM_X0 = -5400;                    // left wall
 var ROOM_X1 = 5800;                     // right wall, the one with the window
 var ROOM_Z0 = DESK_Z0 - 140;            // back wall
@@ -145,11 +165,6 @@ var SHELF_W = 104 * CM;
 var SHELF_D = 32 * CM;
 var SHELF_H = 172 * CM;
 var SHELF_BOARDS = [10 * CM, 55.5 * CM, 96 * CM, 137 * CM]; // top of each board, above the floor
-var MUG_R = 4;                          // the mug on the shelves, in centimetres: radius, height,
-var MUG_H = 9.5;
-var MUG_X = 0.04 * SHELF_W;             // where it stands on its board, from the shelves' middle,
-var MUG_TURN = 0.3;                     // and how far its print is turned to the room (rad)
-var MUG_WHITE = 0xf3f2ed;
 var POSTER_X = 300;
 var POSTER_Y = GROUND_Y + 2460;         // its centre: the tower must not cover it seen from the front
 var POSTER_W = 60 * CM;                 // the print; the moulding goes around it
@@ -207,7 +222,7 @@ var ROAM_CENTRE = [(ROOM_X0 + ROOM_X1) / 2, FLOOR_Y + 105 * CM, ROOM_Z0 + 100 * 
 var ROAM_RADIUS = 5400;
 /** Double-click on a model → the view that zooms in on it (on a wall or the floor: the whole room). */
 var PART_VIEW = {
-    monitor: "front", keyboard: "keyboard", mouse: "mouse", tower: "tower", frame: "frame",
+    monitor: "front", keyboard: "keyboard", mouse: "mouse", tower: "tower", frame: "frame", mug: "mug",
     shelf: "shelf", poster: "poster", medal: "medal", guitar: "guitar", plant: "plant", turntable: "turntable",
     room: "room"
 };
@@ -1473,8 +1488,9 @@ function buildMouse() {
     group.add(set);
     group.position.set(PAD_X, GROUND_Y, PAD_Z);
 
-    // cable: from the mouse's far end off the pad, along the desk behind the monitor to
-    // the tower, and up to a socket of its back plate, over the keyboard's
+    // cable: from the mouse's far end off the pad, round the mug (on its right) and
+    // along the desk behind the monitor to the tower, and up to a socket of its back
+    // plate, over the keyboard's
     var R = MOUSE_CABLE_R;
     var here = function (x, y, z) {
         return new THREE.Vector3(x - PAD_X, y, z - PAD_Z);
@@ -1483,9 +1499,9 @@ function buildMouse() {
     var towerBackZ = TOWER_Z - TOWER_D;
     var socket = here(TOWER_X + 130, 581, towerBackZ - 2);
     var fixed = [
-        here(PAD_X - 50, R, padBack - 150),
-        here(PAD_X - 90, R, padBack - 250),
-        here(PAD_X - 250, R, -520),
+        here(PAD_X + 20, R, padBack - 150),
+        here(PAD_X + 10, R, padBack - 300),
+        here(PAD_X - 230, R, -540),
         here(430, R, -800),
         here(-60, R, -1010),
         here(TOWER_X + TOWER_W / 2 + 190, R, towerBackZ - 62),
@@ -2448,27 +2464,7 @@ function buildMedal() {
     return group;
 }
 
-// -------------------------------------------------------------------- shelves
-
-/** A penguin figurine, about 18 cm tall (pieces in centimetres, standing on the origin and facing +z). */
-function penguinFigure() {
-    var BLACK = 0x111113, WHITE = 0xf2efe6, YELLOW = 0xf0ad1c;
-    var pieces = [
-        ballAt(5.6, 7, 5.2, 0, 7, 0, BLACK),
-        ballAt(4.4, 5.7, 3.6, 0, 6.4, 2.2, WHITE),
-        ballAt(4, 3.8, 3.8, 0, 14.2, 0.2, BLACK),
-        ballAt(1.9, 0.75, 1.7, 0, 13.5, 3.3, YELLOW)
-    ];
-    [-1, 1].forEach(function (side) {
-        pieces.push(
-            ballAt(1.05, 1.35, 0.5, side * 1.15, 15.1, 3.4, WHITE),
-            ballAt(0.42, 0.55, 0.25, side * 1, 15, 3.82, BLACK),
-            ballAt(2.6, 0.75, 3.4, side * 2.9, 0.7, 2.6, YELLOW),
-            tint(new THREE.SphereGeometry(1, 16, 12).scale(1.1, 4.6, 2.6).rotateZ(side * 0.3).translate(side * 5.5, 7.4, 0), BLACK)
-        );
-    });
-    return pieces;
-}
+// ------------------------------------------------------------------------ mug
 
 /**
  * The print that goes all the way round the mug (w × h in centimetres): a steaming
@@ -2528,14 +2524,15 @@ function mugPrint(w, h) {
 
 /**
  * A white coffee mug with that print, as in the picture it was copied from (in
- * centimetres, standing on the origin). Front to +z and handle to the left of it,
- * the whole turned by `turn` around itself. Returns { pieces, wall }: the plain
- * parts, for fuse(), and the wall that carries the print, a geometry with UVs.
+ * centimetres, standing on the origin), with coffee in it. Front to +z and handle to
+ * the left of it, the whole turned by `turn` around itself. Returns { pieces, wall,
+ * print }: the plain parts, for fuse(), the wall that carries the print, a geometry
+ * with UVs, and the print.
  */
 function mug(turn) {
     var R = MUG_R, H = MUG_H;
     var Y0 = 0.3, Y1 = H - 0.2;         // the wall, between the rounded foot and the rim
-    var COFFEE = H - 1.3;
+    var COFFEE = MUG_COFFEE;
     var profile = function (points) {
         return new THREE.LatheGeometry(points.map(function (p) {
             return new THREE.Vector2(p[0], p[1]);
@@ -2559,10 +2556,157 @@ function mug(turn) {
 }
 
 /**
+ * The steam over the coffee, `t` seconds on: one [x, y, z, size, alpha] per puff, in
+ * centimetres from the middle of the coffee's surface. Nothing is kept from one moment
+ * to the next: a puff's age is its share of STEAM.life, so each one comes off the
+ * coffee unseen, goes up as it grows, thins out and is gone at the top, where it starts
+ * again. The puffs of a wisp follow each other closely enough to look like one thread,
+ * which sways, the wider the higher, at a pace of its own.
+ */
+function steamAt(t) {
+    var S = STEAM, TURN = 2 * Math.PI;
+    var puffs = [];
+    for (var w = 0; w < S.wisps; w++) {
+        var from = w * 2.4 + 0.5;      // where on the coffee it starts (rad, around its middle)
+        var pace = 0.1 + 0.035 * w;    // how often it sways (to and fro per second)
+        for (var i = 0; i < S.puffs; i++) {
+            var age = (((t / S.life + i / S.puffs + w * 0.37) % 1) + 1) % 1;
+            var sway = S.sway * Math.pow(age, 1.3);
+            var wave = TURN * (1.1 * age - pace * t) + from;
+            var near = S.spread * (1 - 0.6 * age); // the wisps close in on each other as they go up
+            var fade = Math.min(age / 0.1, 1);
+            puffs.push([
+                Math.cos(from) * near + sway * Math.sin(wave),
+                S.rise * Math.pow(age, 0.85),
+                Math.sin(from) * near + sway * Math.cos(0.8 * wave + w),
+                S.size[0] + (S.size[1] - S.size[0]) * age,
+                // (thicker and thinner stretches, which go up with their puffs)
+                S.alpha * fade * fade * (3 - 2 * fade) * Math.pow(1 - age, 1.4) * (0.65 + 0.35 * Math.sin(TURN * 3 * i / S.puffs + w * 1.7))
+            ]);
+        }
+    }
+    return puffs;
+}
+
+/**
+ * The steam as something to draw: every puff of steamAt() is a soft round spot that
+ * faces the camera wherever that is (the vertex shader turns it), all in one mesh.
+ * mesh.userData.at(t) puts them where they are at a moment (.time keeps which). Like
+ * light, it is not a thing: rays go through it, and it casts no shadow.
+ */
+function buildSteam() {
+    var S = STEAM, n = S.wisps * S.puffs;
+    var centre = new Float32Array(n * 12), corner = new Float32Array(n * 8), puff = new Float32Array(n * 8);
+    var index = [];
+    for (var i = 0; i < n; i++) {
+        corner.set([-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], i * 8);
+        index.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(centre, 3)); // (of the puff: the same for its four corners)
+    geo.setAttribute("corner", new THREE.BufferAttribute(corner, 2));
+    geo.setAttribute("puff", new THREE.BufferAttribute(puff, 2));       // size, alpha
+    geo.setIndex(index);
+    // the column the puffs go up in, whatever the moment (their middles: where they
+    // are widest, they are all but gone). The camera's views and limits go by the box;
+    // the ball, which takes all of every puff, tells whether the steam is in sight
+    var side = S.spread + S.sway;
+    geo.boundingBox = new THREE.Box3(new THREE.Vector3(-side, 0, -side), new THREE.Vector3(side, S.rise, side));
+    geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+    geo.boundingSphere.radius += S.size[1] / 2;
+
+    var mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+        uniforms: { uColor: { value: new THREE.Color(STEAM_COLOR) } },
+        vertexShader: [
+            "attribute vec2 corner;",
+            "attribute vec2 puff;",
+            "varying vec2 vCorner;",
+            "varying float vAlpha;",
+            "void main() {",
+            "    vCorner = corner * 2.0;",
+            "    vAlpha = puff.y;",
+            "    vec4 seen = modelViewMatrix * vec4(position, 1.0);",
+            "    seen.xy += corner * puff.x * length(modelMatrix[0].xyz);", // (the model's own scale)
+            "    gl_Position = projectionMatrix * seen;",
+            "}"
+        ].join("\n"),
+        fragmentShader: [
+            "uniform vec3 uColor;",
+            "varying vec2 vCorner;",
+            "varying float vAlpha;",
+            "void main() {",
+            "    float soft = max(1.0 - dot(vCorner, vCorner), 0.0);",
+            "    gl_FragColor = vec4(uColor, vAlpha * soft * soft);",
+            "}"
+        ].join("\n"),
+        transparent: true,
+        depthWrite: false
+    }));
+    mesh.raycast = function () {};
+    mesh.userData.at = function (t) {
+        steamAt(t).forEach(function (p, at) {
+            for (var c = 0; c < 4; c++) {
+                centre.set([p[0], p[1], p[2]], (at * 4 + c) * 3);
+                puff.set([p[3], p[4]], (at * 4 + c) * 2);
+            }
+        });
+        geo.attributes.position.needsUpdate = geo.attributes.puff.needsUpdate = true;
+        mesh.userData.time = t;
+    };
+    mesh.userData.at(STEAM_STILL);
+    return mesh;
+}
+
+/**
+ * The mug of hot coffee on the desk: built in centimetres, the group scaled by CM.
+ * group.userData.cup is the mug itself, .print its printed wall and .steam the steam
+ * over the coffee (see buildSteam).
+ */
+function buildMug() {
+    var group = new THREE.Group();
+    group.name = "mug";
+    var made = mug(MUG_TURN);
+    var cup = new THREE.Group();
+    var print = new THREE.Mesh(made.wall, new THREE.MeshStandardMaterial({ map: made.print, roughness: 0.3 }));
+    print.castShadow = print.receiveShadow = true;
+    cup.add(fuse(made.pieces, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 })), print);
+    var steam = buildSteam();
+    steam.position.y = MUG_COFFEE;
+    group.add(cup, steam);
+    group.userData.cup = cup;
+    group.userData.print = print;
+    group.userData.steam = steam;
+    group.scale.setScalar(CM);
+    group.position.set(MUG_X, GROUND_Y, MUG_Z);
+    return group;
+}
+
+// -------------------------------------------------------------------- shelves
+
+/** A penguin figurine, about 18 cm tall (pieces in centimetres, standing on the origin and facing +z). */
+function penguinFigure() {
+    var BLACK = 0x111113, WHITE = 0xf2efe6, YELLOW = 0xf0ad1c;
+    var pieces = [
+        ballAt(5.6, 7, 5.2, 0, 7, 0, BLACK),
+        ballAt(4.4, 5.7, 3.6, 0, 6.4, 2.2, WHITE),
+        ballAt(4, 3.8, 3.8, 0, 14.2, 0.2, BLACK),
+        ballAt(1.9, 0.75, 1.7, 0, 13.5, 3.3, YELLOW)
+    ];
+    [-1, 1].forEach(function (side) {
+        pieces.push(
+            ballAt(1.05, 1.35, 0.5, side * 1.15, 15.1, 3.4, WHITE),
+            ballAt(0.42, 0.55, 0.25, side * 1, 15, 3.82, BLACK),
+            ballAt(2.6, 0.75, 3.4, side * 2.9, 0.7, 2.6, YELLOW),
+            tint(new THREE.SphereGeometry(1, 16, 12).scale(1.1, 4.6, 2.6).rotateZ(side * 0.3).translate(side * 5.5, 7.4, 0), BLACK)
+        );
+    });
+    return pieces;
+}
+
+/**
  * The shelves: black steel posts, wooden boards with a strip of warm light under the
- * upper ones, and on them books, a trailing plant, a penguin, a cage lamp, a mug, a
- * small plant and two storage boxes. Built from the floor up, x centred, z = 0 at
- * the back. group.userData.mug is the mug's printed wall.
+ * upper ones, and on them books, a trailing plant, a penguin, a cage lamp, a small
+ * plant and two storage boxes. Built from the floor up, x centred, z = 0 at the back.
  */
 function buildShelf() {
     var group = new THREE.Group();
@@ -2666,13 +2810,7 @@ function buildShelf() {
     bulbGlow.position.set(LAMP_X, board(2) + 7.2 * CM, LAMP_Z);
     group.add(bulbGlow);
 
-    // mug and a small plant in a concrete pot
-    var cup = mug(MUG_TURN);
-    gloss.push.apply(gloss, stand(cup.pieces, MUG_X, board(1), D * 0.55));
-    var printed = new THREE.Mesh(stand([cup.wall], MUG_X, board(1), D * 0.55)[0], new THREE.MeshStandardMaterial({ map: cup.print, roughness: 0.3 }));
-    printed.castShadow = printed.receiveShadow = true;
-    group.add(printed);
-    group.userData.mug = printed;
+    // a small plant in a concrete pot
     var POT_X = 0.3 * W, POT_Z = D * 0.5;
     matte.push.apply(matte, stand([
         tubAt(4.6, 5.8, 8.5, 0, 0, 0, 0xa9a69f, 24),
@@ -3218,9 +3356,9 @@ var Monitor3D = {
     /**
      * "front" (the monitor alone, centred and straight: how the page starts), "free" (the
      * three-quarter view of the whole desk), "room" (the room, from its far end), one of
-     * the other items up close ("keyboard", "tower", "frame", and of the scenery "shelf",
-     * "poster", "medal", "guitar", "plant", "turntable"), or "custom" once the user moved
-     * the camera.
+     * the other items up close ("keyboard", "mouse", "tower", "frame", "mug", and of the
+     * scenery "shelf", "poster", "medal", "guitar", "plant", "turntable"), or "custom"
+     * once the user moved the camera.
      */
     view: "front",
     MOVE_MS: 800,
@@ -3236,10 +3374,17 @@ var Monitor3D = {
     keys: {},
     /**
      * The models, by name: monitor, tower, desk, frame (the picture frame), keyboard,
-     * mouse (with its pad), and the scenery around them: room (floor, walls, window), shelf, poster, medal, guitar, plant,
-     * turntable (the record player, its table and the records under it).
+     * mouse (with its pad), mug (and its steam), and the scenery around them: room
+     * (floor, walls, window), shelf, poster, medal, guitar, plant, turntable (the record
+     * player, its table and the records under it).
      */
     parts: {},
+    /**
+     * Whether the steam over the mug moves. Not with prefers-reduced-motion, where
+     * nothing should move by itself, and not without a GPU (isSoftwareRenderer): it
+     * takes a frame of the whole scene some 30 times a second.
+     */
+    steams: !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches),
     /**
      * True on GPUs whose driver cannot be trusted with the terminal's 3D-transformed
      * HTML (nouveau: Chrome draws only pieces of the layer, even seen straight on).
@@ -3344,6 +3489,18 @@ var Monitor3D = {
                 phi: Math.PI / 2 - FRAME_LEAN,
                 radius: Monitor3D.fitDistance(size.w * 1.2, size.h * 1.2),
                 min: Monitor3D.reach(parts.frame, target) + CLEAR
+            };
+        }
+        if (view === "mug") {
+            // its mouth, from the side of its print and a little from above: the mug
+            // below, the steam going up over it
+            target = parts.mug.localToWorld(new THREE.Vector3(0, MUG_H - 0.6, 0));
+            return {
+                target: target,
+                theta: MUG_VIEW.theta,
+                phi: MUG_VIEW.phi,
+                radius: Monitor3D.fitDistance(MUG_VIEW.w * CM, MUG_VIEW.h * CM),
+                min: Monitor3D.reach(parts.mug, target) + CLEAR
             };
         }
         if (view === "room") {
@@ -3612,6 +3769,28 @@ var Monitor3D = {
         Monitor3D.requestRender(moved);
     },
 
+    /** Whether something of the scene is in the camera's field of view (it may still be behind something else). */
+    sees: function (object) {
+        var camera = Monitor3D.camera;
+        camera.updateMatrixWorld();
+        object.updateWorldMatrix(true, false);
+        Monitor3D.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+        return Monitor3D.frustum.intersectsObject(object);
+    },
+
+    /**
+     * The steam over the mug goes on to where it is at `now` (ms), and asks for a
+     * frame: some 30 times a second at most, only while it is in the window, and not
+     * at all where nothing should move by itself (steams).
+     */
+    waft: function (now) {
+        var steam = Monitor3D.parts.mug.userData.steam;
+        if (!Monitor3D.steams || Math.abs(now - Monitor3D.waftedAt) < STEAM_MS || !Monitor3D.sees(steam)) return;
+        Monitor3D.waftedAt = now;
+        steam.userData.at(now / 1000);
+        Monitor3D.requestRender();
+    },
+
     /** The record turns for as long as the last frame took (Turntable keeps how far, and how fast). */
     spin: function (now) {
         var ms = Monitor3D.spunAt ? now - Monitor3D.spunAt : 0;
@@ -3724,7 +3903,9 @@ var Monitor3D = {
         parts.frame = buildFrame();
         parts.keyboard = buildKeyboard(Monitor3D.leds, Monitor3D.keys);
         parts.mouse = buildMouse();
+        parts.mug = buildMug();
         Monitor3D.raycaster = new THREE.Raycaster();
+        Monitor3D.frustum = new THREE.Frustum();
         window.Keyboard.onChange = Monitor3D.syncKeys;
         window.Mouse.onChange = Monitor3D.syncMouse;
         ScreenTexture.init();
@@ -3745,6 +3926,7 @@ var Monitor3D = {
         var info = gl.getExtension("WEBGL_debug_renderer_info");
         Monitor3D.gpu = info ? gl.getParameter(info.UNMASKED_VENDOR_WEBGL) + " " + gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
         Monitor3D.brokenPerspective = Monitor3D.hasBrokenPerspective(Monitor3D.gpu);
+        if (Monitor3D.isSoftwareRenderer(Monitor3D.gpu)) Monitor3D.steams = false;
 
         var camera = new THREE.PerspectiveCamera(FOV, 1, 20, 40000);
         var controls = new OrbitControls(camera, stage);
@@ -4119,6 +4301,15 @@ var Monitor3D = {
         return /nouveau/i.test(gpu) || (/mesa/i.test(gpu) && /\bNV[0-9A-F]{2,3}\b/.test(gpu));
     },
 
+    /**
+     * Whether a "GPU" (as above) is a program that draws in the place of one
+     * (SwiftShader, llvmpipe, Windows' basic render driver): there every frame is
+     * costly, so nothing is drawn that was not asked for.
+     */
+    isSoftwareRenderer: function (gpu) {
+        return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(gpu);
+    },
+
     /** Picks how the terminal reaches the screen: live through the glass, or as ScreenTexture's picture. */
     syncScreenMode: function () {
         var picture = Monitor3D.brokenPerspective;
@@ -4139,12 +4330,14 @@ var Monitor3D = {
     loop: function () {
         cancelAnimationFrame(Monitor3D.raf);
         Monitor3D.spunAt = 0;
+        Monitor3D.waftedAt = -Infinity;
         var frame = function (now) {
             if (!Monitor3D.enabled) return;
             Monitor3D.raf = requestAnimationFrame(frame);
             if (Monitor3D.tween) Monitor3D.stepTween(now);
             else Monitor3D.controls.update(); // drag inertia; fires "change" while it moves
             Monitor3D.spin(now); // (asks for a frame while the record turns)
+            Monitor3D.waft(now); // (and so does the steam over the mug, while it is in sight)
             if (Monitor3D.needsRender) Monitor3D.render();
         };
         Monitor3D.raf = requestAnimationFrame(frame);

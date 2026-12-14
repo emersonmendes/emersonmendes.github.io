@@ -125,7 +125,8 @@ async function setViewport(width) {
 
 /**
  * How the 3D monitor was when the page had just loaded, before any test moved the camera:
- * { view, pose, pressed } (pressed = the views whose menu button was down).
+ * { view, pose, pressed, steams } (pressed = the views whose menu button was down;
+ * steams = whether the steam over the mug was left to move by itself).
  */
 let start = null;
 
@@ -213,9 +214,12 @@ async function runTests() {
             start = {
                 view: w.Monitor3D.view,
                 pose: w.Monitor3D.pose(),
-                pressed: [...w.document.querySelectorAll("#view-menu .view-btn[aria-pressed='true']")].map((b) => b.getAttribute("data-view"))
+                pressed: [...w.document.querySelectorAll("#view-menu .view-btn[aria-pressed='true']")].map((b) => b.getAttribute("data-view")),
+                steams: w.Monitor3D.steams
             };
         }
+        // nothing draws by itself during the tests: the steam over the mug only moves when a test says so
+        w.Monitor3D.steams = false;
         // CSS transitions never advance in headless Chrome with virtual time; make styles apply instantly
         const noTransitions = w.document.createElement("style");
         noTransitions.textContent = "*, *::before, *::after { transition: none !important; }";

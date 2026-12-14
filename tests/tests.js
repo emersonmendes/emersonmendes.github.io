@@ -764,6 +764,8 @@ const zoomItems = () => {
         { view: "keyboard", part: M.parts.keyboard, shown: deck, corners: around(deck) },
         { view: "mouse", part: M.parts.mouse, shown: set, corners: around(set) },
         { view: "tower", part: M.parts.tower, shown: M.parts.tower, corners: around(M.parts.tower) },
+        // (the mug with the steam over it)
+        { view: "mug", part: M.parts.mug, shown: M.parts.mug, corners: around(M.parts.mug) },
         // the frame is turned and leans: its own corners, not those of a box around it (and not the easel behind)
         { view: "frame", part: frame, shown: frame, corners: () => {
             const body = frame.userData.photo.parent, size = frame.userData.size;
@@ -792,7 +794,7 @@ const dblclickAt = (pt) => {
     el.dispatchEvent(new w.MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0, clientX: pt.x, clientY: pt.y }));
 };
 
-test("3D monitor: the keyboard, the mouse, the tower and the picture frame have a view each, which shows them whole", async () => {
+test("3D monitor: the keyboard, the mouse, the tower, the mug and the picture frame have a view each, which shows them whole", async () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
     await waitFor(() => M.parts.frame.userData.loaded, 5000, "the photo to load");
@@ -924,6 +926,8 @@ test("3D monitor: a double click on an item zooms in on it", async () => {
     const points = {
         frame: () => M.parts.frame.userData.photo.getWorldPosition(new V()),
         tower: () => new V((tower.min.x + tower.max.x) / 2, tower.min.y + 520, tower.max.z),
+        // (the side of the mug that is turned to the camera, half way up)
+        mug: () => M.parts.mug.localToWorld(new V(-1.5, 4.5, 3.6)),
         monitor: () => new V(0, monitor.max.y - 35, 38),
         // the strip of the case behind the keys, where its brand is
         keyboard: () => M.parts.keyboard.userData.deck.localToWorld(new V(0, K.ROWS * K.UNIT / 2 + 25, 15)),
@@ -931,7 +935,7 @@ test("3D monitor: a double click on an item zooms in on it", async () => {
         mouse: () => padPoint(0.06, 0.94),
         "the mouse": () => mouseSpot(),
     };
-    const views = { frame: "frame", tower: "tower", monitor: "front", keyboard: "keyboard", mouse: "mouse", "the mouse": "mouse" };
+    const views = { frame: "frame", tower: "tower", mug: "mug", monitor: "front", keyboard: "keyboard", mouse: "mouse", "the mouse": "mouse" };
     for (const part of Object.keys(points)) {
         M.setView("free");
         const pt = M.toScreen(points[part]());
@@ -1557,77 +1561,6 @@ test("scenery: shelves, a poster, a guitar and a plant along the back wall", asy
             const at = M.toScreen(new V(c[0] * 380, c[1] * 280, 0));
             eq(M.hitAt(at.x, at.y), { part: "monitor", code: null }, view + ": the terminal");
         }
-    }
-});
-
-test("scenery: the mug on the shelves is a white one with the Java cup printed on its front", async () => {
-    const M = w.Monitor3D;
-    const V = M.THREE.Vector3;
-    const CM = 28; // (model units to the centimetre)
-    M.scene.updateMatrixWorld();
-    const mug = M.parts.shelf.userData.mug;
-    ok(mug && mug.isMesh, "the mug's printed wall");
-    const box = boxOf(mug), size = box.getSize(new V()), centre = box.getCenter(new V());
-    near(size.x, 8 * CM, 3, "8 cm across");
-    near(size.z, 8 * CM, 3, "round");
-    ok(size.y > 8.5 * CM && size.y < 9.5 * CM, "about 9 cm tall: " + size.y / CM);
-    ok(boxOf(M.parts.shelf).containsBox(box), "among the shelves");
-
-    // the print: white all round, and in the middle red steam over a blue cup and its saucer, and the name in red
-    const picture = mug.material.map.image;
-    const ctx = picture.getContext("2d");
-    const pixel = (x, y) => [...ctx.getImageData(Math.round(picture.width * x), Math.round(picture.height * y), 1, 1).data];
-    const white = (c) => c[0] > 230 && c[1] > 230 && c[2] > 225;
-    const red = (c) => c[0] > 180 && c[1] < 90 && c[2] < 90;
-    const blue = (c) => c[2] > 150 && c[0] < 80 && c[1] > 80;
-    for (const at of [[0.1, 0.5], [0.9, 0.5], [0.3, 0.1], [0.7, 0.9], [0.5, 0.04]]) ok(white(pixel(at[0], at[1])), "white at " + at + ": " + pixel(at[0], at[1]));
-    ok(red(pixel(0.513, 0.3)), "steam: " + pixel(0.513, 0.3));
-    ok(blue(pixel(0.5, 0.445)), "the cup's rim: " + pixel(0.5, 0.445));
-    ok(blue(pixel(0.5, 0.69)), "the saucer: " + pixel(0.5, 0.69));
-    ok(white(pixel(0.5, 0.55)), "white between two lines of the cup: " + pixel(0.5, 0.55));
-    // (the letters depend on the font: count what is red in their band, and nothing blue there)
-    const band = ctx.getImageData(0, Math.round(picture.height * 0.76), picture.width, Math.round(picture.height * 0.14)).data;
-    let letters = 0, stray = 0;
-    for (let i = 0; i < band.length; i += 4) {
-        const c = [band[i], band[i + 1], band[i + 2]];
-        if (red(c)) letters++;
-        if (blue(c)) stray++;
-    }
-    ok(letters > 800, "\"Java\" under the cup: " + letters + " red pixels");
-    eq(stray, 0, "the name is all red");
-
-    // the middle of the print is the mug's front: it faces the room, a little towards the desk
-    const uv = mug.geometry.attributes.uv, normals = mug.geometry.attributes.normal;
-    let middle = 0;
-    for (let i = 1; i < uv.count; i++) if (Math.abs(uv.getX(i) - 0.5) < Math.abs(uv.getX(middle) - 0.5)) middle = i;
-    near(uv.getX(middle), 0.5, 1e-6, "a column of the wall carries the print's middle");
-    const front = new V().fromBufferAttribute(normals, middle).transformDirection(mug.matrixWorld);
-    ok(front.z > 0.9 && front.x > 0.1 && Math.abs(front.y) < 1e-6, "the print faces the room: " + front.toArray());
-
-    // it stands on a board, and its handle is on the left of the print, as in the picture it was copied from
-    const ray = new M.THREE.Raycaster();
-    const left = new V(-front.z, 0, front.x);
-    const first = (from, dir) => {
-        ray.set(from, dir);
-        return ray.intersectObject(M.parts.shelf, true)[0];
-    };
-    const board = first(centre.clone().addScaledVector(left, -6 * CM), new V(0, -1, 0));
-    ok(board && box.min.y - board.point.y >= 0 && box.min.y - board.point.y < 12, "on a board: " + (board && box.min.y - board.point.y));
-    const handle = first(centre.clone().addScaledVector(left, 11 * CM), left.clone().negate());
-    const bare = first(centre.clone().addScaledVector(left, -11 * CM), left);
-    ok(11 * CM - handle.distance > 6.5 * CM, "a handle on the left: " + (11 * CM - handle.distance) / CM + " cm from the middle");
-    near(11 * CM - bare.distance, 4 * CM, 2, "none on the right");
-    ok(bare.object === mug, "(the wall itself there)");
-
-    // and the print is what the scene shows there, from the shelves' view and from the room's
-    const spot = centre.clone().addScaledVector(front, 4 * CM);
-    for (const view of ["shelf", "room"]) {
-        M.setView(view);
-        ok(inWindow(M.toScreen(spot)), view + ": the print is in the window");
-        ray.set(M.camera.position, spot.clone().sub(M.camera.position).normalize());
-        ok(ray.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0].object === mug, view + ": nothing stands in front of the print");
-        const at = M.toScreen(spot);
-        eq(M.hitAt(at.x, at.y).part, "shelf", view + ": it belongs to the shelves");
     }
 });
 
@@ -2665,6 +2598,271 @@ test("3D monitor: shadows are kept between frames, and worked out again when a k
     ok(shadows.needsUpdate, "and let go");
     M.render();
     ok(!shadows.needsUpdate);
+});
+
+// -------------------------------------------------------------------- mug
+
+/** The pieces of the mug on the desk (see buildMug in monitor3d.js). */
+const mugParts = () => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.parts.mug.userData;
+};
+/** The puffs of its steam as they are now: where (scene point), how big across (model units) and how opaque. */
+const puffs = () => {
+    const steam = mugParts().steam, V = w.Monitor3D.THREE.Vector3;
+    const centre = steam.geometry.attributes.position, puff = steam.geometry.attributes.puff;
+    const all = [];
+    for (let i = 0; i < centre.count; i += 4) {
+        all.push({ at: steam.localToWorld(new V().fromBufferAttribute(centre, i)), size: puff.getX(i) * w.Monitor3D.parts.mug.scale.x, alpha: puff.getY(i) });
+    }
+    return all;
+};
+/** The steam as it is `t` seconds on. */
+const steamAt = (t) => {
+    mugParts().steam.userData.at(t);
+    return puffs();
+};
+
+test("mug: the white Java mug stands on the desk right beside the monitor, no longer on the shelves", () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const CM = 28; // (model units to the centimetre)
+    const { cup, print } = mugParts();
+    let mugs = 0, prints = 0;
+    M.scene.traverse((o) => {
+        if (o.name === "mug") mugs++;
+        if (o.isMesh && o.material.map && o.material.map === print.material.map) prints++;
+    });
+    eq([mugs, prints], [1, 1], "a single mug");
+    ok(!M.parts.shelf.userData.mug, "none on the shelves");
+    const wall = boxOf(print), size = wall.getSize(new V()), centre = wall.getCenter(new V());
+    near(size.x, 8 * CM, 3, "8 cm across");
+    near(size.z, 8 * CM, 3, "round");
+    ok(size.y > 8.5 * CM && size.y < 9.5 * CM, "about 9 cm tall: " + size.y / CM);
+
+    // on the desk top, right of the monitor and close to it, behind its front and the mouse pad
+    const box = boxOf(cup), desk = boxOf(M.parts.desk), monitor = boxOf(M.parts.monitor);
+    const pad = boxOf(M.parts.mouse.userData.pad), frame = boxOf(M.parts.frame);
+    near(box.min.y, desk.max.y, 1, "on the desk top");
+    ok(box.min.x > monitor.max.x, "right of the monitor, handle and all: " + box.min.x + " vs " + monitor.max.x);
+    ok(centre.x - monitor.max.x < 15 * CM, "close beside it: " + (centre.x - monitor.max.x) / CM + " cm");
+    ok(box.max.z < monitor.max.z && box.min.z > monitor.min.z, "beside it, not in front of it or behind");
+    ok(box.max.z < pad.min.z, "behind the far edge of the mouse pad");
+    ok(!box.intersectsBox(frame) && box.max.x < frame.min.x, "clear of the picture frame, on its left");
+    ok(box.min.x > desk.min.x && box.max.x < desk.max.x && box.min.z > desk.min.z && box.max.z < desk.max.z, "within the desk top");
+    // the mouse's cable goes round it, wherever the mouse is on its pad
+    for (const place of [[0.5, 0.5], [0, 0], [1, 0], [0, 1], [1, 1], [0.25, 0]]) {
+        w.Mouse.moveTo(place[0], place[1]);
+        M.scene.updateMatrixWorld();
+        let nearest = Infinity;
+        M.parts.mouse.traverse((o) => {
+            if (!o.isMesh) return;
+            const at = o.geometry.attributes.position;
+            for (let i = 0; i < at.count; i++) {
+                const pt = o.localToWorld(new V().fromBufferAttribute(at, i));
+                if (pt.y < box.max.y) nearest = Math.min(nearest, Math.hypot(pt.x - centre.x, pt.z - centre.z));
+            }
+        });
+        ok(nearest > 4.5 * CM, "mouse at " + place + ": it and its cable keep off the mug: " + nearest / CM + " cm from its middle");
+    }
+    w.Mouse.reset();
+
+    // the print: white all round, and in the middle red steam over a blue cup and its saucer, and the name in red
+    const picture = print.material.map.image;
+    const ctx = picture.getContext("2d");
+    const pixel = (x, y) => [...ctx.getImageData(Math.round(picture.width * x), Math.round(picture.height * y), 1, 1).data];
+    const white = (c) => c[0] > 230 && c[1] > 230 && c[2] > 225;
+    const red = (c) => c[0] > 180 && c[1] < 90 && c[2] < 90;
+    const blue = (c) => c[2] > 150 && c[0] < 80 && c[1] > 80;
+    for (const at of [[0.1, 0.5], [0.9, 0.5], [0.3, 0.1], [0.7, 0.9], [0.5, 0.04]]) ok(white(pixel(at[0], at[1])), "white at " + at + ": " + pixel(at[0], at[1]));
+    ok(red(pixel(0.513, 0.3)), "steam: " + pixel(0.513, 0.3));
+    ok(blue(pixel(0.5, 0.445)), "the cup's rim: " + pixel(0.5, 0.445));
+    ok(blue(pixel(0.5, 0.69)), "the saucer: " + pixel(0.5, 0.69));
+    ok(white(pixel(0.5, 0.55)), "white between two lines of the cup: " + pixel(0.5, 0.55));
+    // (the letters depend on the font: count what is red in their band, and nothing blue there)
+    const band = ctx.getImageData(0, Math.round(picture.height * 0.76), picture.width, Math.round(picture.height * 0.14)).data;
+    let letters = 0, stray = 0;
+    for (let i = 0; i < band.length; i += 4) {
+        const c = [band[i], band[i + 1], band[i + 2]];
+        if (red(c)) letters++;
+        if (blue(c)) stray++;
+    }
+    ok(letters > 800, "\"Java\" under the cup: " + letters + " red pixels");
+    eq(stray, 0, "the name is all red");
+
+    // the middle of the print is the mug's front: it faces whoever sits at the desk
+    const uv = print.geometry.attributes.uv, normals = print.geometry.attributes.normal;
+    let middle = 0;
+    for (let i = 1; i < uv.count; i++) if (Math.abs(uv.getX(i) - 0.5) < Math.abs(uv.getX(middle) - 0.5)) middle = i;
+    near(uv.getX(middle), 0.5, 1e-6, "a column of the wall carries the print's middle");
+    const front = new V().fromBufferAttribute(normals, middle).transformDirection(print.matrixWorld);
+    ok(front.z > 0.85 && front.x < -0.2 && Math.abs(front.y) < 1e-6, "the print faces the front, turned to the monitor's side: " + front.toArray());
+
+    // its handle is on the left of the print, as in the picture it was copied from
+    const ray = new M.THREE.Raycaster();
+    const left = new V(-front.z, 0, front.x);
+    const first = (from, dir) => {
+        ray.set(from, dir);
+        return ray.intersectObject(M.parts.mug, true)[0];
+    };
+    const handle = first(centre.clone().addScaledVector(left, 11 * CM), left.clone().negate());
+    const bare = first(centre.clone().addScaledVector(left, -11 * CM), left);
+    ok(11 * CM - handle.distance > 6.5 * CM, "a handle on the left: " + (11 * CM - handle.distance) / CM + " cm from the middle");
+    near(11 * CM - bare.distance, 4 * CM, 2, "none on the right");
+    ok(bare.object === print, "(the wall itself there)");
+
+    // the print is what the scene shows there, from the three-quarter view and from the room's;
+    // and the mug, steam and all, is never over the terminal
+    const spot = centre.clone().addScaledVector(front, 4 * CM);
+    for (const view of ["free", "room"]) {
+        M.setView(view);
+        const at = M.toScreen(spot);
+        ok(inWindow(at), view + ": the print is in the window");
+        ray.set(M.camera.position, spot.clone().sub(M.camera.position).normalize());
+        ok(ray.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0].object === print, view + ": nothing stands in front of the print");
+        eq(M.hitAt(at.x, at.y), { part: "mug", code: null }, view + ": the mug is what is drawn there");
+    }
+    const all = boxOf(M.parts.mug);
+    for (const view of ["free", "front"]) {
+        M.setView(view);
+        const screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
+        const drawn = drawnBox(boxCorners(all.min, all.max));
+        ok(drawn.left > screen.right, view + ": the mug (from x=" + drawn.left.toFixed(0) + ") is to the right of the screen (" + screen.right.toFixed(0) + ")");
+    }
+});
+
+test("mug: steam rises from the hot coffee, and only keeps the scene drawing while it is in sight", () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const CM = 28; // (model units to the centimetre)
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    const { cup, print, steam } = mugParts();
+    ok(steam && steam.isMesh, "the steam");
+    ok(!steam.castShadow && !steam.receiveShadow, "it casts no shadow");
+
+    // the coffee: what is in the mug, seen from above (the steam lets the look through)
+    const box = boxOf(cup), middle = boxOf(print).getCenter(new V());
+    const ray = new M.THREE.Raycaster();
+    ray.set(new V(middle.x, box.max.y + 30 * CM, middle.z), new V(0, -1, 0));
+    eq(ray.intersectObject(steam, true).length, 0, "the steam is nothing a ray meets");
+    const coffee = ray.intersectObject(M.parts.mug, true)[0];
+    const below = box.max.y - coffee.point.y;
+    ok(below > 0.5 * CM && below < 2.5 * CM, "the mug is full to a little below its rim: " + below / CM + " cm");
+    const colour = new M.THREE.Color().fromBufferAttribute(coffee.object.geometry.attributes.color, coffee.face.a);
+    ok(colour.r < 0.2 && colour.r > colour.b, "of something dark brown: " + colour.getHexString());
+
+    // whatever the moment: the puffs are over the coffee, in a column no wider than the
+    // mug, bigger the higher they are, and unseen where they start and where they end
+    const height = (p) => p.at.y - coffee.point.y;
+    const off = (p) => Math.hypot(p.at.x - middle.x, p.at.z - middle.z);
+    for (const t of [0, 1.3, 7.77, 60.5, 3600.2]) {
+        const all = steamAt(t);
+        ok(all.length >= 30, "puffs: " + all.length);
+        let thickest = 0, seen = 0;
+        for (const p of all) {
+            ok(height(p) > -1e-6 && height(p) < 16 * CM, t + " s: over the coffee, not far up: " + height(p) / CM);
+            ok(off(p) < 4 * CM, t + " s: over the mug: " + off(p) / CM);
+            if (height(p) < below) ok(off(p) + p.size / 2 < 3.6 * CM, t + " s: inside the mug while below its rim");
+            ok(p.alpha >= 0 && p.alpha < 0.3, t + " s: thin: " + p.alpha);
+            if (height(p) < 0.2 * CM || height(p) > 12.5 * CM) ok(p.alpha < 0.02, t + " s: unseen at its start and at its end: " + p.alpha + " at " + height(p) / CM);
+            thickest = Math.max(thickest, p.alpha);
+            seen += p.alpha;
+        }
+        ok(thickest > 0.08 && seen > 2, t + " s: there is steam to see: " + thickest + ", " + seen);
+        const up = all.slice().sort((a, b) => height(a) - height(b));
+        for (let i = 1; i < up.length; i++) ok(up[i].size >= up[i - 1].size, t + " s: a puff grows as it goes up");
+        ok(up[up.length - 1].size > 2 * up[0].size, t + " s: to more than twice what it was");
+        ok(height(up[up.length - 1]) > 10 * CM, t + " s: as high over the mug as the mug is tall: " + height(up[up.length - 1]) / CM);
+    }
+    // it rises: a moment later every puff is a little higher, or was gone at the top and starts again at the coffee
+    const before = steamAt(10), after = steamAt(10.2);
+    let again = 0;
+    before.forEach((p, i) => {
+        const q = after[i];
+        if (q.at.y > p.at.y) return ok(q.at.y - p.at.y < 1.5 * CM, "slowly: " + (q.at.y - p.at.y) / CM + " cm in 0.2 s");
+        again++;
+        ok(p.alpha < 0.02, "gone before it starts again: " + p.alpha);
+        ok(height(q) < 1.5 * CM, "from the coffee: " + height(q) / CM);
+    });
+    ok(again < before.length / 8, "few of them at a time: " + again);
+    // and it sways: the same puffs are elsewhere over the mug a few seconds on
+    const sideways = steamAt(10).map((p, i) => Math.hypot(p.at.x - steamAt(13)[i].at.x, p.at.z - steamAt(13)[i].at.z));
+    ok(Math.max(...sideways) > 1 * CM, "sideways too: " + Math.max(...sideways) / CM);
+
+    // it is drawn: where it is thickest before the wall, the picture is lighter with it than without
+    M.setView("mug");
+    const thick = steamAt(2).filter((p) => height(p) > 5 * CM).sort((a, b) => b.alpha - a.alpha)[0];
+    const at = M.toScreen(thick.at);
+    ok(inWindow(at), "the steam is in the window");
+    ok(M.hitAt(Math.round(at.x), Math.round(at.y)).part !== "mug", "what is behind it is what a click there gets");
+    const gl = M.webgl.getContext();
+    const light = () => {
+        M.render();
+        const r = stage.getBoundingClientRect(), k = gl.drawingBufferWidth / r.width;
+        const px = new Uint8Array(4);
+        gl.readPixels(Math.round((at.x - r.left) * k), Math.round(gl.drawingBufferHeight - (at.y - r.top) * k), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px[0] + px[1] + px[2];
+    };
+    const withSteam = light();
+    steam.visible = false;
+    const without = light();
+    steam.visible = true;
+    ok(withSteam > without + 30, "lighter with the steam: " + withSteam + " vs " + without);
+
+    // it moves by itself where there is a GPU to draw it and motion is welcome: not
+    // with a program in the place of the GPU, as in the test browser
+    ok(M.isSoftwareRenderer("Google Inc. (Google) ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"), "SwiftShader");
+    ok(M.isSoftwareRenderer("Mesa/X.org llvmpipe (LLVM 15.0.7, 256 bits)"), "llvmpipe");
+    ok(M.isSoftwareRenderer("Google Inc. (Microsoft) ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)"), "Windows without a driver");
+    ok(!M.isSoftwareRenderer("Google Inc. (NVIDIA) ANGLE (NVIDIA, NVIDIA GeForce GTX 1050/PCIe/SSE2, OpenGL 4.5.0)"), "a GeForce");
+    ok(!M.isSoftwareRenderer("Mesa ANGLE (Mesa, NV174, OpenGL 4.3)") && !M.isSoftwareRenderer("Intel Inc. Intel(R) Iris(TM) Plus Graphics 640") && !M.isSoftwareRenderer(""), "other GPUs, or one that does not say");
+    const still = w.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    eq(start.steams, !still && !M.isSoftwareRenderer(M.gpu), "how the page loaded here (" + M.gpu + ")");
+
+    // the loop: each frame takes the steam on to that moment and asks for the next one,
+    // without touching the shadows; no more than some 30 times a second
+    const steams = M.steams;
+    M.steams = true;
+    try {
+        M.render();
+        M.waftedAt = -Infinity;
+        ok(M.sees(steam), "the steam is in sight");
+        M.waft(20000);
+        near(steam.userData.time, 20, 1e-9, "the steam is where it is at that moment");
+        ok(M.needsRender, "steam in sight asks for a frame");
+        ok(!shadows.needsUpdate, "its shadows stay: it has none");
+        const first = puffs()[0].at.clone();
+        M.render();
+        M.waft(20010);
+        ok(!M.needsRender && steam.userData.time === 20, "not again 10 ms later");
+        M.waft(20034);
+        ok(M.needsRender, "but 34 ms later");
+        ok(puffs()[0].at.distanceTo(first) > 0, "and it has moved");
+
+        // out of the window, it stands still and asks for nothing: the scene is only drawn on demand again
+        M.setView("turntable");
+        M.render();
+        ok(!M.sees(steam), "not in sight from the record player's view");
+        ok(!M.needsRender, "(the camera has come to rest)");
+        const time = steam.userData.time;
+        M.waft(21000);
+        ok(!M.needsRender && steam.userData.time === time, "out of sight, nothing is drawn for it");
+        M.setView("free");
+        M.render();
+        ok(M.sees(steam), "in sight again in the three-quarter view");
+        ok(!M.needsRender, "(the camera has come to rest)");
+        M.waft(22000);
+        ok(M.needsRender && steam.userData.time === 22, "and it goes on from the moment it is");
+
+        // where nothing should move by itself (prefers-reduced-motion), it stands still
+        M.render();
+        M.steams = false;
+        M.waft(23000);
+        ok(!M.needsRender && steam.userData.time === 22, "no motion: the steam is there, still");
+    } finally {
+        M.steams = steams;
+    }
 });
 
 // -------------------------------------------------------------- turntable
