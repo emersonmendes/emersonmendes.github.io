@@ -73,6 +73,39 @@ var FRAME_PHOTO_RATIO = 600 / 793;      // until the picture has loaded
 var FRAME_MAT = 58;                     // white mat around the photo
 var FRAME_BORDER = 34;                  // black moulding around the mat
 
+// Keyboard on the desk in front of the monitor. Which keys it has, and where on the
+// board, comes from Keyboard in index.js (in px = these units)
+var KB_X = 0;
+var KB_Z = 350;                         // centre of the keys
+var KB_TILT = 0.12;                     // the back stands higher than the front
+var KB_MARGIN = { side: 34, front: 30, back: 50 }; // case around the keys
+var KB_FRONT_H = 30;                    // height of the bottom shell at the front edge
+var KB_FRAME_H = 15;                    // top shell: the keys stand in wells this deep
+var KB_KEY_H = 30;                      // keycap, from the bottom of its well
+var KB_TRAVEL = 9;                      // how far a key goes down
+var KB_CABLE_X = 300;                   // where the cable leaves the back of the case
+var KEY_GAP = 1.5;                      // half the gap between two keys
+var KEY_TOP = { side: 8.5, back: 6.5, front: 10.5 }; // flat top of a cap, measured from the edges of its place
+var KEY_LIGHT = "#e3e0d7";              // keys that type
+var KEY_DARK = "#b1aea4";               // the others
+var KEY_INK = "#5d5a53";
+var KEY_FONT = "px Helvetica, Arial, sans-serif";
+/** Wells of the case, one per block of keys: corner points in key widths, y from the top row down. */
+var KB_WELLS = (function () {
+    var box = function (x, y, w, h) {
+        return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    };
+    return [
+        box(0, 0, 1, 1), box(2, 0, 4, 1), box(6.5, 0, 4, 1), box(11, 0, 4, 1), box(15.5, 0, 3, 1),
+        // main block: the bottom row has a blank on either side, between Ctrl and Alt
+        [[0, 1.5], [15, 1.5], [15, 6.5], [13.5, 6.5], [13.5, 5.5], [12.5, 5.5], [12.5, 6.5], [2.5, 6.5], [2.5, 5.5], [1.5, 5.5], [1.5, 6.5], [0, 6.5]],
+        box(15.5, 1.5, 3, 2),
+        // arrows: an inverted T
+        [[16.5, 4.5], [17.5, 4.5], [17.5, 5.5], [18.5, 5.5], [18.5, 6.5], [15.5, 6.5], [15.5, 5.5], [16.5, 5.5]],
+        box(19, 1.5, 4, 5)
+    ];
+})();
+
 var LANG_X = { en: 70, pt: 150, es: 230 };
 var POWER_X = 420;
 var POWER_LED_X = 366;
@@ -124,9 +157,9 @@ function ring(halfW, top, bottom, r, z) {
 
 /**
  * Skin over a list of rings (front to back), smooth shaded. `inward` flips the
- * faces (for the lip around the screen).
+ * faces (for the lip around the screen); `capped` closes the first ring.
  */
-function loft(rings, inward) {
+function loft(rings, inward, capped) {
     var n = rings[0].length;
     var pos = [];
     var idx = [];
@@ -141,6 +174,15 @@ function loft(rings, inward) {
             if (inward) idx.push(a, b, c, b, d, c);
             else idx.push(a, c, b, b, c, d);
         }
+    }
+    if (capped) { // a fan around the middle of the first ring
+        var middle = new THREE.Vector3();
+        rings[0].forEach(function (p) {
+            middle.add(p);
+        });
+        middle.divideScalar(n);
+        pos.push(middle.x, middle.y, middle.z);
+        for (var k = 0; k < n; k++) idx.push(rings.length * n, k, (k + 1) % n);
     }
     var geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
@@ -216,6 +258,7 @@ function buildLed(parent, x, y, z, radius) {
         new THREE.MeshBasicMaterial({ map: haloTexture, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
     );
     halo.position.set(x, y, z + 2.2);
+    halo.raycast = function () {}; // light, not a thing: rays (Monitor3D.keyAt) go through
     mesh.userData.halo = halo;
     parent.add(mesh, halo);
     return mesh;
@@ -964,6 +1007,235 @@ function buildFrame() {
     return group;
 }
 
+// ------------------------------------------------------------------ keyboard
+
+/** An arrow ("←", "↑", "→" or "↓") drawn around (x, y): fonts disagree about these. */
+function drawArrow(ctx, arrow, x, y, size) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate({ "→": 0, "↓": 0.5, "←": 1, "↑": 1.5 }[arrow] * Math.PI);
+    ctx.lineWidth = size * 0.16;
+    ctx.beginPath();
+    ctx.moveTo(-size / 2, 0);
+    ctx.lineTo(size * 0.2, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(size / 2, 0);
+    ctx.lineTo(size * 0.08, -size * 0.3);
+    ctx.lineTo(size * 0.08, size * 0.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+}
+
+/**
+ * What is printed on the keys, drawn flat in the layout's own coordinates: one
+ * texture for the whole board, and each cap shows the piece under it (see keycap).
+ */
+function keyLegends(keys, w, h) {
+    var byCode = window.Keyboard.byCode;
+    return canvasTexture(w, h, 3, function (ctx) {
+        ctx.fillStyle = KEY_LIGHT;
+        ctx.fillRect(0, 0, w, h);
+        keys.forEach(function (key) {
+            ctx.fillStyle = key.dark ? KEY_DARK : KEY_LIGHT;
+            ctx.fillRect(key.x, key.y, key.w, key.h);
+        });
+        ctx.fillStyle = ctx.strokeStyle = KEY_INK;
+        var write = function (text, x, y, size, baseline) {
+            if (/^[←↑→↓]$/.test(text)) {
+                drawArrow(ctx, text, x + size * 0.6, baseline === "top" ? y + size * 0.6 : y - size * 0.5, size * 1.1);
+                return;
+            }
+            ctx.font = "bold " + size + KEY_FONT;
+            ctx.textBaseline = baseline;
+            ctx.fillText(text, x, y);
+        };
+        keys.forEach(function (key) {
+            // the flat top of the cap
+            var x0 = key.x + KEY_TOP.side + 3, x1 = key.x + key.w - KEY_TOP.side - 3;
+            var y0 = key.y + KEY_TOP.back + 3, y1 = key.y + key.h - KEY_TOP.front - 2;
+            if (!key.chars) {
+                if (/^[←↑→↓]$/.test(key.legend)) drawArrow(ctx, key.legend, (x0 + x1) / 2, (y0 + y1) / 2, 17);
+                else write(key.legend, x0, y0, 8.5, "top");
+                return;
+            }
+            var lower = key.chars.charAt(0), upper = key.chars.charAt(1);
+            if (key.nav !== undefined) {
+                // numeric pad: the digit, and under it the key it is without Num Lock
+                write(lower, x0, y0, 13, "top");
+                if (key.nav) write(byCode[key.nav].legend, x0, y1, 7.5, "bottom");
+            } else if (lower.toUpperCase() === upper) {
+                // a letter, or a key with one character only (the pad's operators; the space bar is blank)
+                if (upper.trim()) write(upper, x0, y0, 14, "top");
+            } else {
+                write(upper, x0, y0 - 1, 12, "top");
+                write(lower, x0, y1 + 1, 12, "bottom");
+            }
+            // the bumps that tell the index fingers where home is
+            if (key.code === "KeyF" || key.code === "KeyJ") ctx.fillRect(key.x + key.w / 2 - 3.5, y1, 7, 1.4);
+        });
+    });
+}
+
+/**
+ * Cap of a key around its own centre, standing on z = 0: tapered sides, rounded
+ * edges and a flat top set back from the front edge. Its UVs are its place on the
+ * board (boardW × boardH), so the legends' texture falls on top and the plain
+ * colour around each legend goes down the sides.
+ */
+function keycap(key, boardW, boardH) {
+    var hw = key.w / 2, hh = key.h / 2;
+    var T = KEY_TOP, H = KB_KEY_H;
+    var geo = loft([
+        ring(hw - T.side - 2, hh - T.back - 2, -hh + T.front + 2, 3, H),
+        ring(hw - T.side, hh - T.back, -hh + T.front, 5, H),
+        ring(hw - T.side + 2, hh - T.back + 2, -hh + T.front - 2.5, 6, H - 3),
+        ring(hw - KEY_GAP, hh - KEY_GAP, -hh + KEY_GAP, 3, 0)
+    ], false, true);
+    var p = geo.attributes.position;
+    var uv = [];
+    for (var i = 0; i < p.count; i++) {
+        uv.push((key.x + hw + p.getX(i)) / boardW, 1 - (key.y + hh - p.getY(i)) / boardH);
+    }
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    return geo;
+}
+
+/**
+ * Keyboard in the monitor's beige: a wedge of a case with the keys standing in
+ * wells, three lock LEDs and a cable to the tower. What the keys are and whether
+ * they are down comes from Keyboard in index.js; `keys` gets each key's mesh by
+ * code. The board is built lying in its own xy plane (x along the rows, y towards
+ * the back, z out of the keys, origin in the middle of the keys at the bottom of
+ * the wells) and then laid on the desk, tilted.
+ */
+function buildKeyboard(leds, keys) {
+    var K = window.Keyboard, U = K.UNIT;
+    var W = K.COLS * U, H = K.ROWS * U;
+    var group = new THREE.Group();
+    group.name = "keyboard";
+    var deck = new THREE.Group();
+    var caseMat = new THREE.MeshStandardMaterial({ color: COLOR_BEZEL, roughness: 0.6 });
+    var baseMat = new THREE.MeshStandardMaterial({ color: COLOR_BODY, roughness: 0.68 });
+    var wellMat = new THREE.MeshStandardMaterial({ color: 0x55534e, roughness: 0.9 });
+    var keyMat = new THREE.MeshStandardMaterial({ map: keyLegends(K.keys, W, H), roughness: 0.5 });
+    var add = function (mesh, cast) {
+        mesh.castShadow = !!cast;
+        mesh.receiveShadow = true;
+        deck.add(mesh);
+        return mesh;
+    };
+    var x0 = -W / 2 - KB_MARGIN.side, x1 = W / 2 + KB_MARGIN.side;
+    var y0 = -H / 2 - KB_MARGIN.front, y1 = H / 2 + KB_MARGIN.back;
+
+    /** Outline of a well on the deck, `grow` units wider than its keys all round. */
+    var wellPath = function (corners, path, grow) {
+        var pts = corners.map(function (c) {
+            return new THREE.Vector2(c[0] * U - W / 2, H / 2 - c[1] * U);
+        });
+        pts.forEach(function (pt, i) {
+            // (square corners, listed clockwise: each one moves out along both of its sides)
+            var prev = pts[(i + pts.length - 1) % pts.length], next = pts[(i + 1) % pts.length];
+            var a = pt.clone().sub(prev).normalize(), b = next.clone().sub(pt).normalize();
+            var x = pt.x + (-a.y - b.y) * grow, y = pt.y + (a.x + b.x) * grow;
+            if (i) path.lineTo(x, y);
+            else path.moveTo(x, y);
+        });
+        path.closePath();
+        return path;
+    };
+
+    // top shell: a slab with a well cut out for each block of keys
+    var bevel = 2;
+    var top = roundedRect(new THREE.Shape(), x0 + bevel, y0 + bevel, x1 - bevel, y1 - bevel, 16);
+    KB_WELLS.forEach(function (corners) {
+        top.holes.push(wellPath(corners, new THREE.Path(), 3));
+        var floor = add(new THREE.Mesh(new THREE.ShapeGeometry(wellPath(corners, new THREE.Shape(), 3)), wellMat), false);
+        floor.position.z = 0.5;
+    });
+    var shell = add(new THREE.Mesh(new THREE.ExtrudeGeometry(top, {
+        depth: KB_FRAME_H - 2 * bevel, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 6
+    }), caseMat), true);
+    shell.position.z = bevel;
+
+    // bottom shell: its underside drops towards the back, so that it lies flat on
+    // the desk once the deck is tilted
+    var tub = new THREE.ExtrudeGeometry(roundedRect(new THREE.Shape(), x0, y0, x1, y1, 18), {
+        depth: KB_FRONT_H, bevelEnabled: false, curveSegments: 6
+    });
+    var p = tub.attributes.position;
+    for (var i = 0; i < p.count; i++) {
+        var under = p.getZ(i) < KB_FRONT_H / 2;
+        p.setZ(i, under ? -KB_FRONT_H - (p.getY(i) - y0) * Math.tan(KB_TILT) : 0);
+    }
+    tub.computeVertexNormals();
+    add(new THREE.Mesh(tub, baseMat), true);
+
+    K.keys.forEach(function (key) {
+        var cap = add(new THREE.Mesh(keycap(key, W, H), keyMat), false);
+        cap.position.set(key.x + key.w / 2 - W / 2, H / 2 - key.y - key.h / 2, 0);
+        cap.userData.code = key.code;
+        keys[key.code] = cap;
+    });
+
+    // lock LEDs, in the corner over the numeric pad
+    ["NumLock", "CapsLock", "ScrollLock"].forEach(function (code, i) {
+        var x = (19.75 + i * 1.25) * U - W / 2;
+        leds[code] = buildLed(deck, x, H / 2 - 0.34 * U, KB_FRAME_H, 3.2);
+        var text = add(label(code.replace("Lock", " Lock"), 60, 12, "bold 8" + KEY_FONT), false);
+        text.position.set(x, H / 2 - 0.72 * U, KB_FRAME_H + 0.3);
+    });
+    var brand = add(label("emersonmendes", 150, 20, "bold 14" + KEY_FONT), false);
+    brand.position.set(-W / 2 + 72, H / 2 + KB_MARGIN.back / 2 + 2, KB_FRAME_H + 0.3);
+
+    deck.rotation.x = -Math.PI / 2 + KB_TILT;
+    deck.position.y = -y0 * Math.sin(KB_TILT) + KB_FRONT_H * Math.cos(KB_TILT);
+    deck.updateMatrix();
+    group.add(deck);
+    group.userData.deck = deck; // the board itself, without the cable
+    group.position.set(KB_X, GROUND_Y, KB_Z);
+
+    // cable: out of the back of the case, along the desk between monitor and tower,
+    // round the tower and up to a socket of its back plate
+    var backWall = -(KB_FRONT_H + (y1 - y0) * Math.tan(KB_TILT)) / 2;
+    var onDesk = function (x, y, z) {
+        return new THREE.Vector3(x - KB_X, y, z - KB_Z);
+    };
+    var gap = (BEZEL_HW + TOWER_X - TOWER_W / 2) / 2;
+    var socket = onDesk(TOWER_X + 130, 521, TOWER_Z - TOWER_D - 2);
+    var backZ = KB_Z - y1;
+    var route = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(KB_CABLE_X, y1 - 6, backWall).applyMatrix4(deck.matrix),
+        new THREE.Vector3(KB_CABLE_X, y1 + 30, backWall).applyMatrix4(deck.matrix),
+        onDesk(KB_CABLE_X + 60, 7, backZ - 90),
+        onDesk(gap, 7, -90),
+        onDesk(gap + 4, 7, TOWER_Z - TOWER_D * 0.6),
+        onDesk(gap + 24, 7, TOWER_Z - TOWER_D - 30),
+        onDesk(TOWER_X - TOWER_W / 2 + 50, 7, TOWER_Z - TOWER_D - 68),
+        onDesk(TOWER_X + 80, 7, TOWER_Z - TOWER_D - 70),
+        onDesk(TOWER_X + 130, 70, TOWER_Z - TOWER_D - 62),
+        onDesk(TOWER_X + 130, 440, TOWER_Z - TOWER_D - 34),
+        socket.clone().setZ(socket.z - 22),
+        socket
+    ]);
+    // (a curve through so few points swings below the desk where it lands on it)
+    var CABLE_R = 6;
+    var path = new THREE.CatmullRomCurve3(route.getPoints(160).map(function (pt) {
+        return pt.setY(Math.max(pt.y, CABLE_R + 0.5));
+    }));
+    var cableMat = new THREE.MeshStandardMaterial({ color: 0x8e8c85, roughness: 0.7 });
+    var cable = new THREE.Mesh(new THREE.TubeGeometry(path, 240, CABLE_R, 8), cableMat);
+    var plug = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 30, 20), cableMat);
+    plug.rotation.x = Math.PI / 2;
+    plug.position.copy(socket).setZ(socket.z - 15);
+    [cable, plug].forEach(function (mesh) {
+        mesh.castShadow = mesh.receiveShadow = true;
+        group.add(mesh);
+    });
+    return group;
+}
+
 // --------------------------------------------------------------------- floor
 
 /** A pool of light on the floor plus the desk's shadow (the page background shows around it). */
@@ -1007,7 +1279,9 @@ var Monitor3D = {
     controls: null,
     leds: {},
     buttons: {},
-    /** The models, by name: monitor, tower, desk, frame (the picture frame). */
+    /** Keycaps of the keyboard, by the key's code ("KeyA", "Enter"...). */
+    keys: {},
+    /** The models, by name: monitor, tower, desk, frame (the picture frame), keyboard. */
     parts: {},
     /**
      * True on GPUs whose driver cannot be trusted with the terminal's 3D-transformed
@@ -1043,14 +1317,15 @@ var Monitor3D = {
                 radius: Monitor3D.fitDistance(BEZEL_HW * 2 * 1.04, BEZEL_H * 1.04) + FRONT_Z - BODY_Z
             };
         }
-        // three-quarter view of the monitor with the tower next to it and the picture
-        // frame beyond, close enough that the monitor dominates (the edges of the
-        // monitor and of the tower may run off the window, the photo may not)
+        // three-quarter view, a little from above, of the monitor with the keyboard in
+        // front of it, the tower next to it and the picture frame beyond; close enough
+        // that the monitor dominates (the top of the tower may run off the window, the
+        // photo and the keyboard may not)
         return {
-            target: new THREE.Vector3(450, -70, BODY_Z - 80),
+            target: new THREE.Vector3(420, -330, BODY_Z + 50),
             theta: -0.44,
-            phi: 1.4,
-            radius: Monitor3D.fitDistance(2600, 1470) * 0.91
+            phi: 1.28,
+            radius: Monitor3D.fitDistance(2600, 1850) * 0.91
         };
     },
 
@@ -1123,6 +1398,35 @@ var Monitor3D = {
         return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
     },
 
+    /**
+     * Code of the key of the keyboard that is drawn at a point of the page, or null:
+     * also where something else of the scene stands in front of it.
+     */
+    keyAt: function (clientX, clientY) {
+        if (!Monitor3D.enabled) return null;
+        var r = Monitor3D.stage().getBoundingClientRect();
+        var point = new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2);
+        Monitor3D.scene.updateMatrixWorld();
+        Monitor3D.camera.updateMatrixWorld();
+        Monitor3D.raycaster.setFromCamera(point, Monitor3D.camera);
+        var solids = [Monitor3D.screenMesh];
+        for (var name in Monitor3D.parts) solids.push(Monitor3D.parts[name]);
+        var hit = Monitor3D.raycaster.intersectObjects(solids, true)[0];
+        return (hit && hit.object.userData.code) || null;
+    },
+
+    /** The keys and lock LEDs of the keyboard follow Keyboard (index.js). */
+    syncKeys: function () {
+        var K = window.Keyboard;
+        for (var code in Monitor3D.keys) {
+            Monitor3D.keys[code].position.z = K.isDown(code) ? -KB_TRAVEL : 0;
+        }
+        for (var lock in K.locks) {
+            Monitor3D.setLed(Monitor3D.leds[lock], K.led(lock) ? LED_GREEN : null);
+        }
+        Monitor3D.requestRender();
+    },
+
     // ------------------------------------------------------------- lifecycle
 
     build: function () {
@@ -1175,10 +1479,13 @@ var Monitor3D = {
         parts.tower = buildTower(Monitor3D.leds, Monitor3D.buttons);
         parts.desk = buildDesk();
         parts.frame = buildFrame();
+        parts.keyboard = buildKeyboard(Monitor3D.leds, Monitor3D.keys);
+        Monitor3D.raycaster = new THREE.Raycaster();
+        window.Keyboard.onChange = Monitor3D.syncKeys;
         ScreenTexture.init();
         Monitor3D.screenMesh = buildScreen();
         Monitor3D.screenMesh.material.uniforms.uMap.value = ScreenTexture.texture;
-        scene.add(parts.monitor, parts.tower, parts.desk, parts.frame, Monitor3D.screenMesh, buildFloor());
+        scene.add(parts.monitor, parts.tower, parts.desk, parts.frame, parts.keyboard, Monitor3D.screenMesh, buildFloor());
 
         var gl = webgl.getContext();
         var info = gl.getExtension("WEBGL_debug_renderer_info");
@@ -1254,6 +1561,31 @@ var Monitor3D = {
             var scrollable = content.scrollHeight > content.clientHeight + 1 && getComputedStyle(content).overflowY !== "hidden";
             if (scrollable && content.contains(e.target)) e.stopPropagation();
         });
+
+        // The keyboard has no DOM: a key is pressed where WebGL draws it (keyAt), before
+        // the camera controls or whatever lies under the pointer get the event
+        var stage = Monitor3D.stage();
+        var held = {}; // pointer id → code of the key it is holding down
+        var lift = function (e) {
+            var code = held[e.pointerId];
+            if (!code) return;
+            delete held[e.pointerId];
+            window.Keyboard.release(code);
+        };
+        stage.addEventListener("pointerdown", function (e) {
+            var code = e.button === 0 ? Monitor3D.keyAt(e.clientX, e.clientY) : null;
+            if (!code) return;
+            e.stopPropagation();
+            e.preventDefault(); // no text selection, and the focus stays where it is
+            if (window.Keyboard.press(code)) held[e.pointerId] = code;
+        }, true);
+        stage.addEventListener("pointermove", function (e) {
+            var code = Monitor3D.interacting ? null : Monitor3D.keyAt(e.clientX, e.clientY);
+            if (held[e.pointerId] && held[e.pointerId] !== code) lift(e); // slid off the key
+            stage.classList.toggle("is-over-key", !!code);
+        });
+        window.addEventListener("pointerup", lift, true);
+        window.addEventListener("pointercancel", lift, true);
 
         // Push the 3D button in while its (invisible) DOM button is held down
         var press = function (el, name, travel) {
@@ -1341,6 +1673,7 @@ var Monitor3D = {
         document.body.classList.add("is-3d");
         Monitor3D.enabled = true;
         Monitor3D.syncLeds();
+        Monitor3D.syncKeys();
         Monitor3D.resize();
         if (Monitor3D.view === "custom") Monitor3D.render();
         else Monitor3D.setView(Monitor3D.view, false);

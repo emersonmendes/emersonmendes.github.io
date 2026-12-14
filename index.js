@@ -1201,6 +1201,7 @@ var Computer = {
         Computer.isOn = false;
         Computer.syncButton();
         Computer.halt();
+        Keyboard.reset();
         // (a monitor that is off, or still animating, gets its picture from Power.turnOn)
         if (Computer.screenReady()) Computer.showNoSignal();
     },
@@ -1208,6 +1209,7 @@ var Computer = {
     turnOn: function () {
         Computer.isOn = true;
         Computer.syncButton();
+        Keyboard.reset();
         if (Computer.screenReady()) Boot.start();
     },
 
@@ -1215,13 +1217,323 @@ var Computer = {
     reset: function () {
         if (!Computer.isOn || !Computer.screenReady()) return;
         Computer.halt();
+        Keyboard.reset();
         Boot.start();
+    }
+};
+
+/**
+ * The PC's keyboard (the 3D scene draws it on the desk, see monitor3d.js): a
+ * 101-key layout and the state of every key. It works both ways:
+ * - a key of the model pressed with the mouse (`press` / `release`) sends the
+ *   keydown / keypress / keyup a real keyboard would, to the document, so whatever
+ *   has the keyboard (terminal, snake) gets it without knowing the difference;
+ * - a key typed on the real keyboard goes down on the model too (`mirror`).
+ * Nothing is drawn here: `onChange` tells whoever draws it that `down` or the
+ * locks changed.
+ */
+var Keyboard = {
+    /** Size of a 1u key (px in the layout = units of the 3D model). */
+    UNIT: 50,
+    /** Size of the whole layout, in key widths. */
+    COLS: 23,
+    ROWS: 6.5,
+    /** Held key: time until it starts repeating, then between repeats. */
+    REPEAT_DELAY_MS: 450,
+    REPEAT_MS: 60,
+    /** Shift, Ctrl and Alt stay down after a click, until the next key (one pointer cannot hold two keys). */
+    STICKY: /^(Shift|Control|Alt)/,
+    LOCK_DEFAULTS: { CapsLock: false, NumLock: true, ScrollLock: false },
+
+    /** Every key: { code, keyCode, legend, chars, nav, dark, x, y, w, h } (x, y, w, h in px). */
+    keys: [],
+    byCode: {},
+    /** Codes of the keys that are down right now, whoever pressed them. */
+    down: {},
+    /** Sticky keys waiting for the next key. */
+    latched: {},
+    locks: { CapsLock: false, NumLock: true, ScrollLock: false },
+    /** Called after `down` or a lock changed. */
+    onChange: null,
+    /** True while one of our own events is being dispatched (so `mirror` ignores it). */
+    sending: false,
+    repeatTimer: null,
+
+    /**
+     * The layout, row by row from the top: `y` in key widths, then the keys from
+     * the left; a number is a gap, in key widths.
+     */
+    layout: function () {
+        /** A key that types nothing by itself. */
+        var k = function (code, keyCode, legend, w, h) {
+            return { code: code, keyCode: keyCode, legend: legend, w: w || 1, h: h || 1, dark: true };
+        };
+        /** A key that types chars[0], or chars[1] with Shift. */
+        var c = function (code, keyCode, chars, w) {
+            return { code: code, keyCode: keyCode, chars: chars, w: w || 1, h: 1 };
+        };
+        /** Numeric pad: types `ch` with Num Lock on, otherwise acts as the key `nav` (null = nothing). */
+        var pad = function (code, keyCode, ch, nav, w, h) {
+            return { code: code, keyCode: keyCode, chars: ch + ch, nav: nav, w: w || 1, h: h || 1 };
+        };
+        var letters = function (row) {
+            return row.split("").map(function (ch) {
+                return c("Key" + ch, ch.charCodeAt(0), ch.toLowerCase() + ch);
+            });
+        };
+        var digits = "1!2@3#4$5%6^7&8*9(0)".match(/../g).map(function (chars) {
+            return c("Digit" + chars.charAt(0), chars.charCodeAt(0), chars);
+        });
+        var fkeys = function (from, to) {
+            var out = [];
+            for (var n = from; n <= to; n++) out.push(k("F" + n, 111 + n, "F" + n));
+            return out;
+        };
+        return [
+            { y: 0, keys: [k("Escape", 27, "Esc"), 1].concat(fkeys(1, 4), 0.5, fkeys(5, 8), 0.5, fkeys(9, 12), 0.5,
+                k("PrintScreen", 44, "PrtSc"), k("ScrollLock", 145, "ScrLk"), k("Pause", 19, "Pause")) },
+            { y: 1.5, keys: [c("Backquote", 192, "`~")].concat(digits, c("Minus", 189, "-_"), c("Equal", 187, "=+"),
+                k("Backspace", 8, "Backspace", 2), 0.5,
+                k("Insert", 45, "Ins"), k("Home", 36, "Home"), k("PageUp", 33, "PgUp"), 0.5,
+                k("NumLock", 144, "Num"), pad("NumpadDivide", 111, "/"), pad("NumpadMultiply", 106, "*"), pad("NumpadSubtract", 109, "-")) },
+            { y: 2.5, keys: [k("Tab", 9, "Tab", 1.5)].concat(letters("QWERTYUIOP"),
+                c("BracketLeft", 219, "[{"), c("BracketRight", 221, "]}"), c("Backslash", 220, "\\|", 1.5), 0.5,
+                k("Delete", 46, "Del"), k("End", 35, "End"), k("PageDown", 34, "PgDn"), 0.5,
+                pad("Numpad7", 103, "7", "Home"), pad("Numpad8", 104, "8", "ArrowUp"), pad("Numpad9", 105, "9", "PageUp"),
+                pad("NumpadAdd", 107, "+", undefined, 1, 2)) },
+            { y: 3.5, keys: [k("CapsLock", 20, "Caps", 1.75)].concat(letters("ASDFGHJKL"),
+                c("Semicolon", 186, ";:"), c("Quote", 222, "'\""), k("Enter", 13, "Enter", 2.25), 4,
+                pad("Numpad4", 100, "4", "ArrowLeft"), pad("Numpad5", 101, "5", null), pad("Numpad6", 102, "6", "ArrowRight")) },
+            { y: 4.5, keys: [k("ShiftLeft", 16, "Shift", 2.25)].concat(letters("ZXCVBNM"),
+                c("Comma", 188, ",<"), c("Period", 190, ".>"), c("Slash", 191, "/?"), k("ShiftRight", 16, "Shift", 2.75), 1.5,
+                k("ArrowUp", 38, "↑"), 1.5,
+                pad("Numpad1", 97, "1", "End"), pad("Numpad2", 98, "2", "ArrowDown"), pad("Numpad3", 99, "3", "PageDown"),
+                k("NumpadEnter", 13, "Enter", 1, 2)) },
+            { y: 5.5, keys: [k("ControlLeft", 17, "Ctrl", 1.5), 1, k("AltLeft", 18, "Alt", 1.5), c("Space", 32, "  ", 7),
+                k("AltRight", 18, "Alt", 1.5), 1, k("ControlRight", 17, "Ctrl", 1.5), 0.5,
+                k("ArrowLeft", 37, "←"), k("ArrowDown", 40, "↓"), k("ArrowRight", 39, "→"), 0.5,
+                pad("Numpad0", 96, "0", "Insert", 2), pad("NumpadDecimal", 110, ".", "Delete")] }
+        ];
+    },
+
+    init: function () {
+        var U = Keyboard.UNIT;
+        Keyboard.layout().forEach(function (row) {
+            var x = 0;
+            row.keys.forEach(function (key) {
+                if (typeof key === "number") {
+                    x += key;
+                    return;
+                }
+                key.x = x * U;
+                key.y = row.y * U;
+                key.w *= U;
+                key.h *= U;
+                x += key.w / U;
+                Keyboard.keys.push(key);
+                Keyboard.byCode[key.code] = key;
+            });
+        });
+        // (on window: the terminal and the snake unbind every key handler of the document)
+        $(window).bind("keydown.keyboard keyup.keyboard", Keyboard.mirror).bind("blur.keyboard", Keyboard.releaseAll);
+    },
+
+    changed: function () {
+        if (Keyboard.onChange) Keyboard.onChange();
+    },
+
+    isDown: function (code) {
+        return Keyboard.down[code] === true;
+    },
+
+    setDown: function (code, down) {
+        if (Keyboard.isDown(code) === down) return;
+        if (down) Keyboard.down[code] = true;
+        else delete Keyboard.down[code];
+        Keyboard.changed();
+    },
+
+    /** Whether a lock's LED is lit: the keyboard gets its power from the computer. */
+    led: function (code) {
+        return Computer.isOn && Keyboard.locks[code] === true;
+    },
+
+    /** Caps / Num / Scroll Lock key went down. */
+    toggleLock: function (code, on) {
+        if (!Computer.isOn || !Keyboard.locks.hasOwnProperty(code)) return;
+        Keyboard.locks[code] = on === undefined ? !Keyboard.locks[code] : on;
+        Keyboard.changed();
+    },
+
+    /** As the computer starts (or stops): locks back to their defaults, nothing held. */
+    reset: function () {
+        for (var code in Keyboard.LOCK_DEFAULTS) Keyboard.locks[code] = Keyboard.LOCK_DEFAULTS[code];
+        Keyboard.releaseAll();
+        Keyboard.changed();
+    },
+
+    /** Lifts every key (a key released while the window was not looking never tells). */
+    releaseAll: function () {
+        clearTimeout(Keyboard.repeatTimer);
+        Keyboard.latched = {};
+        Keyboard.down = {};
+        Keyboard.changed();
+    },
+
+    modifiers: function () {
+        var d = Keyboard.down;
+        return {
+            shift: !!(d.ShiftLeft || d.ShiftRight),
+            ctrl: !!(d.ControlLeft || d.ControlRight),
+            alt: !!(d.AltLeft || d.AltRight)
+        };
+    },
+
+    /** What a key types ("" = nothing), given Shift and Caps Lock. */
+    charOf: function (key, shift) {
+        if (!key.chars) return "";
+        var lower = key.chars.charAt(0), upper = key.chars.charAt(1);
+        var isLetter = lower !== upper && lower.toUpperCase() === upper;
+        if (isLetter && Keyboard.locks.CapsLock) shift = !shift;
+        return shift ? upper : lower;
+    },
+
+    /** `key` of the events of a key that types nothing: "Shift", "Enter", "ArrowUp"... */
+    nameOf: function (key) {
+        var sided = Keyboard.STICKY.exec(key.code);
+        if (sided) return sided[1];
+        return key.code === "NumpadEnter" ? "Enter" : key.code;
+    },
+
+    /** Dispatches a keyboard event like the browser's own (keyCode / which included) and returns it. */
+    send: function (type, key, ch) {
+        var m = Keyboard.modifiers();
+        var keyCode = type === "keypress" ? ch.charCodeAt(0) : key.keyCode;
+        var e = new KeyboardEvent(type, {
+            bubbles: true, cancelable: true, key: ch || Keyboard.nameOf(key), code: key.code,
+            shiftKey: m.shift, ctrlKey: m.ctrl, altKey: m.alt
+        });
+        var fixed = { keyCode: keyCode, which: keyCode, charCode: type === "keypress" ? keyCode : 0 };
+        for (var name in fixed) {
+            Object.defineProperty(e, name, { value: fixed[name] });
+        }
+        Keyboard.sending = true;
+        try {
+            document.dispatchEvent(e);
+        } finally {
+            Keyboard.sending = false;
+        }
+        return e;
+    },
+
+    /** The key that answers for `key` right now: the numeric pad follows Num Lock (null = none). */
+    acting: function (key) {
+        if (key.nav === undefined || Keyboard.locks.NumLock) return key;
+        return key.nav ? Keyboard.byCode[key.nav] : null;
+    },
+
+    /** One stroke of a key: keydown, then keypress if it types something and nobody cancelled it. */
+    strike: function (key) {
+        var act = Keyboard.acting(key);
+        if (!act) return;
+        var m = Keyboard.modifiers();
+        var ch = m.ctrl || m.alt ? "" : Keyboard.charOf(act, m.shift);
+        var e = Keyboard.send("keydown", act, ch);
+        if (ch && !e.defaultPrevented) Keyboard.send("keypress", act, ch);
+    },
+
+    /**
+     * A key of the model is pressed (mouse or touch). Returns false if it could not
+     * be: no such key, or the real keyboard is holding it down already.
+     */
+    press: function (code) {
+        var key = Keyboard.byCode[code];
+        if (!key || (Keyboard.isDown(code) && !Keyboard.latched[code])) return false;
+        if (Keyboard.STICKY.test(code)) {
+            // a second click lets it go
+            if (Keyboard.latched[code]) {
+                Keyboard.unlatch(code);
+            } else {
+                Keyboard.latched[code] = true;
+                Keyboard.setDown(code, true);
+                Keyboard.send("keydown", key, "");
+            }
+            return true;
+        }
+        Keyboard.setDown(code, true);
+        Keyboard.toggleLock(code);
+        Keyboard.strike(key);
+        clearTimeout(Keyboard.repeatTimer);
+        if (Keyboard.locks.hasOwnProperty(code)) return true;
+        var repeat = function () {
+            Keyboard.strike(key);
+            Keyboard.repeatTimer = setTimeout(repeat, Keyboard.REPEAT_MS);
+        };
+        Keyboard.repeatTimer = setTimeout(repeat, Keyboard.REPEAT_DELAY_MS);
+        return true;
+    },
+
+    /** ...and let go. The sticky keys that were waiting for it go up with it. */
+    release: function (code) {
+        var key = Keyboard.byCode[code];
+        if (!key || !Keyboard.isDown(code) || Keyboard.STICKY.test(code)) return;
+        clearTimeout(Keyboard.repeatTimer);
+        Keyboard.setDown(code, false);
+        var act = Keyboard.acting(key);
+        if (act) Keyboard.send("keyup", act, "");
+        for (var held in Keyboard.latched) Keyboard.unlatch(held);
+    },
+
+    unlatch: function (code) {
+        delete Keyboard.latched[code];
+        Keyboard.setDown(code, false);
+        Keyboard.send("keyup", Keyboard.byCode[code], "");
+    },
+
+    /**
+     * Key of the layout for an event of the real keyboard. What a key types wins
+     * over where it is (on another layout "/" may sit elsewhere, and it is the "/"
+     * key that should move); keys that type nothing, and the numeric pad, go by position.
+     */
+    find: function (e) {
+        var byPlace = Keyboard.byCode[e.code];
+        if (byPlace && (!byPlace.chars || byPlace.nav !== undefined || byPlace.code === "Space")) return byPlace;
+        if (e.key && e.key.length === 1) {
+            var ch = e.key.toLowerCase();
+            for (var i = 0; i < Keyboard.keys.length; i++) {
+                var key = Keyboard.keys[i];
+                if (key.chars && key.nav === undefined && key.chars.indexOf(ch) !== -1) return key;
+            }
+        }
+        if (byPlace) return byPlace;
+        for (var j = 0; j < Keyboard.keys.length; j++) {
+            if (e.keyCode && Keyboard.keys[j].keyCode === e.keyCode) return Keyboard.keys[j];
+        }
+        return null;
+    },
+
+    /** Real keyboard: the same key of the model goes down and up with it. */
+    mirror: function (e) {
+        if (Keyboard.sending) return;
+        var o = e.originalEvent || e;
+        var key = Keyboard.find(o);
+        if (!key) return;
+        var isDown = e.type === "keydown";
+        if (key.code === "CapsLock" && /Mac/.test(navigator.platform)) {
+            // macOS: keydown only as it locks, keyup only as it unlocks
+            Keyboard.toggleLock(key.code, isDown);
+        } else if (isDown && !Keyboard.isDown(key.code)) {
+            Keyboard.toggleLock(key.code);
+        }
+        if (!isDown) delete Keyboard.latched[key.code];
+        Keyboard.setDown(key.code, isDown);
     }
 };
 
 Typer.speed = 3;
 I18n.init();
 CrtScroll.init();
+Keyboard.init();
 Typer.load();
 Boot.start();
 

@@ -1048,3 +1048,355 @@ test("computer: without the tower (CSS monitor) it is switched back on", async (
     ok(w.Monitor3D.enabled);
     ok(elementAt(w.Monitor3D.buttons.pcPower) === pcPower(), "tower buttons are back with the 3D monitor");
 });
+
+// --------------------------------------------------------------- keyboard
+
+/** Where the top of a key of the 3D keyboard is drawn. */
+const keyPoint = (code) => {
+    const M = w.Monitor3D;
+    M.scene.updateMatrixWorld();
+    return M.toScreen(M.keys[code].localToWorld(new M.THREE.Vector3(0, 2, 30)));
+};
+/** Mouse event on whatever is under a point of the page, like the browser's own. */
+const pointerAt = (type, pt) => w.document.elementFromPoint(pt.x, pt.y).dispatchEvent(new w.PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
+    button: 0, buttons: type === "pointerdown" ? 1 : 0, clientX: pt.x, clientY: pt.y,
+}));
+const keyDown = (code) => pointerAt("pointerdown", keyPoint(code));
+const keyUp = (code) => pointerAt("pointerup", keyPoint(code));
+/** Clicks keys of the 3D keyboard, one after the other. */
+const click = (...codes) => codes.forEach((code) => { keyDown(code); keyUp(code); });
+/** A key event of the real keyboard, as browsers send it (what the terminal reads, keyCode, is not needed here). */
+const realKey = (type, code, key) => w.document.dispatchEvent(new w.KeyboardEvent(type, { bubbles: true, cancelable: true, code, key }));
+const lockLit = (code) => w.Monitor3D.leds[code].userData.halo.visible;
+
+test("keyboard: a 101-key keyboard in the monitor's beige lies on the desk, in front of the monitor", () => {
+    const M = w.Monitor3D;
+    // (precise: the board is a wedge lying tilted, its corners are not those of a box)
+    const box = (part) => new M.THREE.Box3().setFromObject(part, true);
+    let boards = 0;
+    M.scene.traverse((o) => { if (o.name === "keyboard") boards++; });
+    eq(boards, 1, "a single keyboard");
+    eq(w.Keyboard.keys.length, 101);
+    eq(Object.keys(M.keys).sort(), w.Keyboard.keys.map((k) => k.code).sort(), "one cap per key of the layout");
+
+    // on the desk top, between the monitor and the front edge, tilted towards the user
+    const board = box(M.parts.keyboard.userData.deck), monitor = box(M.parts.monitor), desk = box(M.parts.desk);
+    near(board.min.y, desk.max.y, 1, "lies on the desk top");
+    ok(board.min.z > monitor.max.z, "in front of the monitor");
+    ok(board.max.z < desk.max.z && board.min.x > desk.min.x && board.max.x < desk.max.x, "within the desk top");
+    ok(board.max.x < box(M.parts.tower).max.x && board.max.x - board.min.x > 1000, "a full-size board");
+    const height = (code) => M.keys[code].getWorldPosition(new M.THREE.Vector3()).y;
+    ok(height("F1") > height("Space") + 20, "the back rows stand higher than the front ones");
+    near(box(M.parts.keyboard).min.y, desk.max.y, 1, "its cable lies on the desk too");
+
+    // same plastic as the monitor: bezel colour on top, housing colour underneath
+    const colours = (part) => {
+        const set = new Set();
+        part.traverse((o) => { if (o.isMesh && o.material.color && !o.material.map) set.add(o.material.color.getHex()); });
+        return set;
+    };
+    const mine = colours(M.parts.keyboard.userData.deck), theirs = colours(M.parts.monitor);
+    const bezel = M.parts.monitor.children[0].material.color.getHex();
+    ok(mine.has(bezel), "case in the bezel's colour");
+    ok([...mine].filter((c) => theirs.has(c)).length >= 2, "and the housing's: " + [...mine].map((c) => c.toString(16)));
+
+    // every key has its legend's place on the shared texture, and the letters are printed there
+    const legends = M.keys.KeyA.material.map.image;
+    const ink = (code) => {
+        const k = w.Keyboard.byCode[code], s = legends.width / (w.Keyboard.COLS * w.Keyboard.UNIT);
+        const d = legends.getContext("2d").getImageData(k.x * s, k.y * s, k.w * s, k.h * s).data;
+        let dark = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] < 140) dark++;
+        return dark;
+    };
+    for (const code of ["KeyA", "Digit1", "Enter", "ArrowUp", "Numpad7", "NumpadAdd"]) ok(ink(code) > 50, code + " has its legend: " + ink(code));
+    eq(ink("Space"), 0, "nothing on the space bar");
+
+    // the starting view shows all of it, and each key is hit where it is drawn
+    const stage = w.document.getElementById("stage3d");
+    for (const k of w.Keyboard.keys) {
+        const pt = keyPoint(k.code);
+        ok(pt.x > 0 && pt.x < stage.clientWidth && pt.y > 0 && pt.y < stage.clientHeight, k.code + " inside the window: " + JSON.stringify(pt));
+        eq(M.keyAt(pt.x, pt.y), k.code, "key under its own picture");
+    }
+    eq(M.keyAt(5, 5), null, "no key elsewhere");
+    const screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
+    eq(M.keyAt(screen.left + screen.width / 2, screen.top + screen.height / 2), null, "nor on the terminal");
+});
+
+test("keyboard: clicking the keys of the model types in the terminal", () => {
+    const M = w.Monitor3D;
+    const start = pose();
+    keyDown("KeyP");
+    ok(w.Keyboard.isDown("KeyP"), "key held");
+    ok(M.keys.KeyP.position.z < -5, "its cap goes down: " + M.keys.KeyP.position.z);
+    eq(M.keys.KeyO.position.z, 0, "the others stay up");
+    eq(line(), "p|", "typed as it goes down");
+    keyUp("KeyP");
+    ok(!w.Keyboard.isDown("KeyP"));
+    eq(M.keys.KeyP.position.z, 0, "and comes back up");
+
+    click("KeyW", "KeyD");
+    eq(line(), "pwd|");
+    const before = consoleLines().length;
+    click("Enter");
+    eq(consoleLines().slice(before, -1), ["/home/emerson"], "Enter runs the command");
+
+    // editing keys
+    click("KeyA", "KeyB", "Space", "KeyC", "Digit1", "Minus", "Period", "Slash");
+    eq(line(), "ab c1-./|");
+    click("Backspace", "Backspace", "ArrowLeft", "ArrowLeft");
+    eq(line(), "ab c|1-");
+    click("Delete", "Home");
+    eq(line(), "|ab c-");
+    click("ArrowRight", "End", "Backspace");
+    eq(line(), "ab c|");
+    clearLine();
+
+    // history and completion
+    click("ArrowUp");
+    eq(line(), "pwd|", "ArrowUp recalls the last command");
+    click("ArrowDown");
+    eq(line(), "|");
+    type("cat em");
+    click("Tab");
+    eq(line(), "cat emerson.txt |", "Tab completes");
+
+    // pressing a key is not a drag: the camera stays put, and the page keeps its focus
+    const pt = keyPoint("KeyG");
+    drag(w.document.elementFromPoint(pt.x, pt.y), 120, 40, pt);
+    near(pose().theta, start.theta, 1e-9, "no rotation from a drag that starts on a key");
+    eq(M.view, "free");
+    ok(!w.Keyboard.isDown("KeyG"), "released at the end of the drag");
+    drag(w.document.getElementById("stage3d"), 120, 0);
+    ok(pose().theta < start.theta, "a drag beside the keyboard still rotates");
+});
+
+test("keyboard: a key slid off or held down behaves like a real one", async () => {
+    // sliding off a key lets it go
+    keyDown("KeyQ");
+    pointerAt("pointermove", keyPoint("KeyE"));
+    ok(!w.Keyboard.isDown("KeyQ"), "released when the pointer leaves it");
+    ok(!w.Keyboard.isDown("KeyE"), "the key it moved onto is not pressed");
+    keyUp("KeyE");
+    eq(line(), "q|");
+    ok(w.document.getElementById("stage3d").classList.contains("is-over-key"), "pointer cursor over a key");
+    pointerAt("pointermove", { x: 5, y: 5 });
+    ok(!w.document.getElementById("stage3d").classList.contains("is-over-key"), "not elsewhere");
+    clearLine();
+
+    // a held key repeats after a moment, until it is let go
+    keyDown("KeyX");
+    eq(line(), "x|");
+    await sleep(w.Keyboard.REPEAT_DELAY_MS + w.Keyboard.REPEAT_MS * 2.5);
+    keyUp("KeyX");
+    const typed = line();
+    ok(/^x{3,}\|$/.test(typed), "repeated while held: " + typed);
+    await sleep(w.Keyboard.REPEAT_DELAY_MS * 2);
+    eq(line(), typed, "stops with the key");
+});
+
+test("keyboard: Shift and Ctrl stay down for the next key; Caps Lock has its LED", () => {
+    const M = w.Monitor3D;
+    click("ShiftLeft");
+    ok(w.Keyboard.isDown("ShiftLeft"), "Shift stays down after the click");
+    ok(M.keys.ShiftLeft.position.z < 0 && M.keys.ShiftRight.position.z === 0, "only the one clicked");
+    click("KeyA");
+    ok(!w.Keyboard.isDown("ShiftLeft"), "and goes up with the next key");
+    click("KeyA", "ShiftRight", "Digit1", "ShiftRight", "Slash", "Digit1");
+    eq(line(), "Aa!?1|");
+    click("ShiftLeft", "ShiftLeft", "KeyB");
+    eq(line(), "Aa!?1b|", "a second click lets Shift go");
+
+    // Ctrl+A / Ctrl+E, like bash
+    click("ControlLeft", "KeyA");
+    eq(line(), "|Aa!?1b", "Ctrl+A: start of line, and no 'a' typed");
+    click("ControlRight", "KeyE");
+    eq(line(), "Aa!?1b|");
+    click("AltLeft", "KeyZ");
+    eq(line(), "Aa!?1b|", "Alt+key types nothing");
+    clearLine();
+
+    ok(!lockLit("CapsLock"), "Caps Lock off to begin with");
+    click("CapsLock");
+    ok(lockLit("CapsLock"), "LED on");
+    ok(!w.Keyboard.isDown("CapsLock"), "the key itself comes back up");
+    click("KeyA", "Digit2", "ShiftLeft", "KeyB", "Semicolon");
+    eq(line(), "A2b;|", "capitals (Shift undoes it); digits and symbols as they are");
+    click("CapsLock");
+    ok(!lockLit("CapsLock"), "LED off");
+    click("KeyC");
+    eq(line(), "A2b;c|");
+    click("ScrollLock");
+    ok(lockLit("ScrollLock"), "Scroll Lock has one too");
+});
+
+test("keyboard: the numeric pad follows Num Lock", () => {
+    ok(lockLit("NumLock"), "Num Lock on to begin with");
+    click("Numpad7", "Numpad0", "NumpadDecimal", "Numpad5", "NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide");
+    eq(line(), "70.5+-*/|");
+    click("NumLock");
+    ok(!lockLit("NumLock"), "LED off");
+    click("Numpad4", "Numpad4", "Numpad5");
+    eq(line(), "70.5+-|*/", "4 is the left arrow now, 5 nothing");
+    click("Numpad7", "NumpadDecimal", "Numpad6");
+    eq(line(), "0|.5+-*/", "7 = Home, . = Del, 6 = right arrow");
+    click("Numpad1", "NumpadAdd");
+    eq(line(), "0.5+-*/+|", "1 = End; the operators still type");
+    clearLine();
+    type("pwd");
+    click("Numpad8");
+    eq(line(), "pwd|", "8 = up arrow: nothing in the history yet");
+    const before = consoleLines().length;
+    click("NumpadEnter");
+    eq(consoleLines().slice(before, -1), ["/home/emerson"], "its Enter runs the command either way");
+    click("Numpad8");
+    eq(line(), "pwd|", "and now the up arrow finds it");
+    click("NumLock");
+    ok(lockLit("NumLock"));
+    click("Numpad8");
+    eq(line(), "pwd8|");
+});
+
+test("keyboard: keys typed on the real keyboard go down on the model", () => {
+    const M = w.Monitor3D;
+    const down = () => Object.keys(w.Keyboard.down).sort();
+    realKey("keydown", "KeyA", "a");
+    eq(down(), ["KeyA"]);
+    ok(M.keys.KeyA.position.z < -5, "cap down");
+    realKey("keydown", "KeyA", "a"); // auto-repeat
+    eq(line(), "|", "the model only shows it: the browser's own event did the typing (none here)");
+    realKey("keyup", "KeyA", "a");
+    eq(down(), []);
+    eq(M.keys.KeyA.position.z, 0);
+
+    // left and right, pad and row are told apart by position
+    realKey("keydown", "ShiftRight", "Shift");
+    realKey("keydown", "Numpad1", "1");
+    realKey("keydown", "NumpadEnter", "Enter");
+    realKey("keydown", "Space", " ");
+    eq(down(), ["Numpad1", "NumpadEnter", "ShiftRight", "Space"]);
+    // what a key types wins over where it is: on another layout the key in the "/" position types ";"
+    realKey("keydown", "Slash", ";");
+    realKey("keydown", "KeyQ", "A"); // (and capitals are the same key)
+    ok(w.Keyboard.isDown("Semicolon") && !w.Keyboard.isDown("Slash"), "the ; key moves");
+    ok(w.Keyboard.isDown("KeyA") && !w.Keyboard.isDown("KeyQ"), "the A key moves");
+    // a character the board does not have falls back to the position
+    realKey("keydown", "Quote", "ç");
+    ok(w.Keyboard.isDown("Quote"));
+    realKey("keydown", "IntlBackslash", "ª");
+    eq(down().length, 7, "an unknown key moves nothing");
+
+    // keys released while the window was elsewhere do not stay down
+    w.dispatchEvent(new w.Event("blur"));
+    eq(down(), []);
+    eq(M.keys.ShiftRight.position.z, 0);
+
+    // the real Caps Lock lights the LED too, once per press
+    realKey("keydown", "CapsLock", "CapsLock");
+    realKey("keydown", "CapsLock", "CapsLock");
+    ok(lockLit("CapsLock"));
+    realKey("keyup", "CapsLock", "CapsLock");
+    click("KeyA");
+    eq(line(), "A|", "and the model's keys follow it");
+    realKey("keydown", "CapsLock", "CapsLock");
+    realKey("keyup", "CapsLock", "CapsLock");
+    ok(!lockLit("CapsLock"));
+
+    // holding the real Shift while clicking a key of the model
+    realKey("keydown", "ShiftLeft", "Shift");
+    click("KeyB");
+    ok(w.Keyboard.isDown("ShiftLeft"), "still held: it is not the model's to release");
+    realKey("keyup", "ShiftLeft", "Shift");
+    click("KeyB");
+    eq(line(), "ABb|");
+    // a key the real keyboard holds cannot be pressed again on the model
+    realKey("keydown", "KeyC", "c");
+    click("KeyC");
+    eq(line(), "ABb|");
+    ok(w.Keyboard.isDown("KeyC"), "nor released by it");
+    realKey("keyup", "KeyC", "c");
+});
+
+test("keyboard: the model's keys play snake too", () => {
+    type("snake");
+    click("Enter");
+    ok(w.Snake.isActive, "started with the model's Enter");
+    try {
+        eq(w.Snake.direction, "right");
+        click("ArrowDown");
+        eq(w.Snake.direction, "down");
+        click("ArrowLeft");
+        eq(w.Snake.direction, "left");
+        click("NumLock", "Numpad8"); // the pad's arrows as well
+        eq(w.Snake.direction, "up");
+    } finally {
+        click("Escape");
+    }
+    ok(!w.Snake.isActive && w.Terminal.isActive, "Esc leaves the game");
+    click("KeyL", "KeyS", "Enter");
+    eq(consoleLines().slice(-2, -1), ["emerson.txt"], "back in the terminal");
+});
+
+test("keyboard: with the computer off the keys move but type nothing, and the LEDs are dark", async () => {
+    click("CapsLock", "ShiftLeft");
+    ok(lockLit("CapsLock") && lockLit("NumLock") && w.Keyboard.isDown("ShiftLeft"));
+    try {
+        pcPower().click();
+        ok(!lockLit("NumLock") && !lockLit("CapsLock"), "no power, no LEDs");
+        ok(!w.Keyboard.isDown("ShiftLeft"), "nothing left held");
+        keyDown("KeyA");
+        ok(w.Monitor3D.keys.KeyA.position.z < -5, "the key still goes down");
+        keyUp("KeyA");
+        click("CapsLock", "Enter");
+        ok(!lockLit("CapsLock"), "Caps Lock does nothing");
+        eq(screenText(), "NO SIGNAL");
+
+        pcPower().click();
+        ok(lockLit("NumLock"), "Num Lock comes on with the computer");
+        ok(!lockLit("CapsLock") && !w.Keyboard.locks.CapsLock, "Caps Lock starts off again");
+        await waitFor(() => w.Terminal.isActive, 20000, "boot");
+        click("KeyL", "KeyS", "Enter");
+        eq(consoleLines().slice(-2, -1), ["emerson.txt"]);
+
+        // reset: locks back to their defaults as well
+        click("CapsLock", "NumLock");
+        pcReset().click();
+        ok(lockLit("NumLock") && !lockLit("CapsLock"), "locks as at start after a reset");
+    } finally {
+        await computerBackOn();
+    }
+});
+
+test("keyboard: keys hidden behind the monitor are not pressed, and only exist in the 3D scene", async () => {
+    const M = w.Monitor3D;
+    // from behind and low, the monitor stands between the camera and part of the keyboard
+    const behind = M.poseOf("free");
+    behind.theta = Math.PI;
+    behind.phi = 1.5;
+    M.applyPose(behind);
+    M.render();
+    const codes = w.Keyboard.keys.map((k) => k.code);
+    const hidden = codes.filter((code) => { const pt = keyPoint(code); return M.keyAt(pt.x, pt.y) !== code; });
+    ok(hidden.includes("KeyG"), "the monitor hides the middle of the board: " + hidden.length + " keys");
+    keyDown("KeyG");
+    ok(!w.Keyboard.isDown("KeyG"), "a hidden key is not pressed");
+    keyUp("KeyG");
+    eq(line(), "|");
+    const pt = keyPoint("KeyG");
+    drag(w.document.elementFromPoint(pt.x, pt.y), 150, 0, pt);
+    ok(Math.abs(pose().theta - Math.PI) > 0.05, "the drag turns the monitor instead: " + pose().theta);
+
+    // no keyboard on the CSS monitor: nothing to hit, and typing works as ever
+    M.setView("free");
+    const at = keyPoint("KeyG");
+    await setViewport(400);
+    try {
+        eq(M.keyAt(at.x, at.y), null, "no keys without the 3D scene");
+    } finally {
+        await setViewport(1000);
+    }
+    click("KeyG");
+    eq(line(), "g|", "back with the 3D scene");
+});

@@ -2,7 +2,7 @@
 
 [https://emersonmendes.github.io/](https://emersonmendes.github.io/)
 
-No desktop o monitor é um modelo 3D (three.js), em cima de uma mesa de escritório, com um gabinete ao lado e um porta-retrato (`portrait.jpg`) depois dele: arraste para girar, use o scroll para dar zoom e o menu flutuante para centralizar a vista frontal. Os botões do gabinete funcionam: o redondo liga/desliga o computador (desligado, o monitor mostra "SEM SINAL") e o pequeno ao lado dá reset. No celular (ou sem WebGL) aparece o monitor 2D em CSS.
+No desktop o monitor é um modelo 3D (three.js), em cima de uma mesa de escritório, com um gabinete ao lado e um porta-retrato (`portrait.jpg`) depois dele: arraste para girar, use o scroll para dar zoom e o menu flutuante para centralizar a vista frontal. Os botões do gabinete funcionam: o redondo liga/desliga o computador (desligado, o monitor mostra "SEM SINAL") e o pequeno ao lado dá reset. Na frente do monitor há um teclado de 101 teclas que também funciona: clicar numa tecla digita no terminal (Shift, Ctrl e Alt ficam presos até a próxima tecla; Caps Lock e Num Lock têm seus LEDs) e as teclas apertadas no teclado de verdade afundam no modelo. No celular (ou sem WebGL) aparece o monitor 2D em CSS.
 
 ## Rodando localmente
 

@@ -831,6 +831,12 @@ body.is-3d .stage3d.is-dragging {
     cursor: grabbing;
 }
 
+/* Over a key of the 3D keyboard (it has no element of its own: see Monitor3D.keyAt) */
+body.is-3d .stage3d.is-over-key,
+body.is-3d .stage3d.is-over-key * {
+    cursor: pointer;
+}
+
 .stage3d-dom,
 .stage3d-canvas {
     position: absolute;

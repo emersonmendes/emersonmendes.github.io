@@ -139,8 +139,8 @@ function wheel(target, deltaY) {
     return e;
 }
 
-/** Mouse drag by (dx, dy) pixels starting on `target` (at its top-left corner + 5px). */
-function drag(target, dx, dy) {
+/** Mouse drag by (dx, dy) pixels starting on `target`: at its top-left corner + 5px, or at the page point `from`. */
+function drag(target, dx, dy, from) {
     const stage = w.Monitor3D.stage();
     // synthetic pointers can't be captured; OrbitControls only needs the events
     stage.setPointerCapture = stage.releasePointerCapture = () => {};
@@ -149,7 +149,7 @@ function drag(target, dx, dy) {
         bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
         button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y,
     }));
-    const x = r.left + 5, y = r.top + 5;
+    const x = from ? from.x : r.left + 5, y = from ? from.y : r.top + 5;
     fire(target, "pointerdown", x, y);
     fire(w.document, "pointermove", x + dx / 2, y + dy / 2);
     fire(w.document, "pointermove", x + dx, y + dy);
@@ -171,6 +171,7 @@ function reset() {
     T.historyDraft = "";
     T.path = ["home", "emerson"];
     w.$("#console").html("");
+    w.Keyboard.reset(); // no key left down, locks as the computer starts with
     T.init();
     if (w.Monitor3D.enabled) w.Monitor3D.setView("free"); // camera back to the starting view
 }
