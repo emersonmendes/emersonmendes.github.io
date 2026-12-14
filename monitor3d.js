@@ -48,6 +48,9 @@ var TOWER_H = 1180;
 var TOWER_D = 1050;
 var TOWER_X = BEZEL_HW + 140 + TOWER_W / 2;
 var TOWER_Z = 0;
+var TOWER_PANEL_Z = 22;                 // how far the raised centre of its front sticks out
+var TOWER_BUTTONS_Y = 336;              // height of the power button, reset and LED above the desk
+var TOWER_RESET_DX = 70;                // reset sits right of the power button, the LED left of it
 
 // Office desk under both (about 110 × 64 cm at the monitor's scale) and the floor below it
 var DESK_X0 = -1250;
@@ -173,6 +176,38 @@ function label(text, w, h, font) {
 }
 
 // --------------------------------------------------------------------- model
+
+var haloTexture = null;
+
+/**
+ * A LED on a front-facing surface at depth z, added to `parent`. Drawn unlit (no
+ * tone mapping) so it stays saturated, with a soft halo (mesh.userData.halo) when lit;
+ * Monitor3D.setLed() switches it.
+ */
+function buildLed(parent, x, y, z, radius) {
+    haloTexture = haloTexture || canvasTexture(64, 64, 1, function (ctx) {
+        var g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        g.addColorStop(0, "rgba(255, 255, 255, 0.9)");
+        g.addColorStop(0.25, "rgba(255, 255, 255, 0.35)");
+        g.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 64, 64);
+    });
+    var mesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius, 3, 20),
+        new THREE.MeshBasicMaterial({ color: LED_OFF, toneMapped: false })
+    );
+    mesh.rotation.x = Math.PI / 2;
+    mesh.position.set(x, y, z + 0.5);
+    var halo = new THREE.Mesh(
+        new THREE.PlaneGeometry(radius * 9, radius * 9),
+        new THREE.MeshBasicMaterial({ map: haloTexture, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
+    );
+    halo.position.set(x, y, z + 2.2);
+    mesh.userData.halo = halo;
+    parent.add(mesh, halo);
+    return mesh;
+}
 
 /**
  * Housing cross-sections, front to back: z, then how far the section is inset
@@ -367,30 +402,8 @@ function buildMonitor(leds, buttons) {
     icon.position.set(0, 0, 6.3);
     buttons.power.add(icon);
 
-    // LEDs are drawn unlit (no tone mapping) so they stay saturated, with a soft halo when on
-    var haloTex = canvasTexture(64, 64, 1, function (ctx) {
-        var g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-        g.addColorStop(0, "rgba(255, 255, 255, 0.9)");
-        g.addColorStop(0.25, "rgba(255, 255, 255, 0.35)");
-        g.addColorStop(1, "rgba(255, 255, 255, 0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 64, 64);
-    });
     var led = function (x, y, radius) {
-        var mesh = new THREE.Mesh(
-            new THREE.CylinderGeometry(radius, radius, 3, 20),
-            new THREE.MeshBasicMaterial({ color: LED_OFF, toneMapped: false })
-        );
-        mesh.rotation.x = Math.PI / 2;
-        mesh.position.set(x, y, FRONT_Z + 0.5);
-        var halo = new THREE.Mesh(
-            new THREE.PlaneGeometry(radius * 9, radius * 9),
-            new THREE.MeshBasicMaterial({ map: haloTex, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
-        );
-        halo.position.set(x, y, FRONT_Z + 2.2);
-        mesh.userData.halo = halo;
-        group.add(mesh, halo);
-        return mesh;
+        return buildLed(group, x, y, FRONT_Z, radius);
     };
     leds.power = led(POWER_LED_X, CHIN_Y, 5);
 
@@ -568,10 +581,11 @@ function towerBack(w, h) {
 }
 
 /**
- * Beige-box PC tower, purely decorative. Built around its own origin: x centred,
+ * Beige-box PC tower. Its power button, reset button and LED work (see Computer in
+ * index.js); the rest is decoration. Built around its own origin: x centred,
  * y up from the base, z = 0 at the front of the case (the fascia sticks out a little).
  */
-function buildTower() {
+function buildTower(leds, buttons) {
     var group = new THREE.Group();
     group.name = "tower";
     var plastic = new THREE.MeshStandardMaterial({ color: 0xd9d9d5, roughness: 0.6 });
@@ -586,7 +600,7 @@ function buildTower() {
     var BEZEL = 50;                    // depth of the plastic front
     var PANEL_W = 420, PANEL_H = 1040; // the raised centre of the front
     var PANEL_Y = 60;                  // its bottom edge
-    var PANEL_Z = 22;                  // how far it sticks out
+    var PANEL_Z = TOWER_PANEL_Z;
 
     add(new THREE.Mesh(new THREE.BoxGeometry(TOWER_W - 20, TOWER_H - 30, TOWER_D - BEZEL), metal),
         0, (TOWER_H - 30) / 2, -BEZEL - (TOWER_D - BEZEL) / 2);
@@ -628,12 +642,14 @@ function buildTower() {
     add(new THREE.Mesh(new THREE.ExtrudeGeometry(skirt, { depth: PANEL_Z, bevelEnabled: false, curveSegments: 20 }), plastic),
         0, PANEL_Y + 2, 0);
 
-    // round power button on its dark plate (drawn on the fascia)
-    var button = add(new THREE.Mesh(
-        new THREE.SphereGeometry(1, 32, 16),
-        new THREE.MeshStandardMaterial({ color: 0xe4e4df, roughness: 0.3 })
-    ), 0, PANEL_Y + PANEL_H - 764, PANEL_Z);
-    button.scale.set(44, 44, 20);
+    // on the dark plate drawn on the fascia: round power button, small reset button, power LED
+    var glossy = new THREE.MeshStandardMaterial({ color: 0xe4e4df, roughness: 0.3 });
+    var dome = new THREE.SphereGeometry(1, 32, 16);
+    buttons.pcPower = add(new THREE.Mesh(dome, glossy), 0, TOWER_BUTTONS_Y, PANEL_Z);
+    buttons.pcPower.scale.set(44, 44, 20);
+    buttons.pcReset = add(new THREE.Mesh(dome, glossy), TOWER_RESET_DX, TOWER_BUTTONS_Y, PANEL_Z);
+    buttons.pcReset.scale.set(13, 13, 8);
+    leds.pc = buildLed(group, -TOWER_RESET_DX, TOWER_BUTTONS_Y, PANEL_Z + 0.4, 6);
 
     var back = add(new THREE.Mesh(
         new THREE.PlaneGeometry(TOWER_W - 40, TOWER_H - 60),
@@ -913,7 +929,7 @@ var Monitor3D = {
         var parts = Monitor3D.parts;
         parts.monitor = buildMonitor(Monitor3D.leds, Monitor3D.buttons);
         parts.monitor.name = "monitor";
-        parts.tower = buildTower();
+        parts.tower = buildTower(Monitor3D.leds, Monitor3D.buttons);
         parts.desk = buildDesk();
         scene.add(parts.monitor, parts.tower, parts.desk, buildScreen(), buildFloor());
 
@@ -964,14 +980,19 @@ var Monitor3D = {
         var langSwitch = document.getElementById("lang-switch");
         var slot = document.createElement("div");
         slot.className = "power-slot";
-        Monitor3D.dom = { screen: screen, powerBtn: powerBtn, powerLed: document.querySelector(".power-led"), langSwitch: langSwitch, powerSlot: slot };
+        var pcPower = document.getElementById("pc-power");
+        var pcReset = document.getElementById("pc-reset");
+        Monitor3D.dom = {
+            screen: screen, powerBtn: powerBtn, powerLed: document.querySelector(".power-led"), langSwitch: langSwitch,
+            powerSlot: slot, pcPower: pcPower, pcReset: pcReset
+        };
 
         // The screen and the buttons keep the mouse for themselves (text selection,
         // scrollbar, clicks): only drags that start elsewhere rotate the monitor
         var keep = function (e) {
             e.stopPropagation();
         };
-        [screen, slot, langSwitch].forEach(function (el) {
+        [screen, slot, langSwitch, pcPower, pcReset].forEach(function (el) {
             el.addEventListener("pointerdown", keep);
             el.addEventListener("contextmenu", keep);
         });
@@ -983,11 +1004,11 @@ var Monitor3D = {
         });
 
         // Push the 3D button in while its (invisible) DOM button is held down
-        var press = function (el, name) {
+        var press = function (el, name, travel) {
             var set = function (down) {
                 var mesh = Monitor3D.buttons[name];
                 if (mesh.userData.restZ === undefined) mesh.userData.restZ = mesh.position.z;
-                mesh.position.z = mesh.userData.restZ - (down ? 3 : 0);
+                mesh.position.z = mesh.userData.restZ - (down ? travel || 3 : 0);
                 Monitor3D.requestRender();
             };
             el.addEventListener("pointerdown", function () { set(true); });
@@ -996,8 +1017,10 @@ var Monitor3D = {
             });
         };
         press(powerBtn, "power");
+        press(pcPower, "pcPower", 7);
+        press(pcReset, "pcReset", 4);
         var langBtns = langSwitch.querySelectorAll(".lang-btn");
-        var watched = [powerBtn];
+        var watched = [powerBtn, pcPower];
         for (var i = 0; i < langBtns.length; i++) {
             press(langBtns[i], langBtns[i].getAttribute("data-lang"));
             watched.push(langBtns[i]);
@@ -1013,14 +1036,19 @@ var Monitor3D = {
         });
     },
 
+    /** Lights a LED in the given colour, or turns it off with null. */
+    setLed: function (mesh, color) {
+        mesh.material.color.setHex(color === null ? LED_OFF : color);
+        mesh.userData.halo.visible = color !== null;
+        if (color !== null) mesh.userData.halo.material.color.setHex(color);
+    },
+
     syncLeds: function () {
         var d = Monitor3D.dom;
-        var setLed = function (mesh, color) {
-            mesh.material.color.setHex(color === null ? LED_OFF : color);
-            mesh.userData.halo.visible = color !== null;
-            if (color !== null) mesh.userData.halo.material.color.setHex(color);
-        };
-        // green = on, amber = standby, like the CSS monitor's LED
+        var setLed = Monitor3D.setLed;
+        // tower: lit while the computer is on
+        setLed(Monitor3D.leds.pc, d.pcPower.classList.contains("is-on") ? LED_GREEN : null);
+        // monitor: green = on, amber = standby, like the CSS monitor's LED
         setLed(Monitor3D.leds.power, d.powerBtn.classList.contains("is-on") ? LED_GREEN : LED_AMBER);
         var langBtns = d.langSwitch.querySelectorAll(".lang-btn");
         for (var i = 0; i < langBtns.length; i++) {
@@ -1045,7 +1073,7 @@ var Monitor3D = {
         var atBottom = content.scrollTop + content.clientHeight >= content.scrollHeight - 2;
 
         // Remember where everything lives in the CSS monitor, to put it back in disable()
-        Monitor3D.homes = [d.screen, d.powerBtn, d.powerLed, d.langSwitch].map(function (el) {
+        Monitor3D.homes = [d.screen, d.powerBtn, d.powerLed, d.langSwitch, d.pcPower, d.pcReset].map(function (el) {
             return { el: el, parent: el.parentNode, next: el.nextSibling };
         });
         Monitor3D.placed = [];
@@ -1054,6 +1082,9 @@ var Monitor3D = {
         Monitor3D.place(d.screen, 0, 0, 0);
         Monitor3D.place(d.powerSlot, POWER_X, CHIN_Y, FRONT_Z + 6);
         Monitor3D.place(d.langSwitch, LANG_X.pt, CHIN_Y, FRONT_Z + 7);
+        var pcY = GROUND_Y + TOWER_BUTTONS_Y, pcZ = TOWER_Z + TOWER_PANEL_Z;
+        Monitor3D.place(d.pcPower, TOWER_X, pcY, pcZ + 18);
+        Monitor3D.place(d.pcReset, TOWER_X + TOWER_RESET_DX, pcY, pcZ + 7);
 
         document.body.classList.add("is-3d");
         Monitor3D.enabled = true;
@@ -1086,6 +1117,8 @@ var Monitor3D = {
         var content = document.getElementById("crt-content");
         content.scrollTop = content.scrollHeight;
         window.CrtScroll.update();
+        // the CSS monitor has no tower to switch the computer back on with
+        if (!window.Computer.isOn) window.Computer.turnOn();
     },
 
     /** Turns 3D on or off to match the viewport, and keeps its size up to date. */

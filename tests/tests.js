@@ -799,3 +799,138 @@ test("3D monitor: narrow (mobile) windows get the CSS monitor back, wide ones th
     eq(M.view, "free");
     eq(run("pwd"), ["/home/emerson"]);
 });
+
+// --------------------------------------------------------------- computer
+
+const pcPower = () => w.document.getElementById("pc-power");
+const pcReset = () => w.document.getElementById("pc-reset");
+const screenText = () => w.document.getElementById("console").textContent;
+/** Leaves the computer (and the monitor) on with the terminal booted, whatever a test did. */
+async function computerBackOn() {
+    await waitFor(() => !w.Power.busy, 3000, "monitor animation");
+    if (!w.Power.isOn) w.document.getElementById("power-btn").click();
+    if (!w.Computer.isOn) pcPower().click();
+    await waitFor(() => w.Terminal.isActive, 20000, "boot");
+}
+
+test("computer: the tower's power button switches it off (no signal) and on again (boots)", async () => {
+    const M = w.Monitor3D;
+    const ledLit = () => M.leds.pc.userData.halo.visible;
+    ok(elementAt(M.buttons.pcPower) === pcPower(), "power button under the tower's round button");
+    ok(elementAt(M.buttons.pcReset) === pcReset(), "reset button under the tower's small button");
+    ok(w.Computer.isOn);
+    eq(pcPower().getAttribute("aria-pressed"), "true");
+    ok(ledLit(), "LED on");
+    eq(M.leds.pc.material.color.getHex(), 0x1cff3e, "LED is green");
+    run("cd /");
+    try {
+        pcPower().click();
+        ok(!w.Computer.isOn, "computer off");
+        ok(!w.Terminal.isActive, "terminal stopped");
+        eq(pcPower().getAttribute("aria-pressed"), "false");
+        eq(screenText(), "NO SIGNAL", "the monitor stays on, with nothing to show");
+        ok(w.Power.isOn, "monitor still on");
+        ok(w.document.activeElement !== pcPower(), "button does not keep focus");
+        await sleep(0);
+        ok(!ledLit(), "LED off");
+        type("pwd");
+        key(KEY.ENTER);
+        eq(screenText(), "NO SIGNAL", "keyboard does nothing");
+        await sleep(600);
+        eq(screenText(), "NO SIGNAL", "nothing left running (no cursor blinking in)");
+
+        pcPower().click();
+        ok(w.Computer.isOn);
+        eq(pcPower().getAttribute("aria-pressed"), "true");
+        await waitFor(() => w.Terminal.isActive, 20000, "boot");
+        contains(screenText(), "I am Emerson Mendes");
+        contains(consoleLines().slice(-1)[0], "root@emersonmendes:~$", "boots into the home directory");
+        await sleep(0);
+        ok(ledLit(), "LED on again");
+        eq(run("pwd"), ["/home/emerson"]);
+    } finally {
+        await computerBackOn();
+    }
+});
+
+test("computer: reset restarts it from the boot sequence", async () => {
+    run("cd /");
+    run("help");
+    pcReset().click();
+    ok(!w.Terminal.isActive, "rebooting");
+    ok(w.Computer.isOn, "still on");
+    await waitFor(() => w.Terminal.isActive, 20000, "boot");
+    const text = consoleLines().join("\n");
+    contains(text, "I am Emerson Mendes");
+    ok(!text.includes("Available commands"), "old screen contents are gone");
+    contains(consoleLines().slice(-1)[0], "root@emersonmendes:~$");
+    eq(w.document.querySelectorAll("#cursor").length, 1, "one input line");
+    eq(run("pwd"), ["/home/emerson"]);
+
+    // also out of the snake game
+    type("snake");
+    key(KEY.ENTER);
+    ok(w.Snake.isActive);
+    pcReset().click();
+    ok(!w.Snake.isActive, "snake stopped");
+    await waitFor(() => w.Terminal.isActive, 20000, "boot");
+    eq(run("pwd"), ["/home/emerson"]);
+});
+
+test("computer off: reset, the monitor's power button and the language keys leave it at no signal", async () => {
+    const monitorBtn = w.document.getElementById("power-btn");
+    try {
+        pcPower().click();
+        pcReset().click();
+        ok(!w.Computer.isOn && !w.Terminal.isActive, "reset does nothing while off");
+        eq(screenText(), "NO SIGNAL");
+
+        // monitor off and on again: still nothing to show
+        monitorBtn.click();
+        await waitFor(() => !w.Power.busy, 3000, "monitor off");
+        eq(screenText(), "");
+        monitorBtn.click();
+        await waitFor(() => !w.Power.busy, 3000, "monitor on");
+        eq(screenText(), "NO SIGNAL");
+        ok(!w.Terminal.isActive, "no boot without the computer");
+
+        // the message is the monitor's, so it follows the language
+        w.document.querySelector("#lang-switch [data-lang='pt']").click();
+        eq(screenText(), "SEM SINAL");
+        eq(pcPower().title, "Ligar/desligar o computador");
+        eq(pcReset().getAttribute("aria-label"), "Reiniciar o computador");
+        w.document.querySelector("#lang-switch [data-lang='es']").click();
+        eq(screenText(), "SIN SEÑAL");
+        ok(!w.Terminal.isActive);
+
+        // computer switched on while the monitor is off: it boots when the monitor comes back
+        monitorBtn.click();
+        await waitFor(() => !w.Power.busy, 3000, "monitor off");
+        pcPower().click();
+        ok(w.Computer.isOn && !w.Terminal.isActive);
+        eq(screenText(), "", "monitor is off");
+        monitorBtn.click();
+        await waitFor(() => w.Terminal.isActive, 20000, "boot");
+        contains(screenText(), "Soy Emerson Mendes");
+    } finally {
+        await computerBackOn();
+        await switchLang("en");
+    }
+});
+
+test("computer: without the tower (CSS monitor) it is switched back on", async () => {
+    try {
+        pcPower().click();
+        eq(screenText(), "NO SIGNAL");
+        await setViewport(400);
+        ok(w.Computer.isOn, "on again: the mobile layout has no tower buttons");
+        eq(w.getComputedStyle(pcPower()).display, "none");
+        await waitFor(() => w.Terminal.isActive, 20000, "boot");
+        contains(screenText(), "I am Emerson Mendes");
+    } finally {
+        await setViewport(1000);
+        await computerBackOn();
+    }
+    ok(w.Monitor3D.enabled);
+    ok(elementAt(w.Monitor3D.buttons.pcPower) === pcPower(), "tower buttons are back with the 3D monitor");
+});

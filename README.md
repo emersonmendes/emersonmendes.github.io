@@ -2,7 +2,7 @@
 
 [https://emersonmendes.github.io/](https://emersonmendes.github.io/)
 
-No desktop o monitor é um modelo 3D (three.js), em cima de uma mesa de escritório e com um gabinete ao lado: arraste para girar, use o scroll para dar zoom e o menu flutuante para centralizar a vista frontal. No celular (ou sem WebGL) aparece o monitor 2D em CSS.
+No desktop o monitor é um modelo 3D (three.js), em cima de uma mesa de escritório e com um gabinete ao lado: arraste para girar, use o scroll para dar zoom e o menu flutuante para centralizar a vista frontal. Os botões do gabinete funcionam: o redondo liga/desliga o computador (desligado, o monitor mostra "SEM SINAL") e o pequeno ao lado dá reset. No celular (ou sem WebGL) aparece o monitor 2D em CSS.
 
 ## Rodando localmente
 

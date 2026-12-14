@@ -70,6 +70,12 @@
         </div>
         <!-- 3D monitor: monitor3d.js renders here and moves .crt-screen and the case buttons onto the model -->
         <div class="stage3d" id="stage3d"></div>
+        <!-- PC tower buttons (3D only): monitor3d.js lays these invisible hit areas over the tower's buttons -->
+        <div class="pc-controls" id="pc-controls">
+            <button type="button" class="pc-btn is-on" id="pc-power" aria-pressed="true"
+                aria-label="Power computer on/off" title="Power computer on/off"></button>
+            <button type="button" class="pc-btn" id="pc-reset" aria-label="Reset computer" title="Reset computer"></button>
+        </div>
         <div class="view-menu" id="view-menu" role="group" aria-label="Monitor view">
             <button type="button" class="view-btn" id="view-front" data-view="front" aria-pressed="false"
                 aria-label="Front view (centered)" title="Front view (centered)">

@@ -37,7 +37,10 @@ var I18n = {
             "ui.view": "Monitor view",
             "ui.frontView": "Front view (centered)",
             "ui.freeView": "3D view",
-            "ui.viewHint": "Drag to rotate · Scroll to zoom"
+            "ui.viewHint": "Drag to rotate · Scroll to zoom",
+            "ui.pcPower": "Power computer on/off",
+            "ui.pcReset": "Reset computer",
+            "screen.noSignal": "NO SIGNAL"
         },
         pt: {
             "help.title": "Comandos disponíveis:",
@@ -68,7 +71,10 @@ var I18n = {
             "ui.view": "Vista do monitor",
             "ui.frontView": "Vista frontal (centralizar)",
             "ui.freeView": "Vista 3D",
-            "ui.viewHint": "Arraste para girar · Role para dar zoom"
+            "ui.viewHint": "Arraste para girar · Role para dar zoom",
+            "ui.pcPower": "Ligar/desligar o computador",
+            "ui.pcReset": "Reiniciar o computador",
+            "screen.noSignal": "SEM SINAL"
         },
         es: {
             "help.title": "Comandos disponibles:",
@@ -99,7 +105,10 @@ var I18n = {
             "ui.view": "Vista del monitor",
             "ui.frontView": "Vista frontal (centrar)",
             "ui.freeView": "Vista 3D",
-            "ui.viewHint": "Arrastra para girar · Desplaza para hacer zoom"
+            "ui.viewHint": "Arrastra para girar · Desplaza para hacer zoom",
+            "ui.pcPower": "Encender/apagar el ordenador",
+            "ui.pcReset": "Reiniciar el ordenador",
+            "screen.noSignal": "SIN SEÑAL"
         }
     },
 
@@ -169,6 +178,8 @@ var I18n = {
         $("#view-front").attr("aria-label", I18n.t("ui.frontView")).attr("title", I18n.t("ui.frontView"));
         $("#view-free").attr("aria-label", I18n.t("ui.freeView")).attr("title", I18n.t("ui.freeView"));
         $("#view-hint").text(I18n.t("ui.viewHint"));
+        $("#pc-power").attr("aria-label", I18n.t("ui.pcPower")).attr("title", I18n.t("ui.pcPower"));
+        $("#pc-reset").attr("aria-label", I18n.t("ui.pcReset")).attr("title", I18n.t("ui.pcReset"));
         $("#lang-switch .lang-btn").each(function () {
             var active = $(this).attr("data-lang") === I18n.lang;
             $(this).toggleClass("is-active", active).attr("aria-pressed", active ? "true" : "false");
@@ -190,6 +201,10 @@ var I18n = {
         Typer.load();
         // While off (or mid-animation) just switch; the next boot uses the new language
         if (!Power.isOn || Power.busy) return;
+        if (!Computer.isOn) {
+            Computer.showNoSignal(); // nothing to reboot: only the monitor's message changes
+            return;
+        }
         Snake.stop();
         Terminal.isActive = false;
         $(document).unbind("keydown").unbind("keypress");
@@ -1141,8 +1156,66 @@ var Power = {
         setTimeout(function () {
             $screen.removeClass("powering-on");
             Power.busy = false;
-            Boot.start();
+            if (Computer.isOn) Boot.start();
+            else Computer.showNoSignal();
         }, Power.ON_MS);
+    }
+};
+
+/**
+ * The PC the monitor is plugged into (the tower of the 3D scene): its power and
+ * reset buttons. Off = nothing runs and the monitor, if on, shows "no signal".
+ */
+var Computer = {
+    isOn: true,
+
+    /** The monitor is on and past its on/off animation, so the screen can be drawn on. */
+    screenReady: function () {
+        return Power.isOn && !Power.busy;
+    },
+
+    /** Stops whatever is running on the screen (boot, terminal, snake) and its keyboard handlers. */
+    halt: function () {
+        Snake.stop();
+        Terminal.isActive = false;
+        Boot.stop();
+        $(document).unbind("keydown").unbind("keypress");
+        MobileTerm.detach();
+        MobileTerm.syncBodyClass();
+    },
+
+    showNoSignal: function () {
+        $("#console").html("<div class='no-signal'>" + I18n.t("screen.noSignal") + "</div>");
+    },
+
+    syncButton: function () {
+        $("#pc-power").toggleClass("is-on", Computer.isOn).attr("aria-pressed", Computer.isOn ? "true" : "false");
+    },
+
+    toggle: function () {
+        if (Computer.isOn) Computer.turnOff();
+        else Computer.turnOn();
+    },
+
+    turnOff: function () {
+        Computer.isOn = false;
+        Computer.syncButton();
+        Computer.halt();
+        // (a monitor that is off, or still animating, gets its picture from Power.turnOn)
+        if (Computer.screenReady()) Computer.showNoSignal();
+    },
+
+    turnOn: function () {
+        Computer.isOn = true;
+        Computer.syncButton();
+        if (Computer.screenReady()) Boot.start();
+    },
+
+    /** Reset button: restarts a running computer from the boot sequence. */
+    reset: function () {
+        if (!Computer.isOn || !Computer.screenReady()) return;
+        Computer.halt();
+        Boot.start();
     }
 };
 
@@ -1162,6 +1235,18 @@ $("#lang-switch .lang-btn").bind("click", function (e) {
     e.stopPropagation();
     this.blur(); // same as the power button: keep Enter going to the terminal
     I18n.change($(this).attr("data-lang"));
+});
+
+$("#pc-power").bind("click", function (e) {
+    e.stopPropagation();
+    this.blur();
+    Computer.toggle();
+});
+
+$("#pc-reset").bind("click", function (e) {
+    e.stopPropagation();
+    this.blur();
+    Computer.reset();
 });
 
 $(window).bind("resize", function () {

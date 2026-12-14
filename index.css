@@ -263,6 +263,24 @@ body {
     left: -0.5ch;
 }
 
+/* Monitor on, computer off: the monitor's own on-screen message */
+.no-signal {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 10px 24px;
+    border: 2px solid #dfe6ff;
+    color: #fff;
+    background: #1b2fa8;
+    font-weight: bold;
+    letter-spacing: 3px;
+    white-space: nowrap;
+    text-shadow: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
 .snake-body { color: var(--term-green); text-shadow: 0 0 4px var(--term-green); }
 .snake-food { color: var(--term-yellow); text-shadow: 0 0 4px var(--term-yellow); }
 
@@ -891,6 +909,38 @@ body.is-3d .lang-btn {
     height: 28px;
     padding: 0;
     border-radius: 50%;
+}
+
+/* PC tower buttons: they only exist on the 3D tower, as invisible hit areas like the ones above */
+.pc-btn {
+    display: none;
+}
+
+body.is-3d .pc-btn {
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    font-size: 0;
+    cursor: pointer;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+}
+
+body.is-3d #pc-power {
+    width: 88px;
+    height: 88px;
+}
+
+body.is-3d #pc-reset {
+    width: 36px;
+    height: 36px;
+}
+
+.pc-btn:focus-visible {
+    outline: 2px solid var(--term-green);
+    outline-offset: 3px;
 }
 
 /* Floating menu outside the monitor: straighten / reset the view */
