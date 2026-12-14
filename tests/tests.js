@@ -1835,7 +1835,7 @@ test("scenery: the shelves' books are a boxed set on the top board and a row of 
     // lower down: fourteen programming books in a row, spines to the front
     const ROW = ["c", "cpp", "dylan", "java", "mler", "ml", "miranda", "perl", "python", "modula", "scheme", "squeak", "pi", "headfirst"];
     const SET = ["thrones", "kings", "swords1", "swords2", "crows"];
-    eq(prints.map((p) => p.name).sort(), ROW.concat(SET, ["headcover", "box", "box"]).sort(), "the prints");
+    eq(prints.map((p) => p.name).sort(), ROW.concat(SET, ["headcover", "cback", "box", "box"]).sort(), "the prints");
     const row = ROW.map(one), set = SET.map(one), sides = named("box");
     const box = boxOf(shelf);
     const floorOf = (p) => p.at.y - p.h / 2;
@@ -1862,13 +1862,32 @@ test("scenery: the shelves' books are a boxed set on the top board and a row of 
     near(cover.at.z + cover.w / 2, last.at.z, 0.1 * CM, "from its spine back");
     near(cover.w / cover.h, 294 / 340, 0.005, "in the proportions of its picture: " + cover.w / CM + " cm deep");
     ok(cover.at.z - cover.w / 2 > box.min.z + 2 * CM, "the book is not deeper than the board");
-    const title = px(cover, 0.5, 0.04);
+    const title = px(cover, 0.06, 0.04);
     ok(title[2] > title[1] + 40 && title[2] > 100, "the cover's top band is purple: " + title);
     M.applyPose({ target: cover.at, theta: 1.0, phi: 1.45, radius: 1500 });
     M.markView("custom");
     M.render();
     const look = new M.THREE.Raycaster(M.camera.position, cover.at.clone().sub(M.camera.position).normalize());
     ok(look.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0].object === books, "seen from the desk's side, the cover is what is there");
+    // and so is the first one's left side, which has its back cover
+    const first = row[0], back = one("cback");
+    near(back.facing.x, -1, 1e-6, "the back cover of the first book faces left, where no book stands");
+    near(back.h, first.h, 0.01, "as high as the book");
+    near(floorOf(back), rowFloor, 0.01, "on the same board");
+    ok(back.at.x < first.at.x - first.w / 2 && back.at.x > first.at.x - first.w / 2 - 0.1 * CM, "on the book's left side");
+    near(back.at.z + back.w / 2, first.at.z, 0.1 * CM, "from its spine back");
+    near(back.w / back.h, 330 / 436, 0.005, "in the proportions of its picture: " + back.w / CM + " cm deep");
+    ok(back.at.z - back.w / 2 > box.min.z + 2 * CM, "the book is not deeper than the board");
+    ok(back.at.x - 2 * CM > box.min.x, "clear of the shelves' post");
+    const paper = px(back, 0.1, 0.5);
+    // (its lettering is thin: the bluest of a line across the title)
+    let name = paper;
+    for (let x = 0.3; x < 0.7; x += 0.005) {
+        const dot = px(back, x, 0.085);
+        if (dot[2] - dot[0] > name[2] - name[0]) name = dot;
+    }
+    ok(paper[0] > 215 && paper[1] > 210 && paper[2] > 190, "the back cover is off-white: " + paper);
+    ok(name[2] > name[0] + 60, "with the book's name in blue at its top: " + name);
     ok(row[13].at.x + row[13].w / 2 < boxOf(shelf).getCenter(vec(0, 0, 0)).x, "the row ends short of the middle of the board, clear of the plant on it");
 
     // top board: the set in its slipcase
@@ -1909,6 +1928,378 @@ test("scenery: the shelves' books are a boxed set on the top board and a row of 
     M.render();
     ray.set(M.camera.position, sides[1].at.clone().sub(M.camera.position).normalize());
     ok(ray.intersectObjects([shelf], true)[0].object === books, "the set's cover is seen on the side of its slipcase");
+});
+
+
+// ---------------------------------------------------------------------- medal
+
+/** A move of the pointer with its button down, wherever it is (what a held thing follows). */
+const heldMove = (pt) => w.document.dispatchEvent(new w.PointerEvent("pointermove", {
+    bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: -1, buttons: 1, clientX: pt.x, clientY: pt.y,
+}));
+
+test("medal: pulled aside it swings from its peg, knocks on the wall at every pass, and comes to rest still hanging", async () => {
+    const M = w.Monitor3D, D = w.Medal, S = w.Speaker;
+    const CM = 28; // (model units to the centimetre)
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    const u = M.parts.medal.userData;
+    M.setView("medal");
+    M.render();
+    const peg = M.parts.medal.getWorldPosition(vec(0, 0, 0));
+    const middle = () => {
+        M.scene.updateMatrixWorld();
+        return u.plate.getWorldPosition(vec(0, 0, 0));
+    };
+    const front = () => {
+        M.scene.updateMatrixWorld();
+        return u.face.getWorldPosition(vec(0, 0, 0));
+    };
+    const rest = middle(), LENGTH = peg.y - rest.y;
+    near(LENGTH / CM, 21.5, 0.01, "it hangs 21.5 cm under its peg");
+    near(D.LENGTH * 100, LENGTH / CM, 0.01, "which is the pendulum Medal works out");
+    near(rest.x, peg.x, 1e-6, "straight down");
+    eq([D.angle, D.speed, D.held, D.swinging()], [0, 0, false, false], "still");
+    const pegBox = boxOf(u.peg);
+    /** Where the pointer has to be for the medal to hang at an angle (it is held by the middle of its face). */
+    const z = front().z;
+    const where = (angle) => M.toScreen(vec(peg.x + LENGTH * Math.sin(angle), peg.y - LENGTH * Math.cos(angle), z));
+    /** It still hangs: as far from its peg as ever, the ribbon still on the peg, the peg where it was. */
+    const hangs = (what) => {
+        const at = middle();
+        near(Math.hypot(at.x - peg.x, at.y - peg.y) / CM, 21.5, 0.01, what + ": as far under its peg as ever");
+        near(at.z, rest.z, 1e-6, what + ": as near to the wall");
+        near(Math.atan2(at.x - peg.x, peg.y - at.y), D.angle, 1e-6, what + ": at the angle Medal says");
+        near(u.hang.rotation.z, D.angle, 1e-9, what + ": (turned around the peg)");
+        const cloth = boxOf(u.ribbon);
+        ok(cloth.min.x < peg.x + 0.5 * CM && cloth.max.x > peg.x - 0.5 * CM && cloth.max.y > peg.y - 0.5 * CM && cloth.max.y < peg.y + 3 * CM, what + ": the ribbon is on the peg");
+        eq(boxOf(u.peg), pegBox, what + ": the peg has not moved");
+    };
+
+    // the pointer shows that it can be taken
+    const pt = M.toScreen(front());
+    eq(M.hitAt(pt.x, pt.y), { part: "medal", code: null });
+    pointerAt("pointermove", pt);
+    ok(stage.classList.contains("is-over-medal"), "over the medal");
+    const ribbonAt = M.toScreen(vec(peg.x, peg.y - 8 * CM, z));
+    pointerAt("pointermove", ribbonAt);
+    ok(stage.classList.contains("is-over-medal"), "over its ribbon");
+    pointerAt("pointermove", M.toScreen(vec(peg.x + 12 * CM, peg.y - 8 * CM, rest.z)));
+    ok(!stage.classList.contains("is-over-medal"), "not over the wall beside it");
+
+    // taken by its face, and pulled to the right
+    pointerAt("pointerdown", pt);
+    eq([D.held, D.angle], [true, 0], "in the hand, where it hung");
+    ok(stage.classList.contains("is-holding-medal"), "held");
+    eq(sound.made.length, 1, "taking it is what lets the page sound");
+    const ctx = sound.made[0];
+    eq(ctx.sources.length, 0, "but nothing is heard yet");
+    shadows.needsUpdate = false;
+    M.needsRender = false;
+    heldMove(where(0.7));
+    near(D.angle, 0.7, 0.01, "pulled aside as far as the pointer went around the peg");
+    ok(middle().x > rest.x + 12 * CM && middle().y > rest.y + 4 * CM, "to the right, and so a little up");
+    hangs("pulled to the right");
+    ok(M.needsRender && shadows.needsUpdate, "the scene is drawn again, with its shadow");
+    const camera = pose();
+    heldMove(where(0.3));
+    near(D.angle, 0.3, 0.01, "it follows the pointer back");
+    eq(pose(), camera, "and the camera stays where it is");
+    heldMove(where(-0.9));
+    near(D.angle, -0.9, 0.01, "to the left");
+    hangs("pulled to the left");
+    heldMove(where(1.5));
+    eq(D.angle, D.REACH, "no further than its ribbon lets it");
+    heldMove(M.toScreen(vec(peg.x + 3 * CM, peg.y + 15 * CM, z)));
+    eq(D.angle, D.REACH, "nor over its peg");
+    hangs("at the end of its reach");
+    heldMove(where(-0.9));
+    D.pass(500);
+    near(D.angle, -0.9, 0.01, "in the hand it does not swing");
+    eq([D.speed, D.knocks, ctx.sources.length], [0, 0, 0], "nor knock");
+
+    // let go: it swings, to both sides, less and less
+    pointerAt("pointerup", where(-0.9));
+    eq([D.held, D.swinging()], [false, true], "let go");
+    ok(!stage.classList.contains("is-holding-medal"));
+    const from = D.angle;
+    const turns = []; // how far aside it was each time it turned back
+    const heard = []; // when each knock came (ms)
+    let last = D.angle, rising = true, ms = 0;
+    for (; ms < 30000 && D.swinging(); ms += 5) {
+        const knocks = D.knocks;
+        D.pass(5);
+        if (D.knocks > knocks) {
+            heard.push(ms);
+            ok(Math.abs(D.angle) < 0.05, "it knocks as it passes the middle: " + D.angle);
+        }
+        if ((D.angle > last) !== rising) {
+            turns.push(last);
+            rising = !rising;
+        }
+        last = D.angle;
+        if (ms % 250 === 0) hangs("swinging, after " + ms + " ms");
+    }
+    ok(turns.length > 8, "it goes to and fro many times: " + turns.length);
+    turns.forEach((turn, i) => {
+        if (!i) return;
+        ok(turn * turns[i - 1] < 0, "from one side to the other (" + i + ")");
+        ok(Math.abs(turn) < Math.abs(turns[i - 1]), "less far each time (" + i + "): " + turn);
+    });
+    ok(Math.abs(turns[0]) < Math.abs(from) && Math.abs(turns[0]) > 0.4 * Math.abs(from), "the first swing gets most of the way up the other side: " + turns[0]);
+    // as fast as a pendulum of that length: 0.93 s there and back for small swings, a little more for wide ones
+    const small = 2 * Math.PI * Math.sqrt(D.LENGTH / D.GRAVITY) * 1000;
+    near(small, 930, 5, "(the pendulum's own time)");
+    ok(heard[0] > small / 4 && heard[0] < small / 4 * 1.4, "the first pass through the middle comes after a good quarter of that: " + heard[0]);
+    const gap = heard[heard.length - 1] - heard[heard.length - 2];
+    near(gap, small / 2, 25, "and the last ones, small, half of it apart: " + gap);
+    // and at rest, hanging straight as before
+    ok(ms > 3000 && ms < 15000, "it takes some seconds to come to rest: " + ms);
+    eq([D.angle, D.speed, D.swinging()], [0, 0, false], "still again");
+    near(middle().distanceTo(rest), 0, 1e-6, "where it hung before");
+    hangs("at rest");
+
+    // the knocks: one for every pass, softer and softer, with nothing fetched for them
+    eq(sound.asked.length, 0, "no file is asked for");
+    eq(sound.made.length, 1, "one audio context");
+    ok(D.knocks > 8 && D.knocks === heard.length, "a knock at every pass that is fast enough: " + D.knocks);
+    eq(ctx.sources.length, D.knocks, "each of them heard");
+    const louds = ctx.sources.map((source) => source.to[0].gain.value);
+    ctx.sources.forEach((source, i) => {
+        ok(source.buffer === D.clink && !source.loop, "the medal's knock, once (" + i + ")");
+        eq(source.started, { when: 0, offset: 0 }, "at once");
+        ok(source.to[0].to[0] === S.out && S.out.to[0] === ctx.destination, "out through the page's audio context");
+        ok(louds[i] > 0 && louds[i] <= D.VOLUME, "no louder than a knock gets: " + louds[i]);
+        if (i) ok(louds[i] < louds[i - 1], "softer than the one before (" + i + ")");
+        eq(source.playbackRate.value, i % 2 ? 0.94 : 1, "a little lower from one side than from the other");
+    });
+    ok(louds[0] > 0.5 * D.VOLUME && louds[louds.length - 1] < 0.1 * D.VOLUME, "from a loud one down to a faint one: " + louds[0] + " … " + louds[louds.length - 1]);
+    // (the slowest passes, at the end, were not heard at all)
+    ok(ms - heard[heard.length - 1] > small, "the last swings are silent");
+
+    // the knock itself: short, worked out here, as loud as 1 at most and silent at its end
+    const samples = D.ring(44100);
+    eq(samples.length, Math.round(D.RING.seconds * 44100));
+    let peak = 0, early = 0, late = 0;
+    samples.forEach((v, i) => {
+        peak = Math.max(peak, Math.abs(v));
+        if (i < 0.02 * 44100) early = Math.max(early, Math.abs(v));
+        if (i > 0.15 * 44100) late = Math.max(late, Math.abs(v));
+    });
+    near(peak, 1, 1e-6, "as loud as it gets is 1");
+    near(early, 1, 1e-6, "at once");
+    ok(late < 0.05, "and it is over in a moment: " + late);
+    eq(samples[samples.length - 1], 0, "ending in silence");
+    eq(ctx.sources[0].buffer.getChannelData(0).length, D.ring(ctx.sampleRate).length, "(made for the context it sounds in)");
+
+    // the loop is what makes time go by
+    pointerAt("pointerdown", pt);
+    heldMove(where(0.5));
+    M.dangle(5000);
+    near(D.angle, 0.5, 0.01, "(in the hand no frame moves it)");
+    pointerAt("pointerup", where(0.5));
+    M.needsRender = shadows.needsUpdate = false;
+    M.dangle(5016);
+    ok(D.angle < 0.5 && D.angle > 0.45 && D.speed < 0, "a frame later it is on its way down: " + D.angle);
+    hangs("in the loop");
+    ok(M.needsRender && shadows.needsUpdate, "and the scene is drawn again");
+    M.dangle(65016);
+    ok(D.swinging() && Math.abs(D.angle) < 0.5, "a frame that took too long counts as a short one");
+
+    // a double click on it still zooms in on it, and taking it twice has moved nothing
+    D.reset();
+    M.setView("room");
+    dblclickAt(pointOn("medal"));
+    eq(M.view, "medal");
+    eq([D.angle, D.held], [0, false]);
+
+    // the CSS monitor has no medal: one left swinging is put to rest
+    pointerAt("pointerdown", M.toScreen(front()));
+    heldMove(where(0.6));
+    pointerAt("pointerup", where(0.6));
+    ok(D.swinging());
+    try {
+        await setViewport(600);
+        eq([D.angle, D.speed, D.swinging()], [0, 0, false], "at rest without the 3D scene");
+    } finally {
+        await setViewport(1000);
+    }
+});
+
+// --------------------------------------------------------------------- plants
+
+/**
+ * A leaf that is in sight: { k, pt, vertex } = a unit of the plant's foliage (see
+ * foliage() in monitor3d.js) that `wanted` accepts, and a page point where the scene
+ * shows it, with the vertex that is drawn there.
+ */
+const leafInSight = (mesh, wanted) => {
+    const M = w.Monitor3D, sway = mesh.userData.sway;
+    const at = mesh.geometry.attributes.position;
+    M.scene.updateMatrixWorld();
+    for (let k = 0; k < sway.units.length; k++) {
+        const u = sway.units[k];
+        if (!u.verts.length || sway.unitsOf(u.verts[0])[0] !== k || !wanted(k, sway.unitsOf(u.verts[0]))) continue;
+        // (the middle of one of its faces, half way along it)
+        const v = u.verts[Math.floor(u.verts.length / 2 / 3) * 3];
+        if (sway.unitsOf(v)[0] !== k) continue;
+        const centre = vec(0, 0, 0);
+        for (let i = 0; i < 3; i++) centre.add(vec(at.getX(v + i), at.getY(v + i), at.getZ(v + i)));
+        const pt = M.toScreen(mesh.localToWorld(centre.multiplyScalar(1 / 3)));
+        pt.x = Math.round(pt.x);
+        pt.y = Math.round(pt.y);
+        if (!inWindow(pt) || !inWindow({ x: pt.x - 30, y: pt.y })) continue;
+        const hit = M.cast(pt.x, pt.y);
+        if (hit && hit.object === mesh && sway.unitsOf(hit.face.a)[0] === k) return { k, pt, vertex: hit.face.a };
+    }
+    throw new Error("no such leaf in sight");
+};
+
+test("plants: a leaf gives way to the pointer that goes over it, swings back and forth, and comes to rest where it grew", () => {
+    const M = w.Monitor3D;
+    const shadows = M.webgl.shadowMap;
+    const V = M.THREE.Vector3;
+    eq(M.foliage.length, 2, "the plant on the floor and the two on the shelves");
+    ok(M.foliage[0] === M.parts.shelf.userData.leaves && M.foliage[1] === M.parts.plant.userData.leaves);
+    const right = () => new V().setFromMatrixColumn(M.camera.matrixWorld, 0);
+
+    for (const [view, mesh, wanted, what] of [
+        ["plant", M.parts.plant.userData.leaves, () => true, "floor plant"],
+        ["shelf", M.parts.shelf.userData.leaves, (k, units) => units.length === 2, "hanging plant"],
+    ]) {
+        const sway = mesh.userData.sway;
+        const at = mesh.geometry.attributes.position;
+        /** Whether every vertex is exactly where it grew. */
+        const grown = () => at.array.every((value, i) => value === sway.base[i]);
+        M.setView(view);
+        M.render();
+        ok(mesh.isMesh && M.partOf(mesh) === M.parts[view === "plant" ? "plant" : "shelf"], what + ": its green is one mesh");
+        ok(sway.units.length > 10, what + ": of many things that bend: " + sway.units.length);
+        ok(grown(), what + ": everything where it grew");
+        ok(!sway.moving());
+        const { k, pt, vertex } = leafInSight(mesh, wanted);
+        const units = sway.unitsOf(vertex), u = sway.units[k];
+        const grows = units.length > 1 ? sway.units[units[1]] : null;
+
+        // the pointer arrives beside it, and then goes over it, to the right
+        let now = 1000;
+        pointerAt("pointermove", { x: pt.x - 30, y: pt.y });
+        M.calm(); // (whatever it brushed on arriving)
+        M.rustle(now); // (the loop's clock starts here)
+        M.needsRender = shadows.needsUpdate = false;
+        pointerAt("pointermove", pt);
+        ok(sway.moving(), what + ": the leaf was pushed");
+        ok(M.needsRender && !shadows.needsUpdate, what + ": the scene is drawn again, with the shadows it had");
+        ok(u.speed.length() > 0, what + ": it got going");
+        ok(u.speed.clone().normalize().dot(right()) > 0.3, what + ": the way the pointer went: " + u.speed.toArray());
+        near(u.speed.dot(u.dir), 0, 1e-6 * u.speed.length(), what + ": across itself: a leaf does not get longer");
+        sway.units.forEach((other, i) => {
+            if (units.indexOf(i) < 0) ok(!other.speed.lengthSq() && !other.off.lengthSq(), what + ": the others are left alone (" + i + ")");
+        });
+        if (grows) {
+            ok(grows.speed.length() > 0, what + ": the strand it grows on is pushed too");
+            ok(grows.speed.length() / grows.hz < 0.6 * u.speed.length() / u.hz, what + ": less than the leaf itself");
+            near(grows.dir.y, -1, 1e-9, what + ": (it hangs straight down");
+            ok(grows.hz < 0.5 * u.hz, what + ": and swings far slower than a leaf: " + grows.hz + " Hz)");
+        }
+        ok(grown(), what + ": nothing has moved before time goes by");
+
+        // time goes by, a frame at a time: it bends over, the more the further along, held where it grows
+        M.needsRender = false;
+        for (let i = 0; i < 4; i++) M.rustle(now += 16);
+        ok(M.needsRender && !shadows.needsUpdate, what + ": drawn again as it moves");
+        ok(u.off.length() > 0.01 && u.off.dot(right()) > 0, what + ": bent the way it was pushed: " + u.off.length());
+        const moved = (v) => new V(at.getX(v) - sway.base[v * 3], at.getY(v) - sway.base[v * 3 + 1], at.getZ(v) - sway.base[v * 3 + 2]);
+        let furthest = 0, tip = -1;
+        u.verts.forEach((v, i) => {
+            const off = moved(v), own = u.off.clone().multiplyScalar(u.weights[i]);
+            if (grows) {
+                const j = Array.from(grows.verts).indexOf(v);
+                if (j >= 0) own.add(grows.off.clone().multiplyScalar(grows.weights[j]));
+            }
+            near(off.distanceTo(own), 0, 1e-3, what + ": vertex " + v + " is where its bending puts it");
+            if (u.weights[i] > furthest) {
+                furthest = u.weights[i];
+                tip = v;
+            }
+        });
+        ok(furthest > 0.9 * u.length && furthest < 1.6 * u.length, what + ": its tip moves most");
+        ok(moved(tip).length() > 0.005 * u.length, what + ": in sight: " + moved(tip).length());
+        // (what is at or behind its foot does not move with it)
+        const owned = new Set(u.verts);
+        let feet = 0;
+        for (let v = 0; v < at.count; v++) {
+            if (sway.unitsOf(v)[0] !== k || owned.has(v)) continue;
+            feet++;
+            near(moved(v).length(), grows && Array.from(grows.verts).indexOf(v) >= 0 ? moved(v).length() : 0, 1e-9, what + ": its foot stays");
+        }
+        if (grows) {
+            // the strand: what hangs under the board's edge goes with it, what lies on the board does not
+            ok(grows.verts.length > 100, what + ": the strand and its leaves bend together");
+            Array.from(grows.verts).forEach((v) => {
+                ok(sway.base[v * 3 + 1] < grows.pivot.y, what + ": only what is under the board's edge");
+            });
+            let above = 0;
+            for (let v = 0; v < at.count; v++) {
+                if (sway.unitsOf(v).length === 1 && sway.unitsOf(v)[0] === units[1] && sway.base[v * 3 + 1] > grows.pivot.y) {
+                    above++;
+                    eq(moved(v).length(), 0, what + ": the strand on the board lies still");
+                }
+            }
+            ok(above > 20, what + ": (some of it does lie there: " + above + ")");
+        }
+        // everything that is not of them is where it was
+        const mine = new Set(units);
+        let others = 0;
+        for (let v = 0; v < at.count; v += 7) {
+            if (sway.unitsOf(v).some((i) => mine.has(i))) continue;
+            others++;
+            eq(moved(v).length(), 0, what + ": vertex " + v + " of another leaf has not moved");
+        }
+        ok(others > 50);
+
+        // it swings back past where it grew, less and less, and comes to rest exactly there
+        let back = false, widest = u.off.length(), frames = 0;
+        for (; frames < 2000 && sway.moving(); frames++) {
+            M.rustle(now += 16);
+            if (u.off.dot(right()) < -0.002) back = true;
+            ok(u.off.length() <= 0.34 + 1e-9, what + ": never bent further than a leaf bends");
+            widest = Math.max(widest, u.off.length());
+        }
+        ok(back, what + ": it swung back past where it grew");
+        ok(widest > 0.03 && widest < 0.3, what + ": a stroke bends it in sight, not double: " + widest);
+        ok(frames > 30 && frames < 1500, what + ": it comes to rest in a while: " + frames * 16 + " ms");
+        ok(!sway.moving());
+        ok(grown(), what + ": exactly where it grew");
+        M.needsRender = false;
+        M.rustle(now += 16);
+        ok(!M.needsRender, what + ": and nothing is drawn for leaves at rest");
+
+        // the pointer with its button down (the camera being turned) pushes nothing
+        pointerAt("pointermove", { x: pt.x - 30, y: pt.y });
+        M.calm();
+        w.document.elementFromPoint(pt.x, pt.y).dispatchEvent(new w.PointerEvent("pointermove", {
+            bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: -1, buttons: 1, clientX: pt.x, clientY: pt.y,
+        }));
+        ok(!sway.moving(), what + ": not with a button down");
+        // a slow stroke pushes less than a fast one, and many strokes no further than the hardest
+        pointerAt("pointermove", { x: pt.x - 2, y: pt.y });
+        M.calm();
+        pointerAt("pointermove", pt);
+        const slow = u.speed.length();
+        M.calm();
+        pointerAt("pointermove", { x: pt.x - 30, y: pt.y });
+        M.calm();
+        pointerAt("pointermove", pt);
+        const fast = u.speed.length();
+        ok(slow > 0 && slow < 0.5 * fast, what + ": a slow stroke pushes less: " + slow + " < " + fast);
+        for (let i = 0; i < 6; i++) sway.push(vertex, right(), 1);
+        const most = 0.22 * 2 * Math.PI * u.hz; // (what bends it by 0.22 of its length)
+        ok(fast <= most * (1 + 1e-6), what + ": the hardest stroke of all would bend it by a fifth of its length");
+        near(u.speed.length(), most, 1e-6 * most, what + ": however often it is stroked, it goes no faster than from that one");
+        M.calm();
+        ok(grown());
+    }
 });
 
 // --------------------------------------------------------------- computer

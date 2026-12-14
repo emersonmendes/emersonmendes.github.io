@@ -168,22 +168,23 @@ var SHELF_BOARDS = [10 * CM, 55.5 * CM, 96 * CM, 137 * CM]; // top of each board
 // The books on them: every spine and cover is a piece of one picture, SHELF_BOOKS
 // (SHELF_ATLAS px); SHELF_PRINTS = where each piece is in it: x, y, width, height
 var SHELF_BOOKS = "books.jpg";
-var SHELF_ATLAS = { w: 1011, h: 1099 };
+var SHELF_ATLAS = { w: 1166, h: 1099 };
 var SHELF_PRINTS = {
     c: [6, 6, 50, 645], cpp: [62, 6, 95, 636], dylan: [163, 6, 68, 640], java: [237, 6, 66, 642], mler: [309, 6, 35, 633],
     ml: [350, 6, 44, 644], miranda: [400, 6, 68, 644], perl: [474, 6, 122, 640], python: [602, 6, 59, 637],
     modula: [667, 6, 33, 636], scheme: [706, 6, 48, 636], squeak: [760, 6, 54, 632], pi: [820, 6, 83, 627], headfirst: [909, 6, 96, 645],
     thrones: [6, 657, 57, 436], kings: [69, 657, 48, 436], swords1: [123, 657, 48, 436], swords2: [177, 657, 49, 436],
-    crows: [232, 657, 46, 436], box: [284, 657, 240, 436], headcover: [530, 657, 294, 340]
+    crows: [232, 657, 46, 436], box: [284, 657, 240, 436], headcover: [530, 657, 294, 340], cback: [830, 657, 330, 436]
 };
 // Second board from the floor, from the left: the programming books, spines to the
-// front (piece of the picture, height in cm, colour of the covers; the last one, whose
-// right side is in sight, also has its front cover there: that piece of the picture,
-// and the book is as deep as the cover is wide)
+// front (piece of the picture, height in cm, colour of the covers). The two at the ends
+// of the row, each with a side in sight, have a cover there as well: that piece of
+// the picture and the side it is on (-1 = the left one, which is a book's back cover,
+// 1 = the right one, its front); such a book is as deep as that cover is wide
 var SHELF_ROW = [
-    ["c", 23, 0xd3d2ca], ["cpp", 24.2, 0x23384a], ["dylan", 23.4, 0xd7d6cf], ["java", 23.8, 0xd6d4ca], ["mler", 20.6, 0xa5c4d6],
+    ["c", 23, 0xd3d2ca, "cback", -1], ["cpp", 24.2, 0x23384a], ["dylan", 23.4, 0xd7d6cf], ["java", 23.8, 0xd6d4ca], ["mler", 20.6, 0xa5c4d6],
     ["ml", 23, 0xe0ded9], ["miranda", 24, 0x1b1b1c], ["perl", 23.2, 0x299ebc], ["python", 23.4, 0xb03f9c],
-    ["modula", 21.6, 0x44a6a2], ["scheme", 22.8, 0xd8d8d5], ["squeak", 24.6, 0x2f7fb5], ["pi", 22.4, 0x26678d], ["headfirst", 23.5, 0xefece2, "headcover"]
+    ["modula", 21.6, 0x44a6a2], ["scheme", 22.8, 0xd8d8d5], ["squeak", 24.6, 0x2f7fb5], ["pi", 22.4, 0x26678d], ["headfirst", 23.5, 0xefece2, "headcover", 1]
 ];
 // Top board: a boxed set. The slipcase (its middle at `x`, a share of SHELF_W; `name` =
 // the picture on its two sides) and the paperbacks in it, each h × d cm: piece of the
@@ -1637,6 +1638,159 @@ function fuse(geos, material) {
     return mesh;
 }
 
+/**
+ * How leaves give way to a touch: LEAF_KICK = how far the hardest stroke bends one
+ * (a share of its length, at its tip), LEAF_MOST = the furthest any bends, LEAF_STROKE
+ * = how many px the pointer has to go between two events for the hardest stroke (a
+ * slower one pushes less, down to LEAF_LEAST of it), LEAF_SHARE = how much of a push
+ * on a leaf goes to what it grows on, LEAF_STILL = what counts as at rest, and
+ * LEAF_STEP = the longest step their swinging is worked out in (ms).
+ */
+var LEAF_KICK = 0.22, LEAF_MOST = 0.34, LEAF_STROKE = 18, LEAF_LEAST = 0.3, LEAF_SHARE = 0.45, LEAF_STILL = 0.002, LEAF_STEP = 8;
+
+/**
+ * A thing of a plant that bends when it is pushed, and swings back: a leaf on its
+ * stalk, or a whole hanging strand. It is held at `pivot`, grows along `dir` for
+ * `length`, and bends the more the further along (by the share of its length to the
+ * power `power`); `hz` = how often it swings to and fro, `damp` = how soon that dies
+ * (a share of what would stop it without a swing back).
+ */
+function bendy(pivot, dir, length, power, hz, damp) {
+    return {
+        pivot: pivot.clone(), dir: dir.clone().normalize(), length: length, power: power, hz: hz, damp: damp,
+        off: new THREE.Vector3(), speed: new THREE.Vector3(), verts: null, weights: null
+    };
+}
+
+/**
+ * fuse() for the green of a plant that moves when it is touched. `pieces` = one
+ * { geo, units } per geometry: `units` = which of `units` (bendy()s, by index) it
+ * bends with: for a leaf, itself first and then what it grows on. The mesh's
+ * userData.sway knows the rest:
+ * - `units`, and for each vertex of the mesh the piece it is of (`piece`: index, by
+ *   which `unitsOf(vertex)` gives the piece's units);
+ * - `push(vertex, dir, strength)`: a stroke over that vertex, along `dir` (in the
+ *   mesh's own space), from 0 to 1 hard;
+ * - `step(ms)`: time goes by. Every unit swings as a damped spring and the vertices
+ *   are put where that leaves them: each is moved by its units' offsets, times how
+ *   far along the unit it is. Returns whether anything still moves (`moving()`);
+ * - `calm()`: everything back where it grew, at once.
+ * Only positions change: normals and the shadow stay as they were, which does not
+ * show at these angles.
+ */
+function foliage(pieces, units, material) {
+    var geos = pieces.map(function (p) {
+        return p.geo.index ? p.geo.toNonIndexed() : p.geo;
+    });
+    var mesh = fuse(geos, material);
+    var pos = mesh.geometry.attributes.position;
+    var base = new Float32Array(pos.array);
+    var piece = new Int32Array(pos.count);
+    var lists = units.map(function () {
+        return { verts: [], weights: [] };
+    });
+    var at = 0;
+    geos.forEach(function (g, i) {
+        var n = g.attributes.position.count;
+        for (var j = at; j < at + n; j++) piece[j] = i;
+        (pieces[i].units || []).forEach(function (k) {
+            var u = units[k];
+            for (var j = at; j < at + n; j++) {
+                var along = (base[j * 3] - u.pivot.x) * u.dir.x + (base[j * 3 + 1] - u.pivot.y) * u.dir.y + (base[j * 3 + 2] - u.pivot.z) * u.dir.z;
+                var share = Math.min(along / u.length, 1.25);
+                if (share <= 0) continue;
+                lists[k].verts.push(j);
+                lists[k].weights.push(u.length * Math.pow(share, u.power));
+            }
+        });
+        at += n;
+    });
+    units.forEach(function (u, k) {
+        u.verts = new Uint32Array(lists[k].verts);
+        u.weights = new Float32Array(lists[k].weights);
+    });
+    var moved = false; // whether the vertices are anywhere but where they grew
+    var sway = {
+        units: units, piece: piece, base: base,
+        unitsOf: function (vertex) {
+            return pieces[piece[vertex]].units || [];
+        },
+        moving: function () {
+            return units.some(function (u) {
+                return u.off.lengthSq() > 0 || u.speed.lengthSq() > 0;
+            });
+        },
+        push: function (vertex, dir, strength) {
+            var pushed = false;
+            sway.unitsOf(vertex).forEach(function (k, order) {
+                var u = units[k], turn = 2 * Math.PI * u.hz;
+                // (nothing gets longer: only what of the push is across it counts)
+                var across = dir.clone().addScaledVector(u.dir, -dir.dot(u.dir));
+                if (across.lengthSq() < 1e-6) return;
+                u.speed.addScaledVector(across, strength * (order ? LEAF_SHARE : 1) * LEAF_KICK * turn);
+                var most = LEAF_KICK * turn;
+                if (u.speed.length() > most) u.speed.setLength(most);
+                pushed = true;
+            });
+            return pushed;
+        },
+        step: function (ms) {
+            if (!sway.moving()) {
+                if (moved) sway.put();
+                return false;
+            }
+            var steps = Math.max(1, Math.ceil(ms / LEAF_STEP)), dt = ms / steps / 1000;
+            units.forEach(function (u) {
+                if (!u.off.lengthSq() && !u.speed.lengthSq()) return;
+                var turn = 2 * Math.PI * u.hz;
+                for (var i = 0; i < steps; i++) {
+                    u.speed.addScaledVector(u.off, -turn * turn * dt).multiplyScalar(Math.max(0, 1 - 2 * u.damp * turn * dt));
+                    u.off.addScaledVector(u.speed, dt);
+                }
+                if (u.off.length() > LEAF_MOST) u.off.setLength(LEAF_MOST);
+                if (u.off.length() < LEAF_STILL && u.speed.length() < LEAF_STILL * turn) {
+                    u.off.set(0, 0, 0);
+                    u.speed.set(0, 0, 0);
+                }
+            });
+            sway.put();
+            return sway.moving();
+        },
+        /** The vertices go where the units' offsets leave them. */
+        put: function () {
+            var a = pos.array;
+            a.set(base);
+            moved = false;
+            units.forEach(function (u) {
+                var x = u.off.x, y = u.off.y, z = u.off.z;
+                if (!x && !y && !z) return;
+                moved = true;
+                for (var i = 0; i < u.verts.length; i++) {
+                    var v = u.verts[i] * 3, w = u.weights[i];
+                    a[v] += x * w;
+                    a[v + 1] += y * w;
+                    a[v + 2] += z * w;
+                }
+            });
+            pos.needsUpdate = true;
+        },
+        calm: function () {
+            units.forEach(function (u) {
+                u.off.set(0, 0, 0);
+                u.speed.set(0, 0, 0);
+            });
+            if (moved) sway.put();
+        }
+    };
+    mesh.userData.sway = sway;
+    return mesh;
+}
+
+/** How often a leaf (or a stalk with its leaf) of a length swings to and fro, in Hz: the longer, the slower. */
+function leafHz(length) {
+    return 1.1 / Math.sqrt(length / CM / 100);
+}
+
 /** Pieces for fuse(): a box around (x, y, z)... */
 function boxAt(w, h, d, x, y, z, color) {
     return tint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), color);
@@ -2427,7 +2581,9 @@ function ribbonWeave() {
  * the wall, y up, z away from the wall. The medal is openwork: a rim with a squared
  * lug for the ribbon's slot, two rings inside it and, across them, the panel with
  * the fighters (`medalFace`). group.userData: plate (all the metal), face (the
- * panel's picture), ribbon and peg.
+ * panel's picture), ribbon and peg; and `hang`, the group of all that hangs from the
+ * peg (medal and ribbon: their meshes have userData.hangs), which turns around it,
+ * along the wall, as the medal is pulled aside or swings (see Medal in index.js).
  */
 function buildMedal() {
     var group = new THREE.Group();
@@ -2540,7 +2696,13 @@ function buildMedal() {
         ballAt(0.78, 0.78, 0.42, 0, 0, 1.5, BLACK)
     ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }));
 
-    group.add(medal, face, ribbon, peg);
+    var hang = new THREE.Group();
+    hang.add(medal, face, ribbon);
+    hang.traverse(function (o) {
+        if (o.isMesh) o.userData.hangs = true;
+    });
+    group.add(hang, peg);
+    group.userData.hang = hang;
     group.userData.plate = medal;
     group.userData.face = face;
     group.userData.ribbon = ribbon;
@@ -2805,6 +2967,7 @@ function buildShelf() {
     var OFF_WALL = SKIRTING.d;         // it stands against the skirting board
     var STEEL = 0x18181a, WOOD = 0x93603a;
     var matte = [], gloss = [], leaves = [], lit = [];
+    var bends = [];                    // what of the two plants gives way to a touch (see foliage())
 
     // frame: four posts, joined at the top and under every board
     [-1, 1].forEach(function (side) {
@@ -2876,7 +3039,7 @@ function buildShelf() {
     };
 
     // second board from the floor: the programming books, as thick as their spines are
-    // wide in the picture; the last one shows its front cover too, on its right side
+    // wide in the picture; the two at the ends show a cover too, on the side that is in sight
     var x = -0.39 * W;
     SHELF_ROW.forEach(function (b) {
         var cut = SHELF_PRINTS[b[0]];
@@ -2885,7 +3048,7 @@ function buildShelf() {
         var cover = SHELF_PRINTS[b[3]];
         if (cover) {
             d = h * cover[2] / cover[3];
-            print(b[3], d, h, x + t + OVER, board(1) + h / 2, front - d / 2, Math.PI / 2);
+            print(b[3], d, h, b[4] > 0 ? x + t + OVER : x - OVER, board(1) + h / 2, front - d / 2, b[4] * Math.PI / 2);
         }
         book(b[0], x, board(1), t, h, d, front, b[2]);
         x += t + 3;
@@ -2982,11 +3145,10 @@ function buildShelf() {
     for (var l = 0; l < 34; l++) {
         var la = l * 2.4, spread = 0.25 + rand() * 1.1;
         var len = (6 + rand() * 6) * CM;
-        leaves.push(tint(aim(
-            leafGeometry(len, len * 0.36, 0.25, 0.25),
-            new V(POT_X + Math.cos(la) * 1.5 * CM, board(1) + 8.4 * CM, POT_Z + Math.sin(la) * 1.5 * CM),
-            new V(Math.cos(la) * spread, 1, Math.sin(la) * spread), rand() * 0.6
-        ), GREENS[l % GREENS.length]));
+        var stalk = new V(POT_X + Math.cos(la) * 1.5 * CM, board(1) + 8.4 * CM, POT_Z + Math.sin(la) * 1.5 * CM);
+        var up = new V(Math.cos(la) * spread, 1, Math.sin(la) * spread);
+        leaves.push({ geo: tint(aim(leafGeometry(len, len * 0.36, 0.25, 0.25), stalk, up, rand() * 0.6), GREENS[l % GREENS.length]), units: [bends.length] });
+        bends.push(bendy(stalk, up, len, 1.6, leafHz(len), 0.1));
     }
 
     // trailing plant on the top board: a bush over its pot, and strands hanging down the front of the shelves
@@ -2996,8 +3158,13 @@ function buildShelf() {
         tubAt(6, 7.4, 11, 0, 0, 0, 0x2a2a2d, 24),
         tint(new THREE.CircleGeometry(6.8, 24).rotateX(-Math.PI / 2).translate(0, 11.02, 0), 0x2b1f16)
     ], VINE_X, board(3), VINE_Z));
-    var vineLeaf = function (at, dir, size) {
-        leaves.push(tint(aim(leafGeometry(size, size * 0.72, 0.2, 0.18), at, dir, (rand() - 0.5) * 0.9), LIMES[Math.floor(rand() * LIMES.length)]));
+    /** A leaf of it, which bends by itself and, on a strand (`on`: that strand's bendy()), goes with it. */
+    var vineLeaf = function (at, dir, size, on) {
+        leaves.push({
+            geo: tint(aim(leafGeometry(size, size * 0.72, 0.2, 0.18), at, dir, (rand() - 0.5) * 0.9), LIMES[Math.floor(rand() * LIMES.length)]),
+            units: on === undefined ? [bends.length] : [bends.length, on]
+        });
+        bends.push(bendy(at, dir, size, 1.6, leafHz(size), 0.1));
     };
     for (l = 0; l < 46; l++) {
         var ba = l * 2.4, lean = 0.2 + rand() * 1.5;
@@ -3017,18 +3184,21 @@ function buildShelf() {
             new V(sx + (rand() - 0.5) * 3 * CM, board(3) - drop * 0.5, out + (rand() - 0.5) * 2 * CM),
             new V(sx + (rand() - 0.5) * 4 * CM, board(3) - drop, out)
         ]);
-        leaves.push(tint(new THREE.TubeGeometry(strand, 28, 0.22 * CM, 4), 0x5a8a2e));
+        // (what hangs under the board's edge swings from there, slowly, like the pendulum it is)
+        var hanging = bends.length, hangs = drop - 3 * CM;
+        bends.push(bendy(new V(sx, board(3) - 3 * CM, out), new V(0, -1, 0), hangs, 1.5, 0.5 * leafHz(hangs), 0.07));
+        leaves.push({ geo: tint(new THREE.TubeGeometry(strand, 28, 0.22 * CM, 4), 0x5a8a2e), units: [hanging] });
         var count = Math.round(strand.getLength() / (3.6 * CM));
         for (var j = 1; j <= count; j++) {
             var t = j / count;
-            vineLeaf(strand.getPointAt(t), new V((rand() - 0.5) * 1.6, -0.9 + rand() * 0.5, 0.35 + rand() * 0.6), (4 + rand() * 3) * CM);
+            vineLeaf(strand.getPointAt(t), new V((rand() - 0.5) * 1.6, -0.9 + rand() * 0.5, 0.35 + rand() * 0.6), (4 + rand() * 3) * CM, hanging);
         }
     }
 
     group.add(
         fuse(matte, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })),
         fuse(gloss, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 })),
-        fuse(leaves, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide }))
+        group.userData.leaves = foliage(leaves, bends, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide }))
     );
     // (what shines is drawn unlit: strips and bulb)
     var shining = fuse(lit, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
@@ -3041,7 +3211,11 @@ function buildShelf() {
 
 // --------------------------------------------------------------------- plant
 
-/** Floor plant in the corner: a black pot and big pointed leaves, each on its own stalk. */
+/**
+ * Floor plant in the corner: a black pot and big pointed leaves, each on its own stalk.
+ * A stalk and its leaf bend together from the pot when touched (group.userData.leaves:
+ * see foliage()).
+ */
 function buildPlant() {
     var group = new THREE.Group();
     group.name = "plant";
@@ -3055,7 +3229,7 @@ function buildPlant() {
         tubAt(R0, R1, POT_H, 0, 0, 0, 0x161618, 36),
         tint(new THREE.CircleGeometry(R1 - 1 * CM, 36).rotateX(-Math.PI / 2).translate(0, POT_H + 0.6, 0), 0x2b1f16)
     ];
-    var leaves = [];
+    var leaves = [], bends = [];
     for (var i = 0; i < LEAVES; i++) {
         var a = i * 2.4 + rand() * 0.5;
         var outward = new V(Math.cos(a), 0, Math.sin(a));
@@ -3079,12 +3253,16 @@ function buildPlant() {
             lean *= 0.6;
         }
         var bend = from.clone().add(new V(0, stalk * 0.65, 0)).addScaledVector(outward, stalk * Math.sin(lean) * 0.15);
-        solid.push(tint(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(from, bend, end), 8, 0.42 * CM, 5), 0x2c5f2f));
-        leaves.push(tint(aim(leafGeometry(length, length * 0.4, 0.2 + rand() * 0.14, 0.22), end, dir, (rand() - 0.5) * 0.5), GREENS[i % GREENS.length]));
+        var tip = end.clone().addScaledVector(dir.clone().normalize(), length);
+        leaves.push(
+            { geo: tint(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(from, bend, end), 8, 0.42 * CM, 5), 0x2c5f2f), units: [bends.length] },
+            { geo: tint(aim(leafGeometry(length, length * 0.4, 0.2 + rand() * 0.14, 0.22), end, dir, (rand() - 0.5) * 0.5), GREENS[i % GREENS.length]), units: [bends.length] }
+        );
+        bends.push(bendy(from, tip.clone().sub(from), tip.distanceTo(from), 2, leafHz(tip.distanceTo(from)), 0.09));
     }
     group.add(
         fuse(solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 })),
-        fuse(leaves, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, side: THREE.DoubleSide }))
+        group.userData.leaves = foliage(leaves, bends, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, side: THREE.DoubleSide }))
     );
     group.position.set(PLANT_X, FLOOR_Y, PLANT_Z);
     return group;
@@ -3961,6 +4139,67 @@ var Monitor3D = {
         window.Guitar.pass(ms);
     },
 
+    /** The medal of the model follows Medal (index.js): it hangs as far aside as that says. */
+    syncMedal: function () {
+        Monitor3D.parts.medal.userData.hang.rotation.z = window.Medal.angle;
+        Monitor3D.requestRender(true);
+    },
+
+    /**
+     * Which way the medal would hang if its middle were where a ray meets the wall's
+     * side at depth z (rad, as Medal.angle), or null if the ray does not get there.
+     */
+    hangAt: function (ray, z) {
+        var t = Math.abs(ray.direction.z) > 1e-4 ? (z - ray.origin.z) / ray.direction.z : -1;
+        if (!(t > 0)) return null;
+        var peg = Monitor3D.parts.medal.getWorldPosition(new THREE.Vector3());
+        return Math.atan2(ray.origin.x + ray.direction.x * t - peg.x, peg.y - (ray.origin.y + ray.direction.y * t));
+    },
+
+    /** The medal swings for as long as the last frame took (Medal keeps where it is, and knocks). */
+    dangle: function (now) {
+        var ms = Monitor3D.dangledAt ? Math.min(now - Monitor3D.dangledAt, 100) : 0;
+        Monitor3D.dangledAt = now;
+        window.Medal.pass(ms);
+    },
+
+    /**
+     * The pointer went over what cast() met there, by (dx, dy) px of the page since
+     * its last move: if that is a leaf, it is pushed the way the pointer went (as the
+     * camera sees it), the harder the faster. Returns whether it was.
+     */
+    brush: function (hit, dx, dy) {
+        var sway = hit && hit.face && hit.object.userData.sway;
+        var far = Math.sqrt(dx * dx + dy * dy);
+        if (!sway || !far) return false;
+        var m = Monitor3D.camera.matrixWorld.elements;
+        var dir = new THREE.Vector3(m[0] * dx - m[4] * dy, m[1] * dx - m[5] * dy, m[2] * dx - m[6] * dy);
+        dir.transformDirection(new THREE.Matrix4().copy(hit.object.matrixWorld).invert());
+        if (!sway.push(hit.face.a, dir, Math.min(1, Math.max(LEAF_LEAST, far / LEAF_STROKE)))) return false;
+        Monitor3D.requestRender();
+        return true;
+    },
+
+    /** The leaves that were touched swing for as long as the last frame took, until they are still again. */
+    rustle: function (now) {
+        var ms = Monitor3D.rustledAt ? Math.min(now - Monitor3D.rustledAt, 100) : 0;
+        Monitor3D.rustledAt = now;
+        Monitor3D.foliage.forEach(function (mesh) {
+            var sway = mesh.userData.sway;
+            if (!sway.moving()) return;
+            sway.step(ms);
+            Monitor3D.requestRender(); // (their shadow stays as it is)
+        });
+    },
+
+    /** Every leaf back where it grew, at once. */
+    calm: function () {
+        Monitor3D.foliage.forEach(function (mesh) {
+            mesh.userData.sway.calm();
+        });
+        Monitor3D.requestRender();
+    },
+
     /** The record player of the model follows Turntable (index.js): arm, record, knob and light. */
     syncTurntable: function () {
         var T = window.Turntable, u = Monitor3D.parts.turntable.userData;
@@ -4122,6 +4361,8 @@ var Monitor3D = {
         parts.turntable = buildTurntable(Monitor3D.leds);
         window.Turntable.onChange = Monitor3D.syncTurntable;
         window.Guitar.onChange = Monitor3D.syncStrings;
+        window.Medal.onChange = Monitor3D.syncMedal;
+        Monitor3D.foliage = [parts.shelf.userData.leaves, parts.plant.userData.leaves];
         scene.add(Monitor3D.screenMesh);
         for (var name in parts) scene.add(parts[name]);
 
@@ -4249,6 +4490,9 @@ var Monitor3D = {
         // one with its button down, wherever on the guitar it was pressed (a strum). Where
         // the pointer is across the strings is kept from one move to the next: every string
         // between the two places was gone over
+        // The medal on the wall is held the same way as the arm: it turns around its peg
+        // by as much as the pointer goes around it, along the wall
+        var hung = null; // pointer id, how far off the wall it was taken, and its angle less the pointer's bearing from the peg
         var strum = null; // pointer id, and how far across the strings the pointer is (see cross() of the guitar), null off their length
         var across = function (ray) {
             var at = Monitor3D.parts.guitar.userData.cross(ray);
@@ -4265,6 +4509,12 @@ var Monitor3D = {
             }
         };
         var slide = function (e) {
+            if (hung && e.pointerId === hung.id) {
+                if (!e.buttons) return drop(e);
+                var bearing = Monitor3D.hangAt(Monitor3D.rayAt(e.clientX, e.clientY), hung.z);
+                if (bearing !== null) window.Medal.moveTo(hung.lead + bearing);
+                return;
+            }
             var held = grip && e.pointerId === grip.id ? grip : swing && e.pointerId === swing.id ? swing : null;
             if (!held && !(strum && e.pointerId === strum.id)) return;
             if (!e.buttons) return drop(e); // (let go where the page could not see it)
@@ -4287,6 +4537,11 @@ var Monitor3D = {
             if (strum && e.pointerId === strum.id) {
                 strum = null;
                 stage.classList.remove("is-strumming");
+            }
+            if (hung && e.pointerId === hung.id) {
+                hung = null;
+                stage.classList.remove("is-holding-medal");
+                window.Medal.release();
             }
         };
         /** A thing of the scene is taken with the pointer, which it then follows (also out of the window). */
@@ -4320,7 +4575,11 @@ var Monitor3D = {
                 swing = { id: e.pointerId, y: hit.point.y, lead: player().angle(window.Turntable.arm) - player().bearing(hit.point) };
                 take(e, "is-holding-arm");
                 window.Turntable.take();
-            } else if (Monitor3D.partOf(hit.object) === Monitor3D.parts.guitar && !grip && !swing && !strum) {
+            } else if (hit.object.userData.hangs && !grip && !swing && !strum && !hung) {
+                hung = { id: e.pointerId, z: hit.point.z, lead: window.Medal.angle - Monitor3D.hangAt(Monitor3D.raycaster.ray, hit.point.z) };
+                take(e, "is-holding-medal");
+                window.Medal.take();
+            } else if (Monitor3D.partOf(hit.object) === Monitor3D.parts.guitar && !grip && !swing && !strum && !hung) {
                 var string = Monitor3D.stringOf(hit);
                 // (on a string the pointer is as far across as that string is: it is not gone over again by leaving it)
                 strum = { id: e.pointerId, at: string === null ? across(Monitor3D.raycaster.ray) : string };
@@ -4328,8 +4587,12 @@ var Monitor3D = {
                 if (string !== null) window.Guitar.pluck(string);
             }
         }, true);
+        var last = null; // where the pointer was at its last move over the scene
         stage.addEventListener("pointermove", function (e) {
-            var hit = Monitor3D.interacting || grip || swing || strum ? null : Monitor3D.cast(e.clientX, e.clientY);
+            var hit = Monitor3D.interacting || grip || swing || strum || hung ? null : Monitor3D.cast(e.clientX, e.clientY);
+            // (a leaf gives way to the pointer that goes over it, whatever else it is doing there)
+            if (last && !e.buttons) Monitor3D.brush(hit, e.clientX - last.x, e.clientY - last.y);
+            last = { x: e.clientX, y: e.clientY };
             var code = hit ? hit.object.userData.code || null : null;
             var control = hit ? hit.object.userData.control : null;
             if (held[e.pointerId] && held[e.pointerId] !== code) lift(e); // slid off the key
@@ -4337,6 +4600,7 @@ var Monitor3D = {
             stage.classList.toggle("is-over-mouse", !!hit && hit.object.userData.mouse === true);
             stage.classList.toggle("is-over-knob", control === "knob");
             stage.classList.toggle("is-over-arm", control === "arm");
+            stage.classList.toggle("is-over-medal", !!hit && hit.object.userData.hangs === true);
             stage.classList.toggle("is-over-string", !!hit && Monitor3D.stringOf(hit) !== null);
         });
         window.addEventListener("pointermove", slide, true);
@@ -4487,6 +4751,9 @@ var Monitor3D = {
         window.Turntable.reset();
         // nor a guitar: no frame there brings a swinging string to rest
         window.Guitar.reset();
+        // nor a medal or plants, left swinging
+        window.Medal.reset();
+        Monitor3D.calm();
     },
 
     /** Turns 3D on or off to match the viewport, and keeps its size up to date. */
@@ -4573,7 +4840,7 @@ var Monitor3D = {
 
     loop: function () {
         cancelAnimationFrame(Monitor3D.raf);
-        Monitor3D.spunAt = Monitor3D.rangAt = 0;
+        Monitor3D.spunAt = Monitor3D.rangAt = Monitor3D.dangledAt = Monitor3D.rustledAt = 0;
         Monitor3D.waftedAt = -Infinity;
         var frame = function (now) {
             if (!Monitor3D.enabled) return;
@@ -4581,7 +4848,9 @@ var Monitor3D = {
             if (Monitor3D.tween) Monitor3D.stepTween(now);
             else Monitor3D.controls.update(); // drag inertia; fires "change" while it moves
             Monitor3D.spin(now); // (asks for a frame while the record turns)
-            Monitor3D.ring(now); // (and while a string of the guitar swings)
+            Monitor3D.ring(now); // (and while a string of the guitar swings,
+            Monitor3D.dangle(now); // the medal on the wall,
+            Monitor3D.rustle(now); // or a leaf that was touched)
             Monitor3D.waft(now); // (and so does the steam over the mug, while it is in sight)
             if (Monitor3D.needsRender) Monitor3D.render();
         };

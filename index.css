@@ -874,18 +874,23 @@ body.is-3d .stage3d.is-strumming * {
 }
 
 /* Over the 3D mouse, which is dragged about its pad (Monitor3D.mouseAt), or over the */
-/* record player's arm, which is dragged to the record, and while holding either     */
+/* record player's arm, which is dragged to the record, or over the medal on the     */
+/* wall, which is pulled aside (Monitor3D: `hangs`), and while holding any of them    */
 body.is-3d .stage3d.is-over-mouse,
 body.is-3d .stage3d.is-over-mouse *,
 body.is-3d .stage3d.is-over-arm,
-body.is-3d .stage3d.is-over-arm * {
+body.is-3d .stage3d.is-over-arm *,
+body.is-3d .stage3d.is-over-medal,
+body.is-3d .stage3d.is-over-medal * {
     cursor: move;
 }
 
 body.is-3d .stage3d.is-holding-mouse,
 body.is-3d .stage3d.is-holding-mouse *,
 body.is-3d .stage3d.is-holding-arm,
-body.is-3d .stage3d.is-holding-arm * {
+body.is-3d .stage3d.is-holding-arm *,
+body.is-3d .stage3d.is-holding-medal,
+body.is-3d .stage3d.is-holding-medal * {
     cursor: grabbing;
 }
 

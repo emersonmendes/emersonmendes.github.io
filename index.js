@@ -1851,6 +1851,151 @@ var Guitar = {
 };
 
 /**
+ * The jiu-jitsu medal that hangs from its peg on the wall of the 3D scene (see
+ * monitor3d.js). It can be taken and pulled aside, along the wall; let go, it
+ * swings like the pendulum it is, less and less, and at every pass through the
+ * middle it knocks on the wall: metal on plaster, the softer the slower it goes.
+ * It never comes off its peg. Nothing is drawn here: `onChange` tells whoever
+ * draws it. The knock is worked out here, sample by sample (`ring`): there is
+ * no file for it. It goes out through the page's audio context, which Speaker keeps.
+ */
+var Medal = {
+    /** From the peg to the medal's middle (m) and gravity (m/s²): what sets how fast it swings. */
+    LENGTH: 0.215,
+    GRAVITY: 9.81,
+    /** How far it can be pulled aside (rad from hanging straight). */
+    REACH: 1.2,
+    /** What it loses all the time, rubbing on the wall (1/s), and what is left of its speed after a knock. */
+    LOSS: 0.8,
+    BOUNCE: 0.88,
+    /** Hanging this near to straight, and this slow (rad; the speed as the swing it would make), it is still. */
+    STILL: 0.012,
+    /** The slowest pass through the middle that is still heard (rad/s), and the one that is as loud as a knock gets. */
+    FAINT: 0.3,
+    LOUD: 6,
+    VOLUME: 0.5,
+    /**
+     * What a knock is made of: the medal's own partials (Hz, how loud, how fast each
+     * dies away, 1/s: it is held against the wall, so none rings for long) and the
+     * thud of the wall; and how long the whole of it is (s).
+     */
+    RING: {
+        metal: [[2350, 1, 26], [3890, 0.75, 34], [5610, 0.55, 46], [7930, 0.4, 60], [10400, 0.22, 80]],
+        wall: [[170, 0.9, 70], [410, 0.35, 110]],
+        seconds: 0.3
+    },
+    /** The longest step its swing is worked out in (ms). */
+    STEP: 4,
+    /** Where it hangs (rad: 0 = straight down, more = to the right, seen from the room), how fast it goes (rad/s), whether it is in the hand. */
+    angle: 0,
+    speed: 0,
+    held: false,
+    /** How many times it has knocked on the wall, and how loud the last one was (0 to 1). */
+    knocks: 0,
+    loud: 0,
+    /** The knock, as an AudioBuffer: made when it is first heard. */
+    clink: null,
+    /** Called after anything of the above changed. */
+    onChange: null,
+
+    changed: function () {
+        if (Medal.onChange) Medal.onChange();
+    },
+
+    /** It is taken in the hand, where it hangs. (That is also what lets the page sound.) */
+    take: function () {
+        Medal.held = true;
+        Medal.speed = 0;
+        Speaker.open();
+        Medal.changed();
+    },
+
+    /** The hand takes it aside (rad), as far as its ribbon lets it go. */
+    moveTo: function (angle) {
+        if (!Medal.held) return;
+        Medal.angle = Math.min(Math.max(angle, -Medal.REACH), Medal.REACH);
+        Medal.changed();
+    },
+
+    /** It is let go, from where it is. */
+    release: function () {
+        if (!Medal.held) return;
+        Medal.held = false;
+        Medal.changed();
+    },
+
+    /** Whether it is swinging by itself. */
+    swinging: function () {
+        return !Medal.held && (Medal.angle !== 0 || Medal.speed !== 0);
+    },
+
+    /** Time goes by (ms): it swings, knocks on the wall as it passes the middle, and comes to rest there. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Medal.swinging()) return;
+        var pull = Medal.GRAVITY / Medal.LENGTH;
+        var steps = Math.ceil(ms / Medal.STEP), dt = ms / steps / 1000;
+        for (var i = 0; i < steps; i++) {
+            Medal.speed += (-pull * Math.sin(Medal.angle) - Medal.LOSS * Medal.speed) * dt;
+            var before = Medal.angle;
+            Medal.angle += Medal.speed * dt;
+            if (before * Medal.angle < 0 || (before !== 0 && Medal.angle === 0)) Medal.knock();
+            var swing = Medal.speed * Medal.speed / pull + Medal.angle * Medal.angle;
+            if (swing < Medal.STILL * Medal.STILL) {
+                Medal.angle = Medal.speed = 0;
+                break;
+            }
+        }
+        Medal.changed();
+    },
+
+    /** It passes the middle, where it touches the wall: heard if it is fast enough, and it loses some of its speed. */
+    knock: function () {
+        var speed = Math.abs(Medal.speed);
+        if (speed < Medal.FAINT) return;
+        Medal.knocks++;
+        Medal.loud = Math.min(1, speed / Medal.LOUD);
+        Medal.speed *= Medal.BOUNCE;
+        Medal.sound(Medal.loud, Medal.knocks % 2 ? 1 : 0.94); // (from one side it sounds a little lower than from the other)
+    },
+
+    /** Hanging straight and still, in nobody's hand. */
+    reset: function () {
+        Medal.angle = Medal.speed = Medal.knocks = Medal.loud = 0;
+        Medal.held = false;
+        Medal.changed();
+    },
+
+    /** A knock is heard (where there is Web Audio): how loud (0 to 1) and at what pitch (1 = its own). */
+    sound: function (loud, pitch) {
+        if (!Speaker.open()) return;
+        var ctx = Speaker.ctx;
+        if (!Medal.clink) Medal.clink = Speaker.buffer(ctx, Medal.ring(ctx.sampleRate));
+        var source = ctx.createBufferSource();
+        var gain = ctx.createGain();
+        source.buffer = Medal.clink;
+        source.playbackRate.value = pitch;
+        gain.gain.value = Medal.VOLUME * loud;
+        source.connect(gain);
+        gain.connect(Speaker.out);
+        source.start(0);
+    },
+
+    /** The knock, as samples from -1 to 1: the medal's partials and the wall's thud, all dying away fast. */
+    ring: function (rate) {
+        var R = Medal.RING, i;
+        var samples = new Float32Array(Math.round(R.seconds * rate));
+        R.metal.concat(R.wall).forEach(function (part) {
+            if (part[0] < 0.45 * rate) Guitar.partial(samples, rate, part[0], part[1], part[2]);
+        });
+        var peak = 0;
+        for (i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+        var tail = Math.round(0.1 * samples.length);
+        for (i = 0; i < samples.length; i++) samples[i] *= Math.min(1, (samples.length - 1 - i) / tail) / peak;
+        return samples;
+    }
+};
+
+/**
  * The PC's keyboard (the 3D scene draws it on the desk, see monitor3d.js): a
  * 101-key layout and the state of every key. It works both ways:
  * - a key of the model pressed with the mouse (`press` / `release`) sends the
