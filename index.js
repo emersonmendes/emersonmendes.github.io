@@ -1288,6 +1288,97 @@ var Mouse = {
 };
 
 /**
+ * The record player of the 3D scene (it stands on its own table by the left wall,
+ * see monitor3d.js): whether it is switched on, where its arm is, and how far the
+ * record has turned. The record turns while the player is on and the needle is
+ * over it; it takes a moment to get up to speed and to stop. It has nothing to do
+ * with the computer. Nothing is drawn here: `onChange` tells whoever draws it.
+ */
+var Turntable = {
+    isOn: false,
+    /**
+     * Where the arm is, from 0 to 1: 0 on its rest, EDGE with the needle over the
+     * first groove of the record, 1 over the last one, next to the label.
+     */
+    arm: 0,
+    EDGE: 0.5,
+    /** Whether the arm is in the hand: lifted, wherever it is. */
+    held: false,
+    RPM: 100 / 3,
+    /** How long the platter takes to get most of the way to its speed, or to a stop (ms). */
+    SPIN_UP: 600,
+    /** How far the record has turned (rad, clockwise seen from above) and how fast it turns now (rad/ms). */
+    angle: 0,
+    speed: 0,
+    /** Called after anything of it changed. */
+    onChange: null,
+
+    changed: function () {
+        if (Turntable.onChange) Turntable.onChange();
+    },
+
+    /** The needle is over the record of a player that is on: the platter is driven. */
+    playing: function () {
+        return Turntable.isOn && Turntable.arm >= Turntable.EDGE;
+    },
+
+    /** The record is turning: driven, or still coming to a stop. */
+    turning: function () {
+        return Turntable.playing() || Turntable.speed > 0;
+    },
+
+    toggle: function () {
+        Turntable.isOn = !Turntable.isOn;
+        Turntable.changed();
+    },
+
+    /** The arm is taken in the hand: it comes up from wherever it lies. */
+    take: function () {
+        Turntable.held = true;
+        Turntable.changed();
+    },
+
+    /** Swings the arm to a place of its travel (it does not go past its rest or the label). */
+    moveArm: function (share) {
+        Turntable.arm = Math.min(Math.max(share, 0), 1);
+        if (!Turntable.held) Turntable.settle();
+        Turntable.changed();
+    },
+
+    /** The arm is let go: down on the record if it is over it, otherwise back on its rest. */
+    release: function () {
+        Turntable.held = false;
+        Turntable.settle();
+        Turntable.changed();
+    },
+
+    /** An arm nobody holds lies on its rest or on the record, not in between. */
+    settle: function () {
+        if (Turntable.arm < Turntable.EDGE) Turntable.arm = 0;
+    },
+
+    /** Time goes by (ms): the platter turns, gaining or losing speed as it has to. */
+    turn: function (ms) {
+        if (!(ms > 0) || !Turntable.turning()) return;
+        var full = Turntable.playing() ? Turntable.RPM * 2 * Math.PI / 60000 : 0;
+        // the speed closes in on `full`, the faster the further from it
+        var left = Math.exp(-ms / Turntable.SPIN_UP);
+        var off = Turntable.speed - full;
+        Turntable.angle = (Turntable.angle + full * ms + off * Turntable.SPIN_UP * (1 - left)) % (2 * Math.PI);
+        Turntable.speed = full + off * left;
+        if (!full && Turntable.speed < 1e-5) Turntable.speed = 0; // (it does stop)
+        Turntable.changed();
+    },
+
+    /** Off, the arm on its rest, the record still. */
+    reset: function () {
+        Turntable.isOn = Turntable.held = false;
+        Turntable.arm = Turntable.angle = Turntable.speed = 0;
+        Turntable.changed();
+    }
+};
+
+/**
  * The PC's keyboard (the 3D scene draws it on the desk, see monitor3d.js): a
  * 101-key layout and the state of every key. It works both ways:
  * - a key of the model pressed with the mouse (`press` / `release`) sends the

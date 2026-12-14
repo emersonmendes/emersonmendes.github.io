@@ -164,6 +164,22 @@ var MEDAL_Y = FLOOR_Y + 170 * CM;       // the peg it hangs from
 var MEDAL_PANEL = { top: 0.6, y1: 0.7, pinch: 0.34, bottom: 0.62, y0: -0.74 };
 var PLANT_X = 4850;
 var PLANT_Z = ROOM_Z0 + 34 * CM;
+// Record player on its own table against the left wall, far enough from the back wall
+// to stand clear of the shelves, with the records kept under it. In centimetres, as
+// seen from in front of it (x to the right, z away from the wall)
+var TT_Z = ROOM_Z0 + 120 * CM;          // the table's middle, along the wall
+// the table: width, depth, height of its sides, thickness of its boards, and the tops
+// of the board the player stands on (deck) and of the one the records stand on (floor)
+var TT_TABLE = { w: 52, d: 43, h: 80, board: 2.2, deck: 57, floor: 18.5 };
+var TT_PLINTH = { w: 43, d: 32, h: 9, feet: 1 }; // the player's case
+var TT_RECORD_R = 15.1;                 // a 12" record
+var TT_LABEL = "record.jpg";            // the picture in the middle of it,
+var TT_LABEL_R = 5.2;                   // and how far that goes
+var TT_GROOVES = { first: 14.6, last: 6 }; // the needle plays between these radii
+var TT_SPINDLE = { x: -5.5, z: 0.3 };   // middle of the platter, from the middle of the case
+var TT_PIVOT = { x: 15.5, z: -11 };     // where the arm turns
+var TT_LID_OPEN = 1.43;                 // the dust cover stands open (rad)
+var TT_KNOB = { off: 0.9, on: -0.6 };   // where the knob's mark points (rad, from straight up)
 var COLOR_WALL = 0x3a3a41;
 
 var LANG_X = { en: 70, pt: 150, es: 230 };
@@ -187,11 +203,12 @@ var ZOOM_CLEAR = 240;    // closest the wheel brings it to what is under the poi
 // stays in this ball, which takes in the room's back half and all that stands in it:
 // the scene cannot get lost
 var ROAM_CENTRE = [(ROOM_X0 + ROOM_X1) / 2, FLOOR_Y + 105 * CM, ROOM_Z0 + 100 * CM];
-var ROAM_RADIUS = 5200;
+var ROAM_RADIUS = 5400;
 /** Double-click on a model → the view that zooms in on it (on a wall or the floor: the whole room). */
 var PART_VIEW = {
     monitor: "front", keyboard: "keyboard", mouse: "mouse", tower: "tower", frame: "frame",
-    shelf: "shelf", poster: "poster", medal: "medal", guitar: "guitar", plant: "plant", room: "room"
+    shelf: "shelf", poster: "poster", medal: "medal", guitar: "guitar", plant: "plant", turntable: "turntable",
+    room: "room"
 };
 /** The scenery's views: from which side (theta, phi) each item is looked at, and how much air around it. */
 var SCENERY_VIEW = {
@@ -2772,6 +2789,399 @@ function buildPlant() {
     return group;
 }
 
+// ----------------------------------------------------------------- turntable
+
+/** The playing side of a record: fine grooves from TT_GROOVES.first in to .last, and the smooth gaps between the tracks. */
+function recordGrooves() {
+    var S = 1024, c = S / 2, k = c / TT_RECORD_R; // (k: pixels to the centimetre)
+    var rand = seeded(33);
+    return canvasTexture(S, S, 1, function (ctx) {
+        var circle = function (r, width, style) {
+            ctx.strokeStyle = style;
+            ctx.lineWidth = width * k;
+            ctx.beginPath();
+            ctx.arc(c, c, r * k, 0, Math.PI * 2);
+            ctx.stroke();
+        };
+        ctx.fillStyle = "#0b0b0c";
+        ctx.fillRect(0, 0, S, S);
+        for (var r = TT_GROOVES.last; r < TT_GROOVES.first; r += 0.06) {
+            circle(r, 0.03, "rgba(255, 255, 255, " + (0.03 + rand() * 0.09).toFixed(3) + ")");
+        }
+        [13.1, 11.5, 10, 8.6, 7.3].forEach(function (gap) {
+            circle(gap, 0.16, "#070708");
+        });
+        circle(TT_GROOVES.last - 0.35, 0.04, "rgba(255, 255, 255, 0.14)"); // the run-out groove
+    });
+}
+
+/**
+ * The shine of a record under a lamp: two wedges of light across its grooves, which
+ * stay where they are while it turns. Null where the browser cannot paint them.
+ */
+function recordShine() {
+    var S = 256, c = S / 2;
+    if (!document.createElement("canvas").getContext("2d").createConicGradient) return null;
+    return canvasTexture(S, S, 1, function (ctx) {
+        var wedges = ctx.createConicGradient(0.35, c, c);
+        [0, 0.5].forEach(function (at) {
+            wedges.addColorStop(at, "rgba(255, 240, 220, 0)");
+            wedges.addColorStop(at + 0.07, "rgba(255, 240, 220, 0.3)");
+            wedges.addColorStop(at + 0.14, "rgba(255, 240, 220, 0)");
+        });
+        wedges.addColorStop(1, "rgba(255, 240, 220, 0)");
+        ctx.fillStyle = wedges;
+        ctx.fillRect(0, 0, S, S);
+        // on the grooves only: not on the label, and fading out at the rim
+        var grooves = ctx.createRadialGradient(c, c, 0, c, c, c);
+        grooves.addColorStop(0, "rgba(0, 0, 0, 0)");
+        grooves.addColorStop((TT_LABEL_R + 0.2) / TT_RECORD_R, "rgba(0, 0, 0, 0)");
+        grooves.addColorStop((TT_LABEL_R + 1) / TT_RECORD_R, "rgba(0, 0, 0, 1)");
+        grooves.addColorStop(0.96, "rgba(0, 0, 0, 1)");
+        grooves.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.globalCompositeOperation = "destination-in";
+        ctx.fillStyle = grooves;
+        ctx.fillRect(0, 0, S, S);
+    });
+}
+
+/** The cloth over the player's loudspeaker: a grey weave. */
+function speakerCloth(w, h) {
+    return canvasTexture(w, h, 24, function (ctx) {
+        var PITCH = 0.2;
+        ctx.fillStyle = "#96958f";
+        ctx.fillRect(0, 0, w, h);
+        for (var x = 0; x < w; x += PITCH) {
+            for (var y = 0; y < h; y += PITCH) {
+                ctx.fillStyle = "rgba(38, 38, 36, 0.6)";
+                ctx.fillRect(x, y, PITCH * 0.45, PITCH * 0.45);
+                ctx.fillStyle = "rgba(255, 255, 250, 0.16)";
+                ctx.fillRect(x + PITCH * 0.5, y + PITCH * 0.5, PITCH * 0.4, PITCH * 0.4);
+            }
+        }
+    });
+}
+
+/**
+ * Record player on its table, with the records under it. The table: oak, on four
+ * legs, its sides rising past the player. The player: a wooden case with the
+ * loudspeaker's cloth and the knob that switches it on in its front, a black plate
+ * with the platter and the arm on top, and a clear dust cover standing open behind.
+ * On the platter a record with TT_LABEL in the middle. Both the knob and the arm
+ * work (meshes with userData.control = "knob" / "arm"; Turntable in index.js keeps
+ * the state, and `userData.pose` puts the arm where it says).
+ *
+ * Built in centimetres (the group is scaled) as seen from in front of it: origin on
+ * the floor under the middle of its back, x to the right, y up, z away from the
+ * wall. The group is then turned to stand against the left wall.
+ */
+function buildTurntable(leds) {
+    var group = new THREE.Group();
+    group.name = "turntable";
+    var V = THREE.Vector3;
+    var rand = seeded(17);
+    var T = TT_TABLE, P = TT_PLINTH;
+    var OAK = 0xc0823c, VENEER = 0xd6b181, BLACK = 0x141416, DARK = 0x1c1c1f, STEEL = 0xb9bbbd;
+    var shadowed = function (mesh) {
+        mesh.castShadow = mesh.receiveShadow = true;
+        return mesh;
+    };
+    /** Oak, each board a little lighter or darker than the next. */
+    var oak = function () {
+        return new THREE.Color(OAK).multiplyScalar(0.93 + rand() * 0.14);
+    };
+
+    // table: legs, the two sides (their top front corner rounded), the boards between
+    // them and a back behind the player
+    var LEG = 16, CORNER = 5;
+    var inner = T.w - 2 * T.board;
+    var wood = [];
+    [-1, 1].forEach(function (side) {
+        [4.2, T.d - 4.2].forEach(function (z) {
+            wood.push(boxAt(4, LEG, 4, side * (T.w / 2 - 4.4), LEG / 2, z, oak()));
+        });
+        var panel = new THREE.Shape(); // drawn in z and y, then stood up along the side
+        panel.moveTo(0, LEG);
+        panel.lineTo(T.d, LEG);
+        panel.lineTo(T.d, T.h - CORNER);
+        panel.absarc(T.d - CORNER, T.h - CORNER, CORNER, 0, Math.PI / 2, false);
+        panel.lineTo(0, T.h);
+        panel.closePath();
+        wood.push(tint(new THREE.ExtrudeGeometry(panel, { depth: T.board, bevelEnabled: false, curveSegments: 10 })
+            .rotateY(-Math.PI / 2).translate(side * (T.w - T.board) / 2 + T.board / 2, 0, 0), oak()));
+    });
+    wood.push(
+        boxAt(inner, T.board, T.d - 0.6, 0, T.floor - T.board / 2, T.d / 2 - 0.3, oak()),
+        boxAt(inner, T.board, T.d - 0.6, 0, T.deck - T.board / 2, T.d / 2 - 0.3, oak()),
+        boxAt(inner, T.h - T.deck - 1.5, T.board, 0, (T.h - 1.5 + T.deck) / 2, T.board / 2, oak())
+    );
+
+    // records: sleeves standing on the lower board, their spines to the front; the
+    // last few lean on the rest, each one on the corner of the one before
+    var SLEEVE = 31.5;
+    var COVERS = [0xe7dfca, 0xd6ccb2, 0x1d1c1c, 0xefe9dc, 0x2b2826, 0xc7bb9c, 0xb2432b, 0xe3dccb, 0x38342f, 0xd8a31f,
+        0x2a5c8c, 0x8b8f6b, 0x6a3a29, 0xf1ede2];
+    var paper = [];
+    var sleeve = function (x, thick, lean, color) {
+        var front = T.d - 2.2 - rand() * 1.3;
+        paper.push(tint(new THREE.BoxGeometry(thick, SLEEVE, SLEEVE).translate(thick / 2, SLEEVE / 2, 0).rotateZ(lean)
+            .translate(x, T.floor, front - SLEEVE / 2), color));
+    };
+    var x = -inner / 2 + 0.25;
+    while (x < -inner / 2 + 21) {
+        var thick = 0.32 + rand() * 0.3;
+        sleeve(x, thick, 0, COVERS[Math.floor(rand() * COVERS.length)]);
+        x += thick + 0.04;
+    }
+    var corner = { x: x, y: SLEEVE }; // what the next one leans on
+    [[0.05, 0xe3dccb], [0.1, 0xb2432b], [0.16, 0xd8a31f], [0.22, 0xefe9dc], [0.28, 0x2a5c8c]].forEach(function (s) {
+        var lean = s[0], thick = 0.4;
+        var foot = corner.x + corner.y * Math.tan(lean) + 0.03;
+        sleeve(foot, thick, lean, s[1]);
+        corner = { x: foot + thick * Math.cos(lean) - SLEEVE * Math.sin(lean), y: thick * Math.sin(lean) + SLEEVE * Math.cos(lean) };
+    });
+
+    // player: everything of it is in `deck`, whose origin is on the board, under the middle of the case
+    var deck = new THREE.Group();
+    deck.position.set(0, T.deck, T.d - 2.5 - P.d / 2);
+    var top = P.feet + P.h;            // the top of the case
+    var PLATE = 0.3;                   // the black plate on it
+    var y0 = top + PLATE;              // and what stands on that
+    var solid = [];
+    [-1, 1].forEach(function (sx) {
+        [-1, 1].forEach(function (sz) {
+            solid.push(tubAt(1.5, 1.5, P.feet, sx * (P.w / 2 - 3.5), 0, sz * (P.d / 2 - 3.5), BLACK, 16));
+        });
+        // the dust cover's hinges
+        solid.push(boxAt(2.6, 1.1, 1.2, sx * 13, top + 0.55, -P.d / 2 + 0.6, BLACK));
+    });
+    var BEVEL = 0.3;
+    var box = shadowed(new THREE.Mesh(new THREE.ExtrudeGeometry(
+        roundedRect(new THREE.Shape(), -P.w / 2 + BEVEL, -P.d / 2 + BEVEL, P.w / 2 - BEVEL, P.d / 2 - BEVEL, 2.6),
+        { depth: P.h - 2 * BEVEL, bevelEnabled: true, bevelThickness: BEVEL, bevelSize: BEVEL, bevelSegments: 3, curveSegments: 8 }
+    ), new THREE.MeshStandardMaterial({ color: VENEER, roughness: 0.5 })));
+    box.rotation.x = -Math.PI / 2;
+    box.position.y = P.feet + BEVEL;
+    solid.push(tint(new THREE.ExtrudeGeometry(
+        roundedRect(new THREE.Shape(), -P.w / 2 + 1.3, -P.d / 2 + 1.3, P.w / 2 - 1.3, P.d / 2 - 1.3, 1.6),
+        { depth: PLATE, bevelEnabled: false, curveSegments: 6 }
+    ).rotateX(-Math.PI / 2).translate(0, top, 0), BLACK));
+
+    // front: the loudspeaker's cloth, and right of it the knob over its light
+    var CLOTH = { w: 29, h: 5.6 };
+    var cloth = shadowed(new THREE.Mesh(
+        new THREE.BoxGeometry(CLOTH.w, CLOTH.h, 0.3),
+        new THREE.MeshStandardMaterial({ map: speakerCloth(CLOTH.w, CLOTH.h), roughness: 0.95 })
+    ));
+    cloth.position.set(-P.w / 2 + 2.2 + CLOTH.w / 2, P.feet + P.h / 2, P.d / 2 + 0.05);
+    var knob = shadowed(fuse([
+        tint(new THREE.CylinderGeometry(2, 2, 0.3, 32).rotateX(Math.PI / 2).translate(0, 0, 0.15), STEEL),
+        tint(new THREE.CylinderGeometry(1.6, 1.75, 1.5, 32).rotateX(Math.PI / 2).translate(0, 0, 0.9), DARK),
+        boxAt(0.24, 0.95, 0.08, 0, 0.95, 1.67, 0xf2f2ee) // its mark
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.2 })));
+    knob.position.set(P.w / 2 - 5, P.feet + P.h * 0.56, P.d / 2);
+    knob.rotation.z = TT_KNOB.off;
+    knob.userData.control = "knob";
+    // (a LED like buildLed()'s, in this group's centimetres)
+    var led = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.22, 0.22, 0.12, 16).rotateX(Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: LED_OFF, toneMapped: false })
+    );
+    led.position.set(knob.position.x, knob.position.y - 3.1, P.d / 2 + 0.06);
+    var halo = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.2, 2.2),
+        new THREE.MeshBasicMaterial({ map: haloMap(), transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
+    );
+    halo.position.copy(led.position).setZ(led.position.z + 0.1);
+    halo.raycast = function () {};
+    led.userData.halo = halo;
+    leds.turntable = led;
+
+    // platter, record and label: what turns
+    var PLATTER_H = 1.3, VINYL = 0.18;
+    var platter = new THREE.Group();
+    platter.position.set(TT_SPINDLE.x, y0, TT_SPINDLE.z);
+    var disc = shadowed(new THREE.Mesh(
+        new THREE.CylinderGeometry(TT_RECORD_R - 0.4, TT_RECORD_R - 0.4, PLATTER_H, 64),
+        new THREE.MeshStandardMaterial({ color: 0x2a2a2d, roughness: 0.4, metalness: 0.6 })
+    ));
+    disc.position.y = PLATTER_H / 2;
+    var vinyl = new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.3 });
+    var record = shadowed(new THREE.Mesh(
+        new THREE.CylinderGeometry(TT_RECORD_R, TT_RECORD_R, VINYL, 96),
+        // (its edge, the side that plays, the other side)
+        [vinyl, new THREE.MeshStandardMaterial({ map: recordGrooves(), roughness: 0.3 }), vinyl]
+    ));
+    record.position.y = PLATTER_H + VINYL / 2;
+    var labelMaterial = new THREE.MeshStandardMaterial({ color: 0x8a6a3a, roughness: 0.6 }); // until the picture arrives
+    var label = new THREE.Mesh(new THREE.CircleGeometry(TT_LABEL_R, 64), labelMaterial);
+    label.rotation.x = -Math.PI / 2;
+    label.position.y = PLATTER_H + VINYL + 0.012;
+    label.receiveShadow = true;
+    var spindle = shadowed(new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.36, 1.1, 16),
+        new THREE.MeshStandardMaterial({ color: STEEL, roughness: 0.25, metalness: 0.9 })
+    ));
+    spindle.position.y = PLATTER_H + VINYL + 0.5;
+    platter.add(disc, record, label, spindle);
+    var shine = recordShine();
+    if (shine) {
+        var light = lightDecal(TT_RECORD_R * 2, TT_RECORD_R * 2, shine);
+        light.rotation.x = -Math.PI / 2;
+        light.position.set(TT_SPINDLE.x, y0 + PLATTER_H + VINYL + 0.03, TT_SPINDLE.z);
+        deck.add(light);
+    }
+    new THREE.TextureLoader().load(TT_LABEL, function (tex) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        labelMaterial.map = tex;
+        labelMaterial.color.setHex(0xffffff);
+        labelMaterial.needsUpdate = true;
+        group.userData.loaded = true;
+        Monitor3D.requestRender();
+    });
+
+    // arm: it turns around its pivot (`swing`) and tips there (`tip`): up in the hand
+    // and on its rest, down with the needle on the record. Built pointing to the
+    // front, which is where it rests
+    var PIVOT_H = 3;                   // the pivot's height over the plate
+    var HEAD = { z: 17.3, turn: 0.22 }; // where the headshell begins, and how far it is angled towards the spindle
+    var REST_Z = 12;                   // how far from the pivot the rest holds the arm
+    // the tip of the needle, from the pivot
+    var NEEDLE = new V(0, -1.5, 2.6).applyAxisAngle(UP, -HEAD.turn).add(new V(0, -0.05, HEAD.z));
+    // its height over the plate: on the record, on the rest, in the hand
+    var LEVEL = { play: PLATTER_H + VINYL, rest: PLATTER_H + VINYL + 0.9, held: PLATTER_H + VINYL + 1.6 };
+    /** How far the arm tips to have the needle at a height. */
+    var pitchFor = function (h) {
+        return Math.acos((h - PIVOT_H) / Math.hypot(NEEDLE.y, NEEDLE.z)) - Math.atan2(NEEDLE.z, NEEDLE.y);
+    };
+    /** How far the needle is from the spindle with the arm swung in by an angle. */
+    var reachAt = function (a) {
+        return Math.hypot(
+            TT_PIVOT.x + NEEDLE.x * Math.cos(a) - NEEDLE.z * Math.sin(a) - TT_SPINDLE.x,
+            TT_PIVOT.z + NEEDLE.x * Math.sin(a) + NEEDLE.z * Math.cos(a) - TT_SPINDLE.z
+        );
+    };
+    /** The angle that brings the needle to a radius of the record (the further in, the nearer). */
+    var angleFor = function (r) {
+        var lo = 0, hi = 1;
+        for (var i = 0; i < 40; i++) {
+            var mid = (lo + hi) / 2;
+            if (reachAt(mid) > r) lo = mid;
+            else hi = mid;
+        }
+        return lo;
+    };
+    // Turntable's shares of the arm's travel as angles: from the rest (0) to the first
+    // groove (EDGE), and from there to the last one (1)
+    var EDGE = window.Turntable.EDGE;
+    var first = angleFor(TT_GROOVES.first), last = angleFor(TT_GROOVES.last);
+    var angleOf = function (share) {
+        return share < EDGE ? share / EDGE * first : first + (share - EDGE) / (1 - EDGE) * (last - first);
+    };
+    var shareOf = function (angle) {
+        return angle < first ? angle / first * EDGE : EDGE + (angle - first) / (last - first) * (1 - EDGE);
+    };
+
+    var swing = new THREE.Group();
+    swing.position.set(TT_PIVOT.x, y0, TT_PIVOT.z);
+    var tip = new THREE.Group();
+    tip.position.y = PIVOT_H;
+    /** A piece of the arm's tube, between two distances from the pivot. */
+    var along = function (r, z0, z1, color, segments) {
+        return tint(new THREE.CylinderGeometry(r, r, z1 - z0, segments || 14).rotateX(Math.PI / 2).translate(0, 0, (z0 + z1) / 2), color);
+    };
+    /** A piece of the headshell, built at the end of a straight arm. */
+    var onHead = function (geo, color) {
+        return tint(geo.rotateY(-HEAD.turn).translate(0, -0.05, HEAD.z), color);
+    };
+    var arm = shadowed(fuse([
+        along(0.3, -4.4, HEAD.z + 0.3, STEEL),
+        along(1.3, -4.6, -2.2, DARK, 24), // counterweight
+        along(1.36, -3.5, -3.3, STEEL, 24),
+        tint(new THREE.CylinderGeometry(1.15, 1.15, 1.5, 24), DARK), // the bearing
+        onHead(new THREE.BoxGeometry(1.8, 0.22, 3.5).translate(0, 0, 1.65), 0x18181a),
+        onHead(new THREE.BoxGeometry(1.25, 0.95, 1.7).translate(0, -0.58, 2.2), 0xb3332a), // cartridge
+        onHead(new THREE.CylinderGeometry(0.1, 0.02, 0.45, 8).translate(0, -1.28, 2.6), 0xe8e8e8), // needle
+        onHead(rodAt(new V(0.9, 0, 2.7), new V(2.5, 0.55, 3), 0.12, STEEL), STEEL) // finger lift
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.25 })));
+    arm.userData.control = "arm";
+    var needle = new THREE.Object3D();
+    needle.position.copy(NEEDLE);
+    tip.add(arm, needle);
+    swing.add(tip);
+    // what the arm stands on: its base, the post it rests on (a fork holds the tube),
+    // the lever that would lower it, and an adapter for singles
+    var restY = y0 + PIVOT_H - REST_Z * Math.sin(pitchFor(LEVEL.rest)) - 0.32;
+    solid.push(
+        tubAt(2.3, 2.3, 0.4, TT_PIVOT.x, y0, TT_PIVOT.z, BLACK, 28),
+        tubAt(0.9, 0.9, PIVOT_H - 0.6, TT_PIVOT.x, y0, TT_PIVOT.z, 0x232326, 16),
+        tubAt(0.45, 0.45, restY - 0.3 - y0, TT_PIVOT.x, y0, TT_PIVOT.z + REST_Z, BLACK, 12),
+        boxAt(1.6, 0.3, 0.8, TT_PIVOT.x, restY - 0.15, TT_PIVOT.z + REST_Z, BLACK),
+        boxAt(0.26, 0.9, 0.8, TT_PIVOT.x - 0.67, restY + 0.45, TT_PIVOT.z + REST_Z, BLACK),
+        boxAt(0.26, 0.9, 0.8, TT_PIVOT.x + 0.67, restY + 0.45, TT_PIVOT.z + REST_Z, BLACK),
+        tubAt(0.7, 0.7, 0.5, TT_PIVOT.x + 3.4, y0, TT_PIVOT.z + 1, BLACK, 16),
+        rodAt(new V(TT_PIVOT.x + 3.4, y0 + 0.4, TT_PIVOT.z + 1), new V(TT_PIVOT.x + 3.4, y0 + 1.5, TT_PIVOT.z + 3.2), 0.2, STEEL),
+        tubAt(1.5, 1.5, 0.45, 17.3, y0, 12.5, 0x8d8f92, 28)
+    );
+
+    // dust cover: clear acrylic, standing open on its hinges. Built shut, from the hinges
+    var COVER = { w: P.w - 0.6, d: P.d - 1.2, h: 5.2, wall: 0.3 };
+    var CLEAR = 0xe9f1f5;
+    var lid = fuse([
+        boxAt(COVER.w, COVER.wall, COVER.d, 0, COVER.h - COVER.wall / 2, COVER.d / 2, CLEAR),
+        boxAt(COVER.w, COVER.h, COVER.wall, 0, COVER.h / 2, COVER.d - COVER.wall / 2, CLEAR),
+        boxAt(COVER.w, COVER.h, COVER.wall, 0, COVER.h / 2, COVER.wall / 2, CLEAR),
+        boxAt(COVER.wall, COVER.h, COVER.d, -(COVER.w - COVER.wall) / 2, COVER.h / 2, COVER.d / 2, CLEAR),
+        boxAt(COVER.wall, COVER.h, COVER.d, (COVER.w - COVER.wall) / 2, COVER.h / 2, COVER.d / 2, CLEAR)
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.06, transparent: true, opacity: 0.2, depthWrite: false }));
+    lid.castShadow = lid.receiveShadow = false;
+    lid.position.set(0, top + 0.5, -P.d / 2 + 0.9);
+    lid.rotation.x = -TT_LID_OPEN;
+
+    deck.add(
+        box, cloth, knob, led, halo, platter, swing, lid,
+        fuse(solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.2 }))
+    );
+    var table = fuse(wood, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }));
+    var sleeves = fuse(paper, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+    group.add(table, sleeves, deck);
+
+    group.userData.table = table;
+    group.userData.sleeves = sleeves;
+    group.userData.deck = deck;
+    group.userData.platter = platter;
+    group.userData.record = record;
+    group.userData.label = label;
+    group.userData.arm = arm;
+    group.userData.needle = needle;
+    group.userData.knob = knob;
+    group.userData.lid = lid;
+    /** Puts the arm at a share of its travel (see Turntable), lifted or lying; tells whether that moved it. */
+    group.userData.pose = function (share, held) {
+        var yaw = -angleOf(share);
+        var pitch = pitchFor(held || (share > 0 && share < EDGE) ? LEVEL.held : share >= EDGE ? LEVEL.play : LEVEL.rest);
+        var moved = swing.rotation.y !== yaw || tip.rotation.x !== pitch;
+        swing.rotation.y = yaw;
+        tip.rotation.x = pitch;
+        return moved;
+    };
+    /** The share of the arm's travel that an angle is (not kept within 0 and 1). */
+    group.userData.share = shareOf;
+    group.userData.angle = angleOf;
+    /** Which way a point of the scene lies from the arm's pivot: an angle like the arm's own. */
+    group.userData.bearing = function (point) {
+        var p = deck.worldToLocal(point.clone());
+        return Math.atan2(TT_PIVOT.x - p.x, p.z - TT_PIVOT.z);
+    };
+    group.userData.pose(0, false);
+
+    group.scale.setScalar(CM);
+    group.rotation.y = Math.PI / 2;
+    group.position.set(ROOM_X0 + SKIRTING.d, FLOOR_Y, TT_Z);
+    return group;
+}
+
 // ---------------------------------------------------------------------- api
 
 var Monitor3D = {
@@ -2785,7 +3195,8 @@ var Monitor3D = {
      * "front" (the monitor alone, centred and straight: how the page starts), "free" (the
      * three-quarter view of the whole desk), "room" (the room, from its far end), one of
      * the other items up close ("keyboard", "tower", "frame", and of the scenery "shelf",
-     * "poster", "medal", "guitar", "plant"), or "custom" once the user moved the camera.
+     * "poster", "medal", "guitar", "plant", "turntable"), or "custom" once the user moved
+     * the camera.
      */
     view: "front",
     MOVE_MS: 800,
@@ -2801,7 +3212,8 @@ var Monitor3D = {
     keys: {},
     /**
      * The models, by name: monitor, tower, desk, frame (the picture frame), keyboard,
-     * mouse (with its pad), and the scenery around them: room (floor, walls, window), shelf, poster, medal, guitar, plant.
+     * mouse (with its pad), and the scenery around them: room (floor, walls, window), shelf, poster, medal, guitar, plant,
+     * turntable (the record player, its table and the records under it).
      */
     parts: {},
     /**
@@ -2921,6 +3333,19 @@ var Monitor3D = {
                 phi: 1.47,
                 radius: Math.min(Monitor3D.fitDistance((ROOM_X1 - ROOM_X0) * 1.08, 250 * CM) - (target.z - ROOM_Z0), MAX_DISTANCE),
                 min: MIN_DISTANCE
+            };
+        }
+        if (view === "turntable") {
+            // the player, from the room and from above: the record, the arm and, on its
+            // front, the knob; the open dust cover behind them
+            var player = parts.turntable.userData.deck;
+            target = player.localToWorld(new THREE.Vector3(0, TT_PLINTH.feet + TT_PLINTH.h + 8, 0));
+            return {
+                target: target,
+                theta: Math.PI / 2 - 0.22,
+                phi: 0.98,
+                radius: Monitor3D.fitDistance(72 * CM, 66 * CM),
+                min: Monitor3D.reach(player, target) + CLEAR
             };
         }
         if (SCENERY_VIEW[view]) {
@@ -3143,6 +3568,34 @@ var Monitor3D = {
     },
 
     /**
+     * What of the record player's controls is drawn at a point of the page: { control,
+     * point } with "knob" (it switches the player on and off) or "arm" (it is dragged
+     * to the record and back) and the point of it there, or null: also where something
+     * else stands in front of it.
+     */
+    turntableAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return hit && hit.object.userData.control ? { control: hit.object.userData.control, point: hit.point } : null;
+    },
+
+    /** The record player of the model follows Turntable (index.js): arm, record, knob and light. */
+    syncTurntable: function () {
+        var T = window.Turntable, u = Monitor3D.parts.turntable.userData;
+        var moved = u.pose(T.arm, T.held); // (the arm casts a shadow; the turning record's stays as it is)
+        u.platter.rotation.y = -T.angle;
+        u.knob.rotation.z = T.isOn ? TT_KNOB.on : TT_KNOB.off;
+        Monitor3D.setLed(Monitor3D.leds.turntable, T.isOn ? LED_GREEN : null);
+        Monitor3D.requestRender(moved);
+    },
+
+    /** The record turns for as long as the last frame took (Turntable keeps how far, and how fast). */
+    spin: function (now) {
+        var ms = Monitor3D.spunAt ? now - Monitor3D.spunAt : 0;
+        Monitor3D.spunAt = now;
+        window.Turntable.turn(ms);
+    },
+
+    /**
      * Takes the mouse to a place of the desk (x, z of its centre), as far as its pad
      * lets it go: Mouse (index.js) keeps where it is, and moves the arrow on the screen.
      */
@@ -3206,11 +3659,12 @@ var Monitor3D = {
         key.castShadow = true;
         key.shadow.mapSize.set(4096, 4096);
         // Its shadows have to reach whatever stands on the desk, against the back wall
-        // or on the floor before it, from one side wall to the other: the shadow
-        // camera's box is fitted around that part of the room, as the light sees it
+        // or on the floor before it, from one side wall to the other, and the record
+        // player by the left wall: the shadow camera's box is fitted around that part
+        // of the room, as the light sees it
         var lit = new THREE.Box3(
             new THREE.Vector3(ROOM_X0, FLOOR_Y, ROOM_Z0),
-            new THREE.Vector3(ROOM_X1, FLOOR_Y + 200 * CM, DESK_Z1 + 20 * CM)
+            new THREE.Vector3(ROOM_X1, FLOOR_Y + 200 * CM, Math.max(DESK_Z1 + 20 * CM, TT_Z + (TT_TABLE.w / 2 + 12) * CM))
         );
         var back = key.position.clone().sub(key.target.position).normalize();
         var side = new THREE.Vector3().crossVectors(UP, back).normalize();
@@ -3258,6 +3712,8 @@ var Monitor3D = {
         parts.medal = buildMedal();
         parts.guitar = buildGuitar();
         parts.plant = buildPlant();
+        parts.turntable = buildTurntable(Monitor3D.leds);
+        window.Turntable.onChange = Monitor3D.syncTurntable;
         scene.add(Monitor3D.screenMesh);
         for (var name in parts) scene.add(parts[name]);
 
@@ -3368,18 +3824,48 @@ var Monitor3D = {
         // pointer, over the desk: the spot it was taken by stays under the pointer, as
         // far as the pad lets the mouse go
         var grip = null; // pointer id, the height of that spot and where the mouse's centre is from it
-        var slide = function (e) {
-            if (!grip || e.pointerId !== grip.id) return;
-            if (!e.buttons) return drop(e); // (let go where the page could not see it)
+        // The record player's arm is held the same way, and swings around its pivot by
+        // as much as the pointer goes around it, at the height it was taken at
+        var swing = null; // pointer id, that height, and the arm's angle less the pointer's bearing from the pivot
+        var player = function () {
+            return Monitor3D.parts.turntable.userData;
+        };
+        /** Where the pointer's ray meets the level at a height, or null: over the horizon no place of it is pointed at. */
+        var onLevel = function (e, y) {
             var ray = Monitor3D.rayAt(e.clientX, e.clientY);
-            var t = Math.abs(ray.direction.y) > 1e-4 ? (grip.y - ray.origin.y) / ray.direction.y : -1;
-            if (t <= 0) return; // the pointer is over the horizon: no place of the desk there
-            Monitor3D.moveMouse(ray.origin.x + t * ray.direction.x + grip.dx, ray.origin.z + t * ray.direction.z + grip.dz);
+            var t = Math.abs(ray.direction.y) > 1e-4 ? (y - ray.origin.y) / ray.direction.y : -1;
+            return t > 0 ? ray.at(t, new THREE.Vector3()) : null;
+        };
+        var slide = function (e) {
+            var held = grip && e.pointerId === grip.id ? grip : swing && e.pointerId === swing.id ? swing : null;
+            if (!held) return;
+            if (!e.buttons) return drop(e); // (let go where the page could not see it)
+            var at = onLevel(e, held.y);
+            if (!at) return;
+            if (held === grip) Monitor3D.moveMouse(at.x + grip.dx, at.z + grip.dz);
+            else window.Turntable.moveArm(player().share(swing.lead + player().bearing(at)));
         };
         var drop = function (e) {
-            if (!grip || e.pointerId !== grip.id) return;
-            grip = null;
-            stage.classList.remove("is-holding-mouse");
+            if (grip && e.pointerId === grip.id) {
+                grip = null;
+                stage.classList.remove("is-holding-mouse");
+            }
+            if (swing && e.pointerId === swing.id) {
+                swing = null;
+                stage.classList.remove("is-holding-arm");
+                window.Turntable.release();
+            }
+        };
+        /** A thing of the scene is taken with the pointer, which it then follows (also out of the window). */
+        var take = function (e, cls) {
+            e.stopPropagation();
+            e.preventDefault();
+            stage.classList.add(cls);
+            try {
+                stage.setPointerCapture(e.pointerId);
+            } catch (err) {} // (not a pointer the browser knows: a scripted one)
+            var hint = document.getElementById("view-hint");
+            if (hint) hint.classList.add("is-hidden");
         };
         stage.addEventListener("pointerdown", function (e) {
             var hit = e.button === 0 && Monitor3D.enabled ? Monitor3D.cast(e.clientX, e.clientY) : null;
@@ -3389,25 +3875,29 @@ var Monitor3D = {
                 e.stopPropagation();
                 e.preventDefault(); // no text selection, and the focus stays where it is
                 if (window.Keyboard.press(code)) held[e.pointerId] = code;
-            } else if (hit.object.userData.mouse && !grip) {
-                e.stopPropagation();
-                e.preventDefault();
+            } else if (hit.object.userData.mouse && !grip && !swing) {
                 var centre = Monitor3D.parts.mouse.userData.body.getWorldPosition(new THREE.Vector3());
                 grip = { id: e.pointerId, y: hit.point.y, dx: centre.x - hit.point.x, dz: centre.z - hit.point.z };
-                stage.classList.add("is-holding-mouse");
-                try {
-                    stage.setPointerCapture(e.pointerId); // it keeps following a pointer that leaves the window
-                } catch (err) {} // (not a pointer the browser knows: a scripted one)
-                var hint = document.getElementById("view-hint");
-                if (hint) hint.classList.add("is-hidden");
+                take(e, "is-holding-mouse");
+            } else if (hit.object.userData.control === "knob") {
+                e.stopPropagation();
+                e.preventDefault();
+                window.Turntable.toggle();
+            } else if (hit.object.userData.control === "arm" && !grip && !swing) {
+                swing = { id: e.pointerId, y: hit.point.y, lead: player().angle(window.Turntable.arm) - player().bearing(hit.point) };
+                take(e, "is-holding-arm");
+                window.Turntable.take();
             }
         }, true);
         stage.addEventListener("pointermove", function (e) {
-            var hit = Monitor3D.interacting || grip ? null : Monitor3D.cast(e.clientX, e.clientY);
+            var hit = Monitor3D.interacting || grip || swing ? null : Monitor3D.cast(e.clientX, e.clientY);
             var code = hit ? hit.object.userData.code || null : null;
+            var control = hit ? hit.object.userData.control : null;
             if (held[e.pointerId] && held[e.pointerId] !== code) lift(e); // slid off the key
             stage.classList.toggle("is-over-key", !!code);
             stage.classList.toggle("is-over-mouse", !!hit && hit.object.userData.mouse === true);
+            stage.classList.toggle("is-over-knob", control === "knob");
+            stage.classList.toggle("is-over-arm", control === "arm");
         });
         window.addEventListener("pointermove", slide, true);
         [lift, drop].forEach(function (letGo) {
@@ -3416,10 +3906,13 @@ var Monitor3D = {
         });
 
         // A double click on one of the models zooms in on it. Not on the terminal (it
-        // selects a word there), on a button or on a key: those were two clicks
+        // selects a word there), on a button, on a key or on the record player's knob:
+        // those were two clicks
         stage.addEventListener("dblclick", function (e) {
             if (e.target.closest(".crt-screen, button")) return;
             var hit = Monitor3D.hitAt(e.clientX, e.clientY);
+            var knob = Monitor3D.turntableAt(e.clientX, e.clientY);
+            if (knob && knob.control === "knob") return;
             var view = hit && !hit.code && PART_VIEW[hit.part];
             if (view) Monitor3D.setView(view);
         });
@@ -3512,6 +4005,7 @@ var Monitor3D = {
         Monitor3D.syncLeds();
         Monitor3D.syncKeys();
         Monitor3D.syncMouse();
+        Monitor3D.syncTurntable();
         Monitor3D.resize();
         if (Monitor3D.view === "custom") Monitor3D.render();
         else Monitor3D.setView(Monitor3D.view, false);
@@ -3620,11 +4114,13 @@ var Monitor3D = {
 
     loop: function () {
         cancelAnimationFrame(Monitor3D.raf);
+        Monitor3D.spunAt = 0;
         var frame = function (now) {
             if (!Monitor3D.enabled) return;
             Monitor3D.raf = requestAnimationFrame(frame);
             if (Monitor3D.tween) Monitor3D.stepTween(now);
             else Monitor3D.controls.update(); // drag inertia; fires "change" while it moves
+            Monitor3D.spin(now); // (asks for a frame while the record turns)
             if (Monitor3D.needsRender) Monitor3D.render();
         };
         Monitor3D.raf = requestAnimationFrame(frame);

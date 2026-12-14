@@ -2666,3 +2666,372 @@ test("3D monitor: shadows are kept between frames, and worked out again when a k
     M.render();
     ok(!shadows.needsUpdate);
 });
+
+// -------------------------------------------------------------- turntable
+
+/** The pieces of the record player (see buildTurntable in monitor3d.js). */
+const player = () => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.parts.turntable.userData;
+};
+const TT_CM = 28; // (model units to the centimetre)
+const vec = (x, y, z) => new w.Monitor3D.THREE.Vector3(x, y, z);
+/** Page point of the knob on the player's front. */
+const knobPoint = () => w.Monitor3D.toScreen(player().knob.localToWorld(vec(0, 0, 1.7)));
+/** A spot on the tube of the player's arm (scene point), 9 cm from its pivot. */
+const armSpot = () => player().arm.localToWorld(vec(0, 0.3, 9));
+/** The tip of the needle (scene point), and how far it is from the middle of the record (cm). */
+const needleAt = () => player().needle.getWorldPosition(vec());
+const needleRadius = () => {
+    const n = needleAt(), c = player().platter.getWorldPosition(vec());
+    return Math.hypot(n.x - c.x, n.z - c.z) / TT_CM;
+};
+/** Where a spot of the arm (scene point) will be with the arm at another share of its travel. */
+const swung = (spot, share) => {
+    const u = player();
+    const pivot = u.arm.parent.parent.position;
+    const turn = u.angle(w.Turntable.arm) - u.angle(share);
+    return u.deck.localToWorld(u.deck.worldToLocal(spot.clone()).sub(pivot).applyAxisAngle(vec(0, 1, 0), turn).add(pivot));
+};
+/** The pointer, with its button down, goes to a page point (as while dragging), or lets go there. */
+const pointerTo = (pt, type) => w.document.dispatchEvent(new w.PointerEvent(type || "pointermove", {
+    bubbles: true, pointerId: 1, clientX: pt.x, clientY: pt.y, buttons: type === "pointerup" ? 0 : 1,
+}));
+/** Takes the arm by its tube and puts it down at a share of its travel. */
+const dragArm = (share) => {
+    const M = w.Monitor3D;
+    const spot = armSpot(), from = M.toScreen(spot);
+    const at = M.turntableAt(from.x, from.y);
+    ok(at && at.control === "arm", "the arm is what the scene shows at " + JSON.stringify(from));
+    const to = M.toScreen(swung(spot, share));
+    pointerAt("pointerdown", from);
+    pointerTo(to);
+    pointerTo(to, "pointerup");
+};
+const fullSpeed = () => w.Turntable.RPM * 2 * Math.PI / 60000;
+/** How far the record went round between two angles (rad, 0 to 2π). */
+const turned = (from, to) => ((to - from) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+
+test("turntable: a record player stands on its table against the left wall, with the records under it", async () => {
+    const M = w.Monitor3D, T = w.Turntable;
+    const u = player();
+    const walls = roomWalls();
+    let found = 0;
+    M.scene.traverse((o) => { if (o.name === "turntable") found++; });
+    eq(found, 1, "a single record player");
+
+    // the table: on the floor, against the left wall, clear of the shelves, turned to the room
+    const table = boxOf(u.table), shelf = boxOf(M.parts.shelf), desk = boxOf(M.parts.desk);
+    near(table.min.y, walls.floor, 2, "the table stands on the floor");
+    ok(table.min.x > walls.left && table.min.x - walls.left < 60, "against the left wall: " + (table.min.x - walls.left));
+    ok(table.min.z > shelf.max.z + 20 * TT_CM, "clear of the shelves: " + (table.min.z - shelf.max.z));
+    ok(table.max.x < shelf.max.x && table.max.x < desk.min.x, "left of the desk");
+    near((table.max.z - table.min.z) / TT_CM, 52, 1, "about half a metre wide");
+    near((table.max.y - table.min.y) / TT_CM, 80, 1, "and 80 cm high");
+    const platter = u.platter.getWorldPosition(vec());
+    ok(u.knob.getWorldPosition(vec()).x > platter.x + 10 * TT_CM, "the player's front faces the room");
+
+    // the records: LPs in their sleeves, standing in the table under the player
+    const sleeves = boxOf(u.sleeves), record = boxOf(u.record), deck = boxOf(u.deck);
+    near((sleeves.max.y - sleeves.min.y) / TT_CM, 31.5, 0.5, "LP sleeves, standing");
+    ok(u.sleeves.geometry.attributes.position.count / 36 > 25, "a few dozen of them: " + u.sleeves.geometry.attributes.position.count / 36);
+    ok(sleeves.min.x > table.min.x && sleeves.max.x < table.max.x && sleeves.min.z > table.min.z && sleeves.max.z < table.max.z, "inside the table");
+    ok(sleeves.max.y < deck.min.y, "under the player");
+    ok(sleeves.min.y > table.min.y + 10 * TT_CM, "on a board of the table, off the floor");
+
+    // the player: on the table, between its sides, a 12-inch record on its platter
+    ok(deck.min.z > table.min.z && deck.max.z < table.max.z && deck.min.x > table.min.x && deck.max.x < table.max.x, "the player stands within the table");
+    near((record.max.x - record.min.x) / TT_CM, 30.2, 0.3, "a 12-inch record");
+    near((record.max.z - record.min.z) / TT_CM, 30.2, 0.3, "round");
+    ok(record.max.y - record.min.y < 0.5 * TT_CM, "lying flat");
+    ok(record.min.y > deck.min.y + 8 * TT_CM, "on top of the player");
+    ok(u.record.parent === u.platter && u.label.parent === u.platter, "record and label are on the platter");
+    // its dust cover stands open behind it, and is clear
+    const lid = boxOf(u.lid);
+    ok(lid.max.y > record.max.y + 20 * TT_CM, "the dust cover stands open");
+    ok(lid.max.x < platter.x, "behind the record");
+    ok(u.lid.material.transparent && u.lid.material.opacity < 0.5, "see-through");
+
+    // the label: the picture, in the middle of the record
+    await waitFor(() => M.parts.turntable.userData.loaded, 5000, "the label's picture to load");
+    const picture = u.label.material.map.image;
+    ok(/\/record\.jpg$/.test(picture.src), "the picture is record.jpg: " + picture.src);
+    const label = boxOf(u.label);
+    near((label.min.x + label.max.x) / 2, platter.x, 1, "in the middle of the record (x)");
+    near((label.min.z + label.max.z) / 2, platter.z, 1, "in the middle of the record (z)");
+    const across = (label.max.x - label.min.x) / TT_CM;
+    ok(across > 9 && across < 12, "a label's size, not the whole record: " + across);
+    ok(label.min.y >= record.max.y && label.min.y - record.max.y < 2, "lying on it");
+    // (a picture disc with its hole in the middle: light there, the face around it)
+    const canvas = document.createElement("canvas");
+    canvas.width = picture.naturalWidth;
+    canvas.height = picture.naturalHeight;
+    canvas.getContext("2d").drawImage(picture, 0, 0);
+    const px = (x, y) => [...canvas.getContext("2d").getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * y), 1, 1).data];
+    const hole = px(0.498, 0.498), skin = px(0.645, 0.39);
+    near(canvas.width, canvas.height, 2, "a square picture, for a round label");
+    ok(hole[0] > 200 && hole[1] > 200 && hole[2] > 190, "the hole in the middle of the picture: " + hole);
+    ok(skin[0] > 110 && skin[0] > skin[2] + 40, "a face beside it: " + skin);
+
+    // to begin with it is off, the arm on its rest beside the record, nothing turning
+    eq([T.isOn, T.arm, T.held, T.playing(), T.turning()], [false, 0, false, false, false]);
+    ok(!M.leds.turntable.userData.halo.visible, "its light is off");
+    ok(needleRadius() > 15.1 + 2, "the needle is off the record: " + needleRadius());
+    ok(needleAt().y > record.max.y + 0.5 * TT_CM, "held up by the rest");
+    T.turn(3000);
+    eq([T.angle, T.speed, u.platter.rotation.y], [0, 0, 0], "the record stands still");
+});
+
+test("turntable: the knob switches it on and off; on its own that turns nothing", async () => {
+    const M = w.Monitor3D, T = w.Turntable;
+    const stage = w.document.getElementById("stage3d");
+    const u = player();
+    M.setView("turntable");
+    const start = pose();
+    const knob = knobPoint();
+    ok(inWindow(knob), "the knob is in the window: " + JSON.stringify(knob));
+    eq(M.turntableAt(knob.x, knob.y).control, "knob", "the knob under its own picture");
+    eq(M.hitAt(knob.x, knob.y), { part: "turntable", code: null });
+    pointerAt("pointermove", knob);
+    ok(stage.classList.contains("is-over-knob"), "the pointer shows it can be pressed");
+    const centre = M.toScreen(u.platter.localToWorld(vec(8, 1.5, 0)));
+    eq(M.turntableAt(centre.x, centre.y), null, "the record is neither knob nor arm");
+    pointerAt("pointermove", centre);
+    ok(!stage.classList.contains("is-over-knob"), "not over the record");
+
+    const off = u.knob.rotation.z;
+    pointerAt("pointerdown", knob);
+    pointerAt("pointerup", knob);
+    ok(T.isOn, "on");
+    ok(M.leds.turntable.userData.halo.visible, "its light comes on");
+    ok(Math.abs(u.knob.rotation.z - off) > 0.5, "the knob is turned: " + u.knob.rotation.z);
+    T.turn(3000);
+    eq([T.playing(), T.turning(), T.angle], [false, false, 0], "with the arm on its rest the record stands still");
+    pointerAt("pointerdown", knob);
+    pointerAt("pointerup", knob);
+    ok(!T.isOn && !M.leds.turntable.userData.halo.visible, "off again");
+    eq(u.knob.rotation.z, off);
+
+    // pressing it is not a drag of the scene, nor anything typed, and it leaves the computer alone
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    eq(M.view, "turntable");
+    eq(line(), "|");
+    ok(w.Computer.isOn && w.Terminal.isActive, "the computer goes on as it was");
+    // two clicks on it are two clicks: no zooming
+    wheel(stage, -200, knob);
+    eq(M.view, "custom");
+    const at = knobPoint();
+    eq(M.turntableAt(at.x, at.y).control, "knob");
+    dblclickAt(at);
+    eq(M.view, "custom", "a double click on the knob leaves the camera where it is");
+
+    // it only exists in the 3D scene
+    M.setView("turntable");
+    const there = knobPoint();
+    await setViewport(400);
+    try {
+        eq(M.turntableAt(there.x, there.y), null, "no record player on the CSS monitor");
+    } finally {
+        await setViewport(1000);
+    }
+});
+
+test("turntable: with the player on, dragging the arm onto the record makes it turn", () => {
+    const M = w.Monitor3D, T = w.Turntable;
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    const u = player();
+    M.setView("turntable");
+    const start = pose();
+    const rest = needleAt(), record = boxOf(u.record);
+    pointerAt("pointerdown", knobPoint());
+    ok(T.isOn && !T.turning(), "on, and still");
+
+    // over the arm the pointer shows that it can be taken
+    const spot = armSpot(), from = M.toScreen(spot);
+    ok(inWindow(from), "the arm is in the window");
+    eq(M.turntableAt(from.x, from.y).control, "arm", "the arm under its own picture");
+    near(M.turntableAt(from.x, from.y).point.distanceTo(spot), 0, 3, "at the point of it that is drawn there");
+    pointerAt("pointermove", from);
+    ok(stage.classList.contains("is-over-arm"), "pointer over the arm");
+
+    // taken: it comes up, and stays where it is
+    M.render();
+    pointerAt("pointerdown", from);
+    ok(T.held && stage.classList.contains("is-holding-arm"), "held");
+    eq(T.arm, 0, "taking it does not swing it");
+    ok(needleAt().y > rest.y + 0.4 * TT_CM, "it comes up in the hand");
+    ok(shadows.needsUpdate, "(its shadow goes with it)");
+    // swung in: the spot it is held by goes with the pointer, around the pivot
+    const to = M.toScreen(swung(spot, 0.75));
+    pointerTo(to);
+    near(T.arm, 0.75, 0.01, "the arm went with the pointer");
+    const held = M.toScreen(armSpot());
+    near(held.x, to.x, 4, "the spot it is held by stays under the pointer (x)");
+    near(held.y, to.y, 4, "the spot it is held by stays under the pointer (y)");
+    ok(needleRadius() < 14.6 && needleRadius() > 6, "the needle is over the grooves: " + needleRadius());
+    ok(needleAt().y > record.max.y + 1 * TT_CM, "still up");
+    ok(T.playing(), "over the record of a player that is on: the platter starts");
+    // put down
+    pointerTo(to, "pointerup");
+    ok(!T.held && !stage.classList.contains("is-holding-arm"), "let go");
+    near(T.arm, 0.75, 0.01, "it stays where it was put down");
+    near(needleAt().y, record.max.y, 0.05 * TT_CM, "with the needle on the record");
+    pointerTo({ x: to.x + 60, y: to.y });
+    near(T.arm, 0.75, 0.01, "and no longer follows the pointer");
+
+    // the record turns: it gets up to 33⅓ turns a minute, clockwise, label and all
+    eq([T.angle, T.speed], [0, 0], "from a standstill");
+    T.turn(100);
+    ok(T.speed > 0 && T.speed < fullSpeed() / 2 && T.angle > 0, "it takes a moment to get going: " + T.speed / fullSpeed());
+    T.turn(6000);
+    near(T.speed, fullSpeed(), fullSpeed() / 1000, "then turns at 33⅓ rpm");
+    const before = T.angle;
+    T.turn(900);
+    near(turned(before, T.angle), Math.PI, 0.01, "half a turn in 0.9 s");
+    near(u.platter.rotation.y, -T.angle, 1e-9, "the platter is where the player says, clockwise");
+    // each frame turns it for as long as the last one took; no shadow changes by it
+    M.render();
+    M.spunAt = 0;
+    M.spin(5000);
+    const then = T.angle;
+    ok(!M.needsRender, "(the first frame only starts the clock)");
+    M.spin(5450);
+    near(turned(then, T.angle), Math.PI / 2, 0.01, "a quarter turn in a frame of 0.45 s");
+    ok(M.needsRender, "a turning record asks for the next frame");
+    ok(!shadows.needsUpdate, "but its shadow stays as it is");
+
+    // switched off, it slows down to a stop; the arm stays on the record
+    pointerAt("pointerdown", knobPoint());
+    ok(!T.isOn && !T.playing() && T.turning(), "off: no longer driven, still turning");
+    T.turn(300);
+    ok(T.speed > 0 && T.speed < fullSpeed(), "slowing down");
+    T.turn(10000);
+    eq([T.speed, T.turning()], [0, false], "stopped");
+    const stopped = T.angle;
+    T.turn(1000);
+    eq(T.angle, stopped, "and stays so");
+    near(T.arm, 0.75, 0.01);
+    // on again with the needle already there: it turns again
+    pointerAt("pointerdown", knobPoint());
+    ok(T.playing(), "on again");
+    T.turn(500);
+    ok(T.angle !== stopped && T.speed > 0);
+
+    // the arm taken back, let go short of its rest: it goes there by itself, and the record stops
+    const again = armSpot(), at = M.toScreen(again);
+    pointerAt("pointerdown", at);
+    pointerTo(M.toScreen(swung(again, 0.2)));
+    near(T.arm, 0.2, 0.01, "half way back");
+    ok(!T.playing(), "off the record, the platter is not driven");
+    pointerTo(M.toScreen(swung(again, 0.2)), "pointerup");
+    eq([T.arm, T.held], [0, false], "let go beside the record, it is back on its rest");
+    near(needleAt().distanceTo(rest), 0, 1e-6, "where it was");
+    T.turn(10000);
+    ok(!T.turning(), "the record stops");
+
+    // none of it is a drag of the scene, or anything typed
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().target.distanceTo(start.target), 0, 1e-9, "nor move");
+    eq(M.view, "turntable");
+    eq(line(), "|");
+});
+
+test("turntable: the arm stays between its rest and the label, and off, the record does not turn under it", () => {
+    const M = w.Monitor3D, T = w.Turntable;
+    const u = player();
+    M.setView("turntable");
+    const start = pose();
+
+    // off: the needle goes down on a record that stands still
+    dragArm(0.6);
+    near(T.arm, 0.6, 0.01, "on the record");
+    eq([T.isOn, T.playing(), T.turning()], [false, false, false]);
+    T.turn(2000);
+    eq(T.angle, 0, "off, nothing turns");
+    pointerAt("pointerdown", knobPoint());
+    ok(T.playing(), "switched on with the needle on it: it starts");
+    T.turn(2000);
+    ok(T.angle !== 0);
+
+    // pushed past the label: it stops over the last groove
+    const spot = armSpot(), from = M.toScreen(spot);
+    pointerAt("pointerdown", from);
+    pointerTo(M.toScreen(u.platter.getWorldPosition(vec()).setY(spot.y)));
+    eq(T.arm, 1, "as far in as it goes");
+    near(needleRadius(), 6, 0.2, "over the last groove, next to the label");
+    // and pulled out past its rest: it stops there
+    const out = u.deck.localToWorld(u.deck.worldToLocal(armSpot()).add(vec(30, 0, 0)));
+    pointerTo(M.toScreen(out));
+    eq(T.arm, 0, "no further out than its rest");
+    pointerTo(M.toScreen(out), "pointerup");
+    eq([T.arm, T.held, T.playing()], [0, false, false]);
+
+    // the first groove is where the record's edge is: just inside it the needle plays
+    T.moveArm(T.EDGE);
+    ok(T.playing());
+    near(needleRadius(), 14.6, 0.1, "the first groove, just inside the edge of the record");
+    T.moveArm(T.EDGE - 0.01);
+    eq(T.arm, 0, "an arm nobody holds does not hang beside the record");
+
+    // only the left button takes it
+    const again = M.toScreen(armSpot());
+    drag(w.document.elementFromPoint(again.x, again.y), 60, 0, again, 2);
+    eq([T.arm, T.held], [0, false], "the right button drags the scene, as anywhere");
+    ok(pose().target.distanceTo(start.target) > 1, "the scene went with it");
+});
+
+test("turntable: a double click on it zooms in on the player, with the record, the arm and the knob at hand", () => {
+    const M = w.Monitor3D, T = w.Turntable;
+    const stage = w.document.getElementById("stage3d");
+    const u = player();
+    ok(!w.document.getElementById("view-turntable"), "no button of the menu for it");
+    // seen from the middle of the room
+    const deck = boxOf(u.deck);
+    M.applyPose({ target: deck.getCenter(vec()), theta: 1.2, phi: 1.2, radius: 5000 });
+    M.markView("custom");
+    M.render();
+    const far = M.camera.position.distanceTo(deck.getCenter(vec()));
+    const onRecord = () => M.toScreen(u.platter.localToWorld(vec(8, 1.5, 0)));
+    eq(M.hitAt(onRecord().x, onRecord().y), { part: "turntable", code: null }, "the record is in sight");
+    dblclickAt(onRecord());
+    eq(M.view, "turntable", "double click on the record");
+    eq(pressed(), [], "none of the menu's views");
+    const view = M.poseOf("turntable");
+    near(pose().radius, view.radius, 1e-3, "at its view's distance");
+    near(pose().target.distanceTo(view.target), 0, 1e-3, "around the player (within what the camera may roam)");
+    ok(M.camera.position.distanceTo(deck.getCenter(vec())) < far, "nearer than before");
+    ok(M.camera.position.x > deck.max.x && M.camera.position.y > deck.max.y, "from the room, and from above");
+
+    // the whole record, the arm and the knob are in the window, and nothing stands in front of them
+    const record = u.platter.getWorldPosition(vec()).setY(boxOf(u.record).max.y);
+    for (let a = 0; a < 8; a++) {
+        const rim = record.clone().add(vec(Math.cos(a * Math.PI / 4), 0, Math.sin(a * Math.PI / 4)).multiplyScalar(14.8 * TT_CM));
+        ok(inWindow(M.toScreen(rim)), "the record's rim is in the window: " + JSON.stringify(M.toScreen(rim)));
+    }
+    eq(firstSeen(record.clone().add(vec(8 * TT_CM, 0, 0))), "turntable", "the record is seen");
+    const arm = M.toScreen(armSpot()), knob = knobPoint(), needle = M.toScreen(needleAt());
+    ok(inWindow(arm) && inWindow(knob) && inWindow(needle), "arm, needle and knob are in the window");
+    eq(M.turntableAt(arm.x, arm.y).control, "arm");
+    eq(M.turntableAt(knob.x, knob.y).control, "knob");
+    const top = boxOf(u.lid);
+    ok(inWindow(M.toScreen(vec(top.min.x, top.max.y, (top.min.z + top.max.z) / 2))), "and so is the top of the open dust cover");
+
+    // the wheel may come closer, but the orbit stays out of the player
+    eq(M.controls.minDistance, view.min, "the view sets how close the camera may orbit");
+    ok(view.min < view.radius, "room to come closer");
+    for (let theta = -Math.PI; theta < Math.PI; theta += Math.PI / 4) {
+        M.applyPose({ target: view.target, theta, phi: 1.2, radius: view.min });
+        ok(!deck.containsPoint(M.camera.position), "the camera stays out of it (theta " + theta.toFixed(2) + ")");
+    }
+
+    // a double click on the arm zooms too (taking it twice moves nothing); from another item as well
+    M.setView("turntable");
+    wheel(stage, 300, M.toScreen(record));
+    eq(M.view, "custom");
+    dblclickAt(M.toScreen(armSpot()));
+    eq(M.view, "turntable", "double click on the arm");
+    eq([T.arm, T.held, T.isOn], [0, false, false], "which moved nothing");
+    M.setView("free");
+    eq(M.controls.minDistance, M.poseOf("free").min, "a named view puts the limit back");
+});

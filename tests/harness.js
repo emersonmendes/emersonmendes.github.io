@@ -186,6 +186,7 @@ function reset() {
     w.$("#console").html("");
     w.Keyboard.reset(); // no key left down, locks as the computer starts with
     w.Mouse.reset(); // in the middle of its pad, and no arrow on the screen yet
+    w.Turntable.reset(); // the record player off, its arm on its rest, the record still
     T.init();
     // camera back to the three-quarter view, where everything on the desk can be seen and clicked
     // (the page itself starts in the front view: see `start`)

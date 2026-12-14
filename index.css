@@ -859,20 +859,28 @@ body.is-3d .stage3d.is-dragging {
     cursor: grabbing;
 }
 
-/* Over a key of the 3D keyboard (it has no element of its own: see Monitor3D.keyAt) */
+/* Over a key of the 3D keyboard (it has no element of its own: see Monitor3D.keyAt), */
+/* or over the knob of the record player (Monitor3D.turntableAt)                      */
 body.is-3d .stage3d.is-over-key,
-body.is-3d .stage3d.is-over-key * {
+body.is-3d .stage3d.is-over-key *,
+body.is-3d .stage3d.is-over-knob,
+body.is-3d .stage3d.is-over-knob * {
     cursor: pointer;
 }
 
-/* Over the 3D mouse, which is dragged about its pad (Monitor3D.mouseAt), and while holding it */
+/* Over the 3D mouse, which is dragged about its pad (Monitor3D.mouseAt), or over the */
+/* record player's arm, which is dragged to the record, and while holding either     */
 body.is-3d .stage3d.is-over-mouse,
-body.is-3d .stage3d.is-over-mouse * {
+body.is-3d .stage3d.is-over-mouse *,
+body.is-3d .stage3d.is-over-arm,
+body.is-3d .stage3d.is-over-arm * {
     cursor: move;
 }
 
 body.is-3d .stage3d.is-holding-mouse,
-body.is-3d .stage3d.is-holding-mouse * {
+body.is-3d .stage3d.is-holding-mouse *,
+body.is-3d .stage3d.is-holding-arm,
+body.is-3d .stage3d.is-holding-arm * {
     cursor: grabbing;
 }
 
