@@ -61,6 +61,18 @@ var DESK_H = 2060;
 var DESK_TOP = 70;
 var FLOOR_Y = GROUND_Y - DESK_H;
 
+// Picture frame on the desk, right of the tower and turned towards whoever sits at it.
+// Further back (or closer to the tower) and the tower hides it in the starting view
+var FRAME_X = 1440;
+var FRAME_Z = 0;
+var FRAME_TURN = -0.6;                  // towards the middle of the desk
+var FRAME_LEAN = 0.2;                   // leaning back on its stand
+var FRAME_PHOTO = "portrait.jpg";
+var FRAME_PHOTO_W = 300;                // the photo's height follows the picture's own proportions
+var FRAME_PHOTO_RATIO = 600 / 793;      // until the picture has loaded
+var FRAME_MAT = 58;                     // white mat around the photo
+var FRAME_BORDER = 34;                  // black moulding around the mat
+
 var LANG_X = { en: 70, pt: 150, es: 230 };
 var POWER_X = 420;
 var POWER_LED_X = 366;
@@ -857,6 +869,101 @@ function buildDesk() {
     return group;
 }
 
+// --------------------------------------------------------------- picture frame
+
+/**
+ * Picture frame like the ones sold for 10 × 15 cm photos: black moulding, white
+ * mat, the photo (FRAME_PHOTO) behind it and a cardboard easel at the back.
+ * It leans back on the easel. group.userData.photo is the mesh showing the photo.
+ */
+function buildFrame() {
+    var group = new THREE.Group();
+    group.name = "frame";
+    var DEPTH = 30;                    // moulding, front to back
+    var BACK = 6;                      // thickness of the backing board
+    var EASEL_Y = 0.62;                // where the easel is hinged, as a share of the height
+    var EASEL_SPREAD = 150;            // how far behind the frame its foot stands
+    var black = new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: 0.35 });
+    var card = new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 0.9 });
+    var paper = new THREE.MeshStandardMaterial({ color: 0xf4f3ef, roughness: 0.85 });
+    var body = new THREE.Group();      // everything that leans; origin on the bottom back edge
+    var add = function (parent, mesh, x, y, z) {
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        return mesh;
+    };
+    var rect = function (path, hw, hh) {
+        path.moveTo(-hw, -hh);
+        path.lineTo(hw, -hh);
+        path.lineTo(hw, hh);
+        path.lineTo(-hw, hh);
+        path.closePath();
+        return path;
+    };
+    /** Sizes that depend on the photo's proportions; called again once the picture is known. */
+    var layout = function (ratio) {
+        var photoH = FRAME_PHOTO_W / ratio;
+        var matHW = FRAME_PHOTO_W / 2 + FRAME_MAT, matHH = photoH / 2 + FRAME_MAT;
+        var hw = matHW + FRAME_BORDER, hh = matHH + FRAME_BORDER;
+        var tall = hh * 2;
+        while (body.children.length) body.remove(body.children[0]);
+        while (group.children.length) group.remove(group.children[0]);
+
+        // (the bevel adds 3 on every side, so the shape is drawn that much smaller)
+        var moulding = rect(new THREE.Shape(), hw - 3, hh - 3);
+        moulding.holes.push(rect(new THREE.Path(), matHW + 3, matHH + 3));
+        add(body, new THREE.Mesh(new THREE.ExtrudeGeometry(moulding, {
+            depth: DEPTH - 6, bevelEnabled: true, bevelThickness: 3, bevelSize: 3, bevelSegments: 2
+        }), black), 0, hh, 3);
+        // inside it, back to front: backing board, mat with the photo in its window, glass
+        add(body, new THREE.Mesh(new THREE.BoxGeometry(matHW * 2, matHH * 2, BACK), card), 0, hh, 3 + BACK / 2);
+        var mat = rect(new THREE.Shape(), matHW, matHH);
+        mat.holes.push(rect(new THREE.Path(), FRAME_PHOTO_W / 2, photoH / 2));
+        var matMesh = add(body, new THREE.Mesh(new THREE.ExtrudeGeometry(mat, { depth: 3, bevelEnabled: false }), paper), 0, hh, 12);
+        matMesh.castShadow = false; // too thin for the shadow map: it would speckle the photo's edge
+        var photo = add(body, new THREE.Mesh(new THREE.PlaneGeometry(FRAME_PHOTO_W + 4, photoH + 4), photoMaterial), 0, hh, 12.5);
+        photo.castShadow = false;
+        var glass = add(body, new THREE.Mesh(new THREE.PlaneGeometry(matHW * 2, matHH * 2), glassMaterial), 0, hh, 17);
+        glass.castShadow = glass.receiveShadow = false;
+
+        // easel: a strip of card from its hinge on the back down to the desk
+        var hinge = new THREE.Vector3(0, tall * EASEL_Y * Math.cos(FRAME_LEAN), -tall * EASEL_Y * Math.sin(FRAME_LEAN));
+        var foot = new THREE.Vector3(0, 2, hinge.z - EASEL_SPREAD);
+        var easel = add(group, new THREE.Mesh(new THREE.BoxGeometry(120, hinge.distanceTo(foot), 4), card),
+            0, (hinge.y + foot.y) / 2, (hinge.z + foot.z) / 2);
+        easel.rotation.x = Math.atan2(hinge.z - foot.z, hinge.y - foot.y);
+
+        group.add(body);
+        group.userData.photo = photo;
+        group.userData.size = { w: hw * 2, h: tall };
+    };
+
+    var photoMaterial = new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.6 });
+    var glassMaterial = new THREE.MeshStandardMaterial({
+        color: 0xffffff, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.07, depthWrite: false
+    });
+    body.rotation.x = -FRAME_LEAN;
+    layout(FRAME_PHOTO_RATIO);
+
+    new THREE.TextureLoader().load(FRAME_PHOTO, function (tex) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        photoMaterial.map = tex;
+        photoMaterial.color.setHex(0xffffff);
+        photoMaterial.needsUpdate = true;
+        var ratio = tex.image.width / tex.image.height;
+        if (Math.abs(ratio - FRAME_PHOTO_RATIO) > 0.001) layout(ratio);
+        group.userData.loaded = true;
+        Monitor3D.requestRender();
+    });
+
+    group.position.set(FRAME_X, GROUND_Y, FRAME_Z);
+    group.rotation.y = FRAME_TURN;
+    return group;
+}
+
 // --------------------------------------------------------------------- floor
 
 /** A pool of light on the floor plus the desk's shadow (the page background shows around it). */
@@ -900,7 +1007,7 @@ var Monitor3D = {
     controls: null,
     leds: {},
     buttons: {},
-    /** The models, by name: monitor, tower, desk. */
+    /** The models, by name: monitor, tower, desk, frame (the picture frame). */
     parts: {},
     /**
      * True on GPUs whose driver cannot be trusted with the terminal's 3D-transformed
@@ -936,13 +1043,14 @@ var Monitor3D = {
                 radius: Monitor3D.fitDistance(BEZEL_HW * 2 * 1.04, BEZEL_H * 1.04) + FRONT_Z - BODY_Z
             };
         }
-        // three-quarter view of the monitor with the tower next to it, close enough
-        // that the monitor dominates (the edges of the tower may run off the window)
+        // three-quarter view of the monitor with the tower next to it and the picture
+        // frame beyond, close enough that the monitor dominates (the edges of the
+        // monitor and of the tower may run off the window, the photo may not)
         return {
-            target: new THREE.Vector3(300, -70, BODY_Z - 80),
+            target: new THREE.Vector3(450, -70, BODY_Z - 80),
             theta: -0.44,
             phi: 1.4,
-            radius: Monitor3D.fitDistance(2200, 1420) * 0.91
+            radius: Monitor3D.fitDistance(2600, 1470) * 0.91
         };
     },
 
@@ -1066,10 +1174,11 @@ var Monitor3D = {
         parts.monitor.name = "monitor";
         parts.tower = buildTower(Monitor3D.leds, Monitor3D.buttons);
         parts.desk = buildDesk();
+        parts.frame = buildFrame();
         ScreenTexture.init();
         Monitor3D.screenMesh = buildScreen();
         Monitor3D.screenMesh.material.uniforms.uMap.value = ScreenTexture.texture;
-        scene.add(parts.monitor, parts.tower, parts.desk, Monitor3D.screenMesh, buildFloor());
+        scene.add(parts.monitor, parts.tower, parts.desk, parts.frame, Monitor3D.screenMesh, buildFloor());
 
         var gl = webgl.getContext();
         var info = gl.getExtension("WEBGL_debug_renderer_info");

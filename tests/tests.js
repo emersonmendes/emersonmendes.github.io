@@ -605,6 +605,59 @@ test("3D monitor: one PC tower stands beside the monitor, both on an office desk
     ok(towerAt.x > 0 && towerAt.x < stage.clientWidth && towerAt.y > 0 && towerAt.y < stage.clientHeight, "the starting view shows the tower too");
 });
 
+test("3D monitor: a picture frame with the photo stands on the desk, right of the tower", async () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const box = (part) => new M.THREE.Box3().setFromObject(part);
+    const frame = M.parts.frame;
+    let frames = 0;
+    M.scene.traverse((o) => { if (o.name === "frame") frames++; });
+    eq(frames, 1, "a single frame");
+
+    // the photo is the site's own picture, in the picture's proportions
+    await waitFor(() => frame.userData.loaded, 5000, "the photo to load");
+    const photo = frame.userData.photo;
+    const img = photo.material.map.image;
+    contains(img.src, "/portrait.jpg");
+    ok(img.naturalWidth > 0 && img.naturalHeight > 0, "picture loaded");
+    const size = photo.geometry.parameters;
+    near(size.width / size.height, img.naturalWidth / img.naturalHeight, 0.01, "photo keeps its proportions");
+    ok(frame.userData.size.w > size.width + 100 && frame.userData.size.h > size.height + 100, "mat and moulding around the photo");
+
+    // on the desk top beside the tower, smaller than it, without touching it
+    const f = box(frame), tower = box(M.parts.tower), desk = box(M.parts.desk);
+    near(f.min.y, desk.max.y, 2, "frame on the desk top");
+    ok(f.min.x > tower.max.x, "right of the tower: " + f.min.x + " vs " + tower.max.x);
+    ok(f.max.x < desk.max.x && f.min.z > desk.min.z && f.max.z < desk.max.z, "within the desk top");
+    ok(f.max.y < tower.max.y, "lower than the tower");
+    // leaning back on its easel and turned towards the middle of the desk
+    const facing = photo.getWorldDirection(new V());
+    ok(facing.z > 0.5 && facing.x < -0.2 && facing.y > 0.05, "faces the front, the monitor's side and a little up: " + JSON.stringify(facing));
+
+    const stage = w.document.getElementById("stage3d");
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]].map((c) =>
+        photo.localToWorld(new V(c[0] * size.width * 0.46, c[1] * size.height * 0.46, 0)));
+    const solids = [M.parts.monitor, M.parts.tower, M.parts.desk, frame];
+    const ray = new M.THREE.Raycaster();
+    for (const view of ["free", "front"]) {
+        M.setView(view);
+        // never over the terminal
+        const left = Math.min(...[f.min.x, f.max.x].flatMap((x) => [f.min.y, f.max.y].flatMap((y) => [f.min.z, f.max.z].map((z) => M.toScreen(new V(x, y, z)).x))));
+        const screen = w.document.querySelector(".crt-screen").getBoundingClientRect();
+        ok(left > screen.right, view + ": frame (from x=" + left.toFixed(0) + ") is to the right of the screen (" + screen.right.toFixed(0) + ")");
+    }
+    // the starting view shows the whole photo: inside the window, with nothing but the frame's own glass in front
+    M.setView("free");
+    for (const corner of corners) {
+        const pt = M.toScreen(corner);
+        ok(pt.x > 0 && pt.x < stage.clientWidth && pt.y > 0 && pt.y < stage.clientHeight, "photo inside the window: " + JSON.stringify(pt));
+        ray.set(M.camera.position, corner.clone().sub(M.camera.position).normalize());
+        let first = ray.intersectObjects(solids, true)[0].object;
+        while (first.parent && first !== frame) first = first.parent;
+        ok(first === frame, "nothing stands between the camera and the photo");
+    }
+});
+
 test("3D monitor: the floating menu's front view centres the monitor and shows it straight", () => {
     const M = w.Monitor3D;
     const stage = w.document.getElementById("stage3d");
