@@ -1773,7 +1773,7 @@ test("scenery: a double click on the shelves, the poster, the medal, the guitar 
     eq(M.controls.minDistance, M.poseOf("free").min, "a named view puts the limit back");
 });
 
-test("scenery: the shelves' books are a boxed set on the top board and programming books lower down, one showing its cover", async () => {
+test("scenery: the shelves' books are a boxed set on the top board and a row of programming books lower down", async () => {
     const M = w.Monitor3D;
     const CM = 28; // (model units to the centimetre)
     const shelf = M.parts.shelf, u = shelf.userData;
@@ -1827,20 +1827,20 @@ test("scenery: the shelves' books are a boxed set on the top board and programmi
     canvas.getContext("2d").drawImage(picture, 0, 0);
     const px = (p, x, y) => [...canvas.getContext("2d").getImageData(
         Math.floor(canvas.width * (p.cut.u0 + (p.cut.u1 - p.cut.u0) * x)), Math.floor(canvas.height * (1 - p.cut.v1 + (p.cut.v1 - p.cut.v0) * y)), 1, 1).data];
-    const blue = px(one("perl"), 0.5, 0.9), red = px(one("crows"), 0.08, 0.38), white = px(one("headfirst"), 0.5, 0.25);
+    const blue = px(one("perl"), 0.5, 0.9), red = px(one("crows"), 0.08, 0.38), white = px(one("headfirst"), 0.85, 0.5);
     ok(blue[2] > 150 && blue[2] > blue[0] + 80, "the Perl book's spine is blue: " + blue);
     ok(red[0] > 80 && red[0] > red[1] + 40 && red[0] > red[2] + 40, "the set's last spine is red: " + red);
-    ok(white[0] > 200 && white[1] > 200 && white[2] > 200, "the cover that shows is white under its title: " + white);
+    ok(white[0] > 150 && white[1] > 150 && white[2] > 130, "the last book of the row has a white spine: " + white);
 
-    // lower down: thirteen programming books in a row, spines to the front
-    const ROW = ["c", "cpp", "dylan", "java", "mler", "ml", "miranda", "perl", "python", "modula", "scheme", "squeak", "pi"];
+    // lower down: fourteen programming books in a row, spines to the front
+    const ROW = ["c", "cpp", "dylan", "java", "mler", "ml", "miranda", "perl", "python", "modula", "scheme", "squeak", "pi", "headfirst"];
     const SET = ["thrones", "kings", "swords1", "swords2", "crows"];
-    eq(prints.map((p) => p.name).sort(), ROW.concat(SET, ["headfirst", "box", "box"]).sort(), "the prints");
-    const row = ROW.map(one), set = SET.map(one), facing = one("headfirst"), sides = named("box");
+    eq(prints.map((p) => p.name).sort(), ROW.concat(SET, ["headcover", "box", "box"]).sort(), "the prints");
+    const row = ROW.map(one), set = SET.map(one), sides = named("box");
     const box = boxOf(shelf);
     const floorOf = (p) => p.at.y - p.h / 2;
     const rowFloor = floorOf(row[0]);
-    row.concat([facing]).forEach((p, i, all) => {
+    row.forEach((p, i, all) => {
         near(floorOf(p), rowFloor, 0.01, p.name + ": stands on the same board as the others");
         near(p.facing.z, 1, 1e-6, p.name + ": faces the front of the room");
         ok(p.at.x - p.w / 2 > box.min.x && p.at.x + p.w / 2 < box.max.x, p.name + ": between the posts");
@@ -1853,9 +1853,23 @@ test("scenery: the shelves' books are a boxed set on the top board and programmi
         if (i) ok(p.at.x - p.w / 2 - (row[i - 1].at.x + row[i - 1].w / 2) < 0.3 * CM, p.name + ": next to " + row[i - 1].name);
     });
     ok(new Set(row.map((p) => Math.round(p.h))).size > 6, "not all of one height");
-    // and the one that shows its cover
-    ok(facing.w > 18 * CM && facing.h > facing.w, "a whole cover: " + facing.w / CM + " x " + facing.h / CM);
-    near(facing.w / facing.h, 294 / 340, 0.02, "in the proportions of its picture");
+    // the last one's right side is in sight, and its front cover is on it
+    const last = row[13], cover = one("headcover");
+    near(cover.facing.x, 1, 1e-6, "the cover of the last book faces right, where no book stands");
+    near(cover.h, last.h, 0.01, "as high as the book");
+    near(floorOf(cover), rowFloor, 0.01, "on the same board");
+    ok(cover.at.x > last.at.x + last.w / 2 && cover.at.x < last.at.x + last.w / 2 + 0.1 * CM, "on the book's right side");
+    near(cover.at.z + cover.w / 2, last.at.z, 0.1 * CM, "from its spine back");
+    near(cover.w / cover.h, 294 / 340, 0.005, "in the proportions of its picture: " + cover.w / CM + " cm deep");
+    ok(cover.at.z - cover.w / 2 > box.min.z + 2 * CM, "the book is not deeper than the board");
+    const title = px(cover, 0.5, 0.04);
+    ok(title[2] > title[1] + 40 && title[2] > 100, "the cover's top band is purple: " + title);
+    M.applyPose({ target: cover.at, theta: 1.0, phi: 1.45, radius: 1500 });
+    M.markView("custom");
+    M.render();
+    const look = new M.THREE.Raycaster(M.camera.position, cover.at.clone().sub(M.camera.position).normalize());
+    ok(look.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0].object === books, "seen from the desk's side, the cover is what is there");
+    ok(row[13].at.x + row[13].w / 2 < boxOf(shelf).getCenter(vec(0, 0, 0)).x, "the row ends short of the middle of the board, clear of the plant on it");
 
     // top board: the set in its slipcase
     const setFloor = floorOf(set[0]);
@@ -1879,7 +1893,7 @@ test("scenery: the shelves' books are a boxed set on the top board and programmi
 
     // seen from in front of the shelves: the prints are what is there
     const ray = new M.THREE.Raycaster();
-    [facing, set[2], row[7], row[12]].forEach((p) => {
+    [row[13], set[2], row[7], row[10]].forEach((p) => {
         M.applyPose({ target: p.at, theta: 0.2, phi: 1.45, radius: 1500 });
         M.markView("custom");
         M.render();

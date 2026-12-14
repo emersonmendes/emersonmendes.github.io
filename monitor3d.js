@@ -168,23 +168,23 @@ var SHELF_BOARDS = [10 * CM, 55.5 * CM, 96 * CM, 137 * CM]; // top of each board
 // The books on them: every spine and cover is a piece of one picture, SHELF_BOOKS
 // (SHELF_ATLAS px); SHELF_PRINTS = where each piece is in it: x, y, width, height
 var SHELF_BOOKS = "books.jpg";
-var SHELF_ATLAS = { w: 909, h: 1099 };
+var SHELF_ATLAS = { w: 1011, h: 1099 };
 var SHELF_PRINTS = {
     c: [6, 6, 50, 645], cpp: [62, 6, 95, 636], dylan: [163, 6, 68, 640], java: [237, 6, 66, 642], mler: [309, 6, 35, 633],
     ml: [350, 6, 44, 644], miranda: [400, 6, 68, 644], perl: [474, 6, 122, 640], python: [602, 6, 59, 637],
-    modula: [667, 6, 33, 636], scheme: [706, 6, 48, 636], squeak: [760, 6, 54, 632], pi: [820, 6, 83, 627],
+    modula: [667, 6, 33, 636], scheme: [706, 6, 48, 636], squeak: [760, 6, 54, 632], pi: [820, 6, 83, 627], headfirst: [909, 6, 96, 645],
     thrones: [6, 657, 57, 436], kings: [69, 657, 48, 436], swords1: [123, 657, 48, 436], swords2: [177, 657, 49, 436],
-    crows: [232, 657, 46, 436], box: [284, 657, 240, 436], headfirst: [530, 657, 294, 340]
+    crows: [232, 657, 46, 436], box: [284, 657, 240, 436], headcover: [530, 657, 294, 340]
 };
 // Second board from the floor, from the left: the programming books, spines to the
-// front (piece of the picture, height in cm, colour of the covers), then SHELF_FACING,
-// the one that shows its cover to the room (cm)
+// front (piece of the picture, height in cm, colour of the covers; the last one, whose
+// right side is in sight, also has its front cover there: that piece of the picture,
+// and the book is as deep as the cover is wide)
 var SHELF_ROW = [
     ["c", 23, 0xd3d2ca], ["cpp", 24.2, 0x23384a], ["dylan", 23.4, 0xd7d6cf], ["java", 23.8, 0xd6d4ca], ["mler", 20.6, 0xa5c4d6],
     ["ml", 23, 0xe0ded9], ["miranda", 24, 0x1b1b1c], ["perl", 23.2, 0x299ebc], ["python", 23.4, 0xb03f9c],
-    ["modula", 21.6, 0x44a6a2], ["scheme", 22.8, 0xd8d8d5], ["squeak", 24.6, 0x2f7fb5], ["pi", 22.4, 0x26678d]
+    ["modula", 21.6, 0x44a6a2], ["scheme", 22.8, 0xd8d8d5], ["squeak", 24.6, 0x2f7fb5], ["pi", 22.4, 0x26678d], ["headfirst", 23.5, 0xefece2, "headcover"]
 ];
-var SHELF_FACING = { name: "headfirst", w: 20.3, h: 23.5, t: 3.4, color: 0xf1f1ee };
 // Top board: a boxed set. The slipcase (its middle at `x`, a share of SHELF_W; `name` =
 // the picture on its two sides) and the paperbacks in it, each h × d cm: piece of the
 // picture, thickness in cm, colour of the covers
@@ -2876,23 +2876,20 @@ function buildShelf() {
     };
 
     // second board from the floor: the programming books, as thick as their spines are
-    // wide in the picture, and after them one that shows its cover to the room
+    // wide in the picture; the last one shows its front cover too, on its right side
     var x = -0.39 * W;
     SHELF_ROW.forEach(function (b) {
         var cut = SHELF_PRINTS[b[0]];
         var h = b[1] * CM, t = h * cut[2] / cut[3];
-        book(b[0], x, board(1), t, h, (15 + rand() * 4) * CM, FRONT - rand() * 1.2 * CM, b[2]);
+        var d = (15 + rand() * 4) * CM, front = FRONT - rand() * 1.2 * CM;
+        var cover = SHELF_PRINTS[b[3]];
+        if (cover) {
+            d = h * cover[2] / cover[3];
+            print(b[3], d, h, x + t + OVER, board(1) + h / 2, front - d / 2, Math.PI / 2);
+        }
+        book(b[0], x, board(1), t, h, d, front, b[2]);
         x += t + 3;
     });
-    var F = SHELF_FACING, fw = F.w * CM, fh = F.h * CM, ft = F.t * CM;
-    var fx = x + 1.6 * CM + fw / 2, fy = board(1) + fh / 2;
-    matte.push(
-        boxAt(fw, fh, BOARDS, fx, fy, FRONT - BOARDS / 2, F.color),
-        boxAt(fw, fh, BOARDS, fx, fy, FRONT - ft + BOARDS / 2, F.color),
-        boxAt(BOARDS, fh, ft, fx - fw / 2 + BOARDS / 2, fy, FRONT - ft / 2, F.color),
-        boxAt(fw - BOARDS - 14, fh - 16, ft - 2 * BOARDS, fx + BOARDS / 2 - 7, fy, FRONT - ft / 2, PAPER)
-    );
-    print(F.name, fw, fh, fx, fy, FRONT + OVER);
 
     // top board: the boxed set, five paperbacks in their slipcase, which is open to the
     // front (the spines) and has the set's cover on both its sides
