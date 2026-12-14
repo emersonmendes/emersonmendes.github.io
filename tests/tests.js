@@ -2437,6 +2437,303 @@ test("computer: without the tower (CSS monitor) it is switched back on", async (
     ok(elementAt(w.Monitor3D.buttons.pcPower) === pcPower(), "tower buttons are back with the 3D monitor");
 });
 
+// ------------------------------------------------------------------ drive
+
+/** The pieces of the tower's CD-ROM drive (see buildDrive in monitor3d.js): `userData` of the tower. */
+const drive = () => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.parts.tower.userData;
+};
+/** Page points of the middle of the tray's door, of the drive's button, and of a spot on the disc in the tray. */
+const doorPoint = () => w.Monitor3D.toScreen(drive().door.localToWorld(vec(0, 0, 3)));
+const ejectPoint = () => w.Monitor3D.toScreen(drive().eject.localToWorld(vec(0, 0, 3)));
+const discPoint = () => w.Monitor3D.toScreen(drive().disc.localToWorld(vec(95, 3.5, 20)));
+/** The pointer's button pressed and let go at a page point. */
+const pressAt = (pt) => {
+    pointerAt("pointerdown", pt);
+    pointerAt("pointerup", pt);
+};
+const driveLit = () => w.Monitor3D.leds.drive.userData.halo.visible;
+/** How far out of the tower the tray is (model units). */
+const trayOut = () => drive().tray.position.z - trayHome;
+let trayHome = 0;
+
+test("drive: the tower has a CD-ROM drive in its top bay: the tray shut behind its door, a button and a light", () => {
+    const M = w.Monitor3D, D = w.Drive, u = drive();
+    const stage = w.document.getElementById("stage3d");
+    trayHome = u.tray.position.z;
+    eq([D.isOpen, D.out, D.place(), D.busy(), D.lit()], [false, 0, 0, false, false], "shut and idle");
+    ok(!driveLit(), "its light is dark");
+
+    // the door: across most of the tower's front, near its top
+    const tower = boxOf(M.parts.tower), door = boxOf(u.door), button = boxOf(u.eject);
+    const width = tower.max.x - tower.min.x, height = tower.max.y - tower.min.y;
+    ok(door.max.x - door.min.x > 0.7 * width && door.max.x - door.min.x < 0.85 * width, "the door is nearly as wide as the front");
+    near((door.min.x + door.max.x) / 2, (tower.min.x + tower.max.x) / 2, 1, "in the middle of it");
+    ok(door.min.y > tower.min.y + 0.85 * height && door.max.y < tower.max.y, "in the top bay");
+    ok(door.max.y - door.min.y < 0.2 * (door.max.x - door.min.x), "a low, wide door");
+    // the button under it, at the right; the light beside the button
+    ok(button.max.y < door.min.y && button.min.y > door.min.y - 80, "the button is right under the door");
+    ok(button.min.x > (door.min.x + door.max.x) / 2 && button.max.x < door.max.x, "towards the right");
+    const led = M.leds.drive.getWorldPosition(vec());
+    ok(led.x < button.min.x && led.x > button.min.x - 100 && led.y > button.min.y && led.y < button.max.y, "the light is left of the button");
+
+    // shut, nothing of the tray shows but its door, which stands just proud of the front
+    ok(!u.slab.visible && !u.disc.visible, "the tray and the disc are inside");
+    for (const view of ["free", "tower"]) {
+        M.setView(view);
+        const at = doorPoint(), press = ejectPoint();
+        ok(inWindow(at) && inWindow(press), view + ": the drive is in the window: " + JSON.stringify(at));
+        eq(M.hitAt(at.x, at.y), { part: "tower", code: null }, view + ": it is part of the tower");
+        ok(M.cast(at.x, at.y).object === u.door, view + ": the door is what the scene shows there");
+        ok(M.driveAt(at.x, at.y) && M.driveAt(press.x, press.y), view + ": door and button work the drive");
+        ok(M.cast(press.x, press.y).object === u.eject, view + ": the button under its own picture");
+        // (the bay under the drive's is a blank cover)
+        const below = M.toScreen(M.parts.tower.localToWorld(vec(0, M.parts.tower.worldToLocal(door.min.clone()).y - 150, 23)));
+        eq(M.hitAt(below.x, below.y), { part: "tower", code: null });
+        ok(!M.driveAt(below.x, below.y), view + ": the rest of the tower does not");
+        const proud = M.cast(at.x, at.y).point.z - M.cast(below.x, below.y).point.z;
+        ok(proud > 1 && proud < 6, view + ": the door stands a little proud of the front: " + proud);
+
+        pointerAt("pointermove", at);
+        ok(stage.classList.contains("is-over-drive"), view + ": the pointer shows it can be pressed");
+        eq(w.getComputedStyle(w.document.elementFromPoint(at.x, at.y)).cursor, "pointer");
+        pointerAt("pointermove", below);
+        ok(!stage.classList.contains("is-over-drive"), view + ": not beside it");
+        pointerAt("pointermove", press);
+        ok(stage.classList.contains("is-over-drive"), view + ": over the button too");
+        pointerAt("pointermove", below);
+    }
+    eq([D.isOpen, D.out], [false, 0], "going over it does nothing");
+});
+
+test("drive: a press on it sends the tray out with a CD in it, and another takes it back in", () => {
+    const M = w.Monitor3D, D = w.Drive, u = drive();
+    const shadows = M.webgl.shadowMap;
+    trayHome = u.tray.position.z;
+    const front = u.tray.getWorldPosition(vec()).z; // (shut, the tray's origin is on the tower's front)
+    M.setView("tower");
+    M.render();
+    const start = pose();
+
+    pressAt(doorPoint());
+    eq([D.isOpen, D.moving(), D.out], [true, true, 0], "on its way out");
+    ok(driveLit(), "the light is on while the tray moves");
+    eq(trayOut(), 0, "(no time has gone by yet)");
+    ok(u.slab.visible === false, "still inside");
+
+    // the motor takes its time, starting and stopping gently
+    D.pass(D.TRAVEL / 10);
+    near(D.out, 0.1, 1e-9);
+    const first = trayOut();
+    ok(first > 0, "it comes out");
+    ok(u.slab.visible && u.disc.visible, "and what is in it with it");
+    ok(shadows.needsUpdate, "its shadow goes with it");
+    M.render();
+    ok(!shadows.needsUpdate);
+    D.pass(D.TRAVEL * 4 / 10);
+    near(D.out, 0.5, 1e-9);
+    const half = trayOut();
+    // a frame of the loop: the time since the last one
+    M.glidAt = 0;
+    M.glide(7000);
+    eq(trayOut(), half, "(the first frame only starts the clock)");
+    M.glide(7000 + D.TRAVEL * 4 / 10);
+    near(D.out, 0.9, 1e-9, "the loop takes it on");
+    const late = trayOut();
+    ok(M.needsRender, "and asks for the frame");
+    D.pass(D.TRAVEL); // (more than it needs)
+    eq([D.out, D.place(), D.moving(), D.busy(), D.isOpen], [1, 1, false, false, true], "all the way out, and at rest");
+    const whole = trayOut();
+    near(half, whole / 2, 1e-6, "half way at half time");
+    ok(first < 0.05 * whole && whole - late < 0.05 * whole && half < late, "slow at both ends: " + [first, half, late, whole]);
+    ok(!driveLit(), "the light goes out");
+    M.render();
+    D.pass(5000);
+    ok(!M.needsRender && !shadows.needsUpdate && trayOut() === whole, "it stays out, and nothing more is drawn");
+
+    // the disc: a CD, 12 cm across and thin, lying flat in the tray's well, all of it out of the tower
+    // (the disc lies turned in the tray: the box around its own points, not around its box)
+    const disc = new M.THREE.Box3().setFromObject(u.disc, true), slab = boxOf(u.slab), door = boxOf(u.door);
+    near(disc.max.x - disc.min.x, 12 * TT_CM, 2, "12 cm across");
+    near(disc.max.z - disc.min.z, 12 * TT_CM, 2, "round");
+    ok(disc.max.y - disc.min.y < 0.2 * TT_CM, "thin: " + (disc.max.y - disc.min.y));
+    ok(disc.min.z > front + 5, "its back edge is clear of the tower's front: " + (disc.min.z - front));
+    ok(disc.max.z < door.min.z && disc.min.x > slab.min.x && disc.max.x < slab.max.x, "it lies within the tray, behind the door");
+    ok(disc.min.y > slab.min.y && disc.max.y <= slab.max.y + 1e-6, "in its well, not on top of it");
+    ok(slab.min.z < front - 20, "the tray's own back end is still held by the drive");
+    ok(whole < 16 * TT_CM, "it comes out no further than it has to: " + whole);
+    near(door.max.z - front, whole, 6, "its door went with it");
+    // seen from the tower's view: the label side up, with something written on it
+    near(pose().theta, start.theta, 1e-9, "the camera stayed where it was");
+    eq(M.view, "tower");
+    const at = discPoint();
+    ok(inWindow(at), "the disc is in the window: " + JSON.stringify(at));
+    ok(M.cast(at.x, at.y).object === u.label, "the tower's view looks into the tray: the disc's label is what shows there");
+    const picture = u.label.material.map.image;
+    const px = picture.getContext("2d").getImageData(0, 0, picture.width, picture.height).data;
+    let ink = 0, blue = 0;
+    for (let i = 0; i < px.length; i += 4) {
+        if (px[i] + px[i + 1] + px[i + 2] < 180) ink++;
+        else if (px[i + 2] > px[i] + 12) blue++;
+    }
+    ok(ink > 0.004 * px.length / 4 && ink < 0.1 * px.length / 4, "something is written on it: " + ink);
+    ok(blue > 0.4 * px.length / 4, "on a pale blue top: " + blue);
+    eq(line(), "|", "nothing was typed");
+
+    // a press on the disc (or anywhere on the tray) takes it back in
+    ok(M.driveAt(at.x, at.y));
+    pressAt(at);
+    eq([D.isOpen, D.moving()], [false, true], "on its way in");
+    ok(driveLit());
+    D.pass(D.TRAVEL / 4);
+    near(D.out, 0.75, 1e-9);
+    ok(trayOut() < whole && trayOut() > half, "it goes in");
+    D.pass(D.TRAVEL); // a quarter of that more than it needs
+    eq([D.out, D.moving(), trayOut()], [0, false, 0], "shut");
+    ok(!u.slab.visible && !u.disc.visible, "tray and disc are inside again");
+    // shut on the disc, the drive reads it for a moment: its light flickers
+    near(D.reading, D.READ - D.TRAVEL / 4, 1e-6, "the time left over went into reading the disc");
+    ok(D.busy(), "busy reading");
+    M.render();
+    const seen = new Set();
+    for (let t = 0; t < D.READ; t += D.BLINK / 2) {
+        D.pass(D.BLINK / 2);
+        seen.add(driveLit());
+        eq(driveLit(), D.lit(), "the model's light is the drive's");
+        if (D.busy()) ok(M.needsRender && !shadows.needsUpdate, "frames for the light, but the shadows stay");
+        M.render();
+    }
+    eq([...seen].sort(), [false, true], "on and off");
+    eq([D.reading, D.busy(), D.lit(), driveLit()], [0, false, false, false], "then it is idle, its light dark");
+    D.pass(5000);
+    ok(!M.needsRender, "an idle drive asks for no frame");
+
+    // the button does the same
+    pressAt(ejectPoint());
+    ok(D.isOpen, "the button sends it out");
+    D.pass(D.TRAVEL);
+    near(trayOut(), whole, 1e-9);
+    eq(D.reading, 0, "(nothing to read with the tray out)");
+    pressAt(ejectPoint());
+    D.pass(D.TRAVEL + D.READ);
+    eq([D.isOpen, D.out, D.busy()], [false, 0, false], "and back in");
+    near(pose().theta, start.theta, 1e-9);
+    near(pose().radius, start.radius, 1e-9, "none of that moved the camera");
+});
+
+test("drive: a press while the tray is on its way turns it round, and pressing is neither a drag nor a double click", () => {
+    const M = w.Monitor3D, D = w.Drive, u = drive();
+    const stage = w.document.getElementById("stage3d");
+    trayHome = u.tray.position.z;
+    M.setView("tower");
+    const start = pose();
+
+    pressAt(doorPoint());
+    D.pass(D.TRAVEL * 0.4);
+    near(D.out, 0.4, 1e-9);
+    const there = trayOut();
+    const at = doorPoint(); // (where the door is by now)
+    ok(M.cast(at.x, at.y).object === u.door, "the door on its way");
+    pressAt(at);
+    eq([D.isOpen, D.moving()], [false, true], "it turns round where it is");
+    eq(trayOut(), there, "(not jumping anywhere)");
+    D.pass(D.TRAVEL * 0.1);
+    near(D.out, 0.3, 1e-9);
+    ok(trayOut() < there, "and goes back in from there");
+    pressAt(doorPoint());
+    ok(D.isOpen, "and out again");
+    D.pass(D.TRAVEL * 0.7);
+    eq([D.out, D.moving(), D.reading], [1, false, 0], "the rest of the way, with nothing read on the way");
+
+    // a press that drags on turns no camera, and counts once
+    drag(stage, 160, 40, doorPoint());
+    for (let i = 0; i < 300; i++) M.controls.update();
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().phi, start.phi, 1e-9);
+    eq(M.view, "tower");
+    eq(D.isOpen, false, "one press: on its way in");
+    D.pass(D.TRAVEL + D.READ);
+    // the right button is the camera's
+    const right = doorPoint();
+    w.document.elementFromPoint(right.x, right.y).dispatchEvent(new w.PointerEvent("pointerdown", {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 2, buttons: 2, clientX: right.x, clientY: right.y,
+    }));
+    pointerAt("pointerup", right);
+    eq([D.isOpen, D.busy()], [false, false], "the right button does not work it");
+    for (let i = 0; i < 300; i++) M.controls.update();
+
+    // two presses are two presses: out and in, no zooming in on the tower
+    M.setView("free");
+    const door = doorPoint();
+    pressAt(door);
+    pressAt(door);
+    dblclickAt(door);
+    eq(M.view, "free", "a double click on the drive leaves the camera where it is");
+    eq([D.isOpen, D.out], [false, 0]);
+    const beside = M.toScreen(M.parts.tower.localToWorld(vec(0, 800, 23)));
+    eq(M.hitAt(beside.x, beside.y), { part: "tower", code: null });
+    dblclickAt(beside);
+    eq(M.view, "tower", "anywhere else on the tower it zooms in on it");
+    eq(D.isOpen, false);
+});
+
+test("drive: it is part of the computer (off, it takes no press and its light is dark), and of the 3D scene only", async () => {
+    const M = w.Monitor3D, D = w.Drive, u = drive();
+    trayHome = u.tray.position.z;
+    M.setView("tower");
+    try {
+        pressAt(doorPoint());
+        D.pass(D.TRAVEL / 2);
+        ok(driveLit());
+        pcPower().click();
+        ok(!w.Computer.isOn, "computer off");
+        ok(!D.lit(), "no light without the computer");
+        M.glidAt = 0;
+        M.glide(100);
+        M.glide(150);
+        ok(!driveLit(), "the model's goes out with the next frame");
+        // (a tray under way still gets where it was going)
+        D.pass(D.TRAVEL);
+        eq([D.isOpen, D.out], [true, 1]);
+        const out = trayOut();
+        ok(out > 300, "out: " + out);
+        const at = doorPoint();
+        ok(M.driveAt(at.x, at.y));
+        pressAt(at);
+        eq([D.isOpen, D.moving()], [true, false], "off, a press does nothing");
+        eq(D.toggle(), false, "(the drive says so)");
+        eq(screenText(), "NO SIGNAL", "and the computer stays off");
+
+        pcPower().click();
+        await waitFor(() => w.Terminal.isActive, 20000, "boot");
+        eq([D.isOpen, D.out], [true, 1], "switching it on again leaves the tray where it was");
+        pressAt(doorPoint());
+        eq([D.isOpen, D.moving()], [false, true], "on, it works again");
+        ok(driveLit());
+        D.pass(D.TRAVEL + D.READ);
+        eq([D.out, D.busy()], [0, false]);
+
+        // the CSS monitor has no tower: a tray left out there could not be sent back in
+        pressAt(doorPoint());
+        D.pass(D.TRAVEL / 2);
+        const there = doorPoint();
+        ok(M.driveAt(there.x, there.y) && D.busy());
+        await setViewport(400);
+        eq([D.isOpen, D.out, D.busy()], [false, 0, false], "shut at once");
+        ok(!M.driveAt(there.x, there.y), "no drive on the CSS monitor");
+        D.pass(1000);
+        eq(D.out, 0);
+    } finally {
+        await setViewport(1000);
+        await computerBackOn();
+    }
+    ok(M.enabled);
+    eq([trayOut(), u.slab.visible, driveLit()], [0, false, false], "back in the 3D scene, the drive is shut and idle");
+    pressAt(doorPoint());
+    ok(D.isOpen, "and works");
+});
+
 // --------------------------------------------------------------- keyboard
 
 /** Where the top of a key of the 3D keyboard is drawn. */

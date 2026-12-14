@@ -251,6 +251,7 @@ function reset() {
     w.Turntable.reset(); // the record player off, its arm on its rest, the record still
     w.Guitar.reset(); // the guitar's strings still and silent
     w.Medal.reset(); // the medal hanging straight and still
+    w.Drive.reset(); // the tray of the tower's CD-ROM drive shut, the drive idle
     if (w.Monitor3D.foliage) w.Monitor3D.calm(); // and every leaf where it grew
     // and its loudspeaker as it was before it ever sounded, with nothing real behind it
     const heard = sound = { made: [], asked: [], get: sound ? sound.get : w.Speaker.get };

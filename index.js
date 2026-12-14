@@ -1229,6 +1229,91 @@ var Computer = {
 };
 
 /**
+ * The PC's CD-ROM drive (the 3D scene draws it in the top bay of the tower, see
+ * monitor3d.js): its tray, which has a disc in it. A press on its button, or on
+ * the tray itself, sends the tray out; another one takes it back in, from wherever
+ * it is. The motor takes TRAVEL ms for the whole way. Shut on the disc, the drive
+ * reads it for a moment, its light flickering. It is part of the computer: with
+ * that off a press does nothing (a tray under way still gets where it was going)
+ * and the light is dark. Nothing is drawn here: `onChange` tells whoever draws it.
+ */
+var Drive = {
+    /** Whether the tray is out, or on its way out. */
+    isOpen: false,
+    /** How much of its way out the motor has taken it: 0 = shut, 1 = all the way out. */
+    out: 0,
+    /** How long the whole way takes (ms). */
+    TRAVEL: 1300,
+    /** For how long the drive reads the disc once the tray has shut on it (ms), and how long its light is on or off then. */
+    READ: 2400,
+    BLINK: 120,
+    /** How much of that reading is still to come (ms). */
+    reading: 0,
+    /** Called after anything of the above changed. */
+    onChange: null,
+
+    changed: function () {
+        if (Drive.onChange) Drive.onChange();
+    },
+
+    /** The button (or a push on the tray): out if it was in, in if it was out. Returns whether the drive took it. */
+    toggle: function () {
+        if (!Computer.isOn) return false;
+        Drive.isOpen = !Drive.isOpen;
+        Drive.reading = 0;
+        Drive.changed();
+        return true;
+    },
+
+    /** The tray is on its way. */
+    moving: function () {
+        return Drive.out !== (Drive.isOpen ? 1 : 0);
+    },
+
+    /** The drive is doing something: moving its tray, or reading the disc. */
+    busy: function () {
+        return Drive.moving() || Drive.reading > 0;
+    },
+
+    /** Where the tray is, as a share of its way out (0 to 1): the motor starts and stops it gently. */
+    place: function () {
+        return Drive.out * Drive.out * (3 - 2 * Drive.out);
+    },
+
+    /** Whether its light is on: while the tray moves, and on and off while the disc is read. Never without the computer. */
+    lit: function () {
+        if (!Computer.isOn) return false;
+        return Drive.moving() || (Drive.reading > 0 && Math.floor(Drive.reading / Drive.BLINK) % 2 === 0);
+    },
+
+    /** Time goes by (ms): the tray gets on with its way, and after it has shut the disc is read. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Drive.busy()) return;
+        if (Drive.moving()) {
+            var to = Drive.isOpen ? 1 : 0;
+            var left = Math.abs(to - Drive.out) * Drive.TRAVEL;
+            if (ms < left) {
+                Drive.out += (to ? ms : -ms) / Drive.TRAVEL;
+                ms = 0;
+            } else {
+                Drive.out = to;
+                ms -= left;
+                if (!to) Drive.reading = Drive.READ;
+            }
+        }
+        Drive.reading = Math.max(0, Drive.reading - ms);
+        Drive.changed();
+    },
+
+    /** Shut, at once, and idle. */
+    reset: function () {
+        Drive.isOpen = false;
+        Drive.out = Drive.reading = 0;
+        Drive.changed();
+    }
+};
+
+/**
  * The PC's mouse (the 3D scene draws it on its pad, right of the keyboard, see
  * monitor3d.js, where it is dragged about with the pointer): where it is on the
  * pad, and the arrow on the screen that goes with it (`#mouse-pointer`). The pad

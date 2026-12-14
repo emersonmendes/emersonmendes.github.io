@@ -860,12 +860,15 @@ body.is-3d .stage3d.is-dragging {
 }
 
 /* Over a key of the 3D keyboard (it has no element of its own: see Monitor3D.keyAt), */
-/* over the knob of the record player (Monitor3D.turntableAt), or over a string of    */
-/* the guitar (Monitor3D.stringAt) and while the pointer goes over them, button down  */
+/* over the knob of the record player (Monitor3D.turntableAt), over the tower's       */
+/* CD-ROM drive (Monitor3D.driveAt), or over a string of the guitar                   */
+/* (Monitor3D.stringAt) and while the pointer goes over them, button down             */
 body.is-3d .stage3d.is-over-key,
 body.is-3d .stage3d.is-over-key *,
 body.is-3d .stage3d.is-over-knob,
 body.is-3d .stage3d.is-over-knob *,
+body.is-3d .stage3d.is-over-drive,
+body.is-3d .stage3d.is-over-drive *,
 body.is-3d .stage3d.is-over-string,
 body.is-3d .stage3d.is-over-string *,
 body.is-3d .stage3d.is-strumming,

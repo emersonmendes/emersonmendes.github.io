@@ -51,6 +51,22 @@ var TOWER_Z = 0;
 var TOWER_PANEL_Z = 22;                 // how far the raised centre of its front sticks out
 var TOWER_BUTTONS_Y = 336;              // height of the power button, reset and LED above the desk
 var TOWER_RESET_DX = 70;                // reset sits right of the power button, the LED left of it
+var TOWER_PANEL = { w: 420, h: 1040, y: 60 }; // the raised centre of its front: its size, and its bottom edge above the desk
+/**
+ * The tower's CD-ROM drive, in the top bay of that panel (x from the panel's middle,
+ * y above the desk): the tray's door, the tray behind it (how wide, how long, how
+ * thick, and how far its top is under the door's middle), how far it comes out, the
+ * disc in it (a CD: 12 cm, with a 15 mm hole; 1.2 mm thick), the button and the light.
+ */
+var CD_DOOR = { w: 384, h: 52, y: 1054, d: 10, proud: 3 };
+var CD_TRAY = { w: 364, l: 430, h: 14, top: -4, well: 6, lip: 14 }; // well: how deep the disc lies in it; lip: from the door to the well
+var CD_TRAVEL = 372;
+var CD_R = 168;
+var CD_HOLE = 21;
+var CD_THICK = 3.4;
+var CD_TURN = 0.3;                      // how the disc happens to lie in the tray (rad)
+var CD_BUTTON = { x: 151, y: 1008, w: 50, h: 16 };
+var CD_LED = { x: 96, y: 1008 };
 
 // Office desk under both (about 110 × 64 cm at the monitor's scale) and the floor below it
 var DESK_X0 = -1250;
@@ -843,12 +859,22 @@ function towerFascia(w, h) {
             ctx.fill();
         };
 
-        // CD-ROM drive: tray, two holes and the eject button
+        // CD-ROM drive: the slot its tray comes out of (the tray's door covers it, see
+        // buildDrive), and under it the headphone socket, the volume wheel and the
+        // hole for a paper clip; its button and its light are real
+        var at = function (y) { // (from a height above the desk to the picture's own)
+            return TOWER_PANEL.y + h - y;
+        };
         frame(12, 14, w - 24, 100, 3);
-        frame(18, 20, w - 36, 52, 2);
-        blob(148, 92, 2.6, 2.6, "#4a4a45");
-        blob(216, 92, 2.6, 2.6, "#4a4a45");
-        frame(336, 84, 50, 16, 2);
+        ctx.fillStyle = "#141413";
+        ctx.fillRect(w / 2 - CD_DOOR.w / 2 + 3, at(CD_DOOR.y) - CD_DOOR.h / 2 + 3, CD_DOOR.w - 6, CD_DOOR.h - 6);
+        blob(48, at(CD_BUTTON.y), 4.2, 4.2, "#2b2b29");
+        ctx.fillStyle = "#bdbdb8";
+        ctx.fillRect(70, at(CD_BUTTON.y) - 5, 34, 10);
+        ctx.fillStyle = LINE;
+        for (var notch = 72; notch < 104; notch += 4) ctx.fillRect(notch, at(CD_BUTTON.y) - 5, 1, 10);
+        blob(w / 2 + CD_BUTTON.x - CD_BUTTON.w / 2 - 14, at(CD_BUTTON.y), 1.6, 1.6, "#2b2b29");
+        frame(w / 2 + CD_BUTTON.x - CD_BUTTON.w / 2 - 1.5, at(CD_BUTTON.y) - CD_BUTTON.h / 2 - 1.5, CD_BUTTON.w + 3, CD_BUTTON.h + 3, 2);
         // three blank 5.25" covers
         [124, 242, 360, 478].forEach(function (y) {
             seam(0, y, w);
@@ -928,8 +954,8 @@ function buildTower(leds, buttons) {
         return mesh;
     };
     var BEZEL = 50;                    // depth of the plastic front
-    var PANEL_W = 420, PANEL_H = 1040; // the raised centre of the front
-    var PANEL_Y = 60;                  // its bottom edge
+    var PANEL_W = TOWER_PANEL.w, PANEL_H = TOWER_PANEL.h; // the raised centre of the front
+    var PANEL_Y = TOWER_PANEL.y;       // its bottom edge
     var PANEL_Z = TOWER_PANEL_Z;
 
     add(new THREE.Mesh(new THREE.BoxGeometry(TOWER_W - 20, TOWER_H - 30, TOWER_D - BEZEL), metal),
@@ -988,8 +1014,189 @@ function buildTower(leds, buttons) {
     back.rotation.y = Math.PI;
     back.castShadow = false;
 
+    buildDrive(group, leds, plastic);
+
     group.position.set(TOWER_X, GROUND_Y, TOWER_Z);
     return group;
+}
+
+/**
+ * What is written on the disc in the drive: a recordable CD with a matt top, the
+ * maker's small print, and a name on it in felt pen. `S` px across.
+ */
+function cdLabel() {
+    var S = 512, c = S / 2, k = c / CD_R; // (k: pixels to the model unit)
+    var rand = seeded(7);
+    return canvasTexture(S, S, 1, function (ctx) {
+        var disc = function (r, style) {
+            ctx.fillStyle = style;
+            ctx.beginPath();
+            ctx.arc(c, c, r * k, 0, Math.PI * 2);
+            ctx.fill();
+        };
+        var circle = function (r, width, style) {
+            ctx.strokeStyle = style;
+            ctx.lineWidth = width * k;
+            ctx.beginPath();
+            ctx.arc(c, c, r * k, 0, Math.PI * 2);
+            ctx.stroke();
+        };
+        ctx.fillStyle = "#dfe3e6";
+        ctx.fillRect(0, 0, S, S);              // the clear rim
+        var top = ctx.createLinearGradient(0, 0, S, S);
+        top.addColorStop(0, "#b9c8d9");
+        top.addColorStop(0.5, "#a6b8cc");
+        top.addColorStop(1, "#b3c3d5");
+        disc(CD_R - 3, top);                   // the printed top
+        disc(64, "#eef0ee");                   // the white band around the hub,
+        circle(64, 1.2, "rgba(196, 150, 84, 0.75)");
+        disc(53, "#c5c9cb");                   // and the hub: clear plastic, with its stacking ring
+        circle(47, 1.6, "rgba(120, 126, 130, 0.55)");
+        circle(36, 0.8, "rgba(255, 255, 255, 0.6)");
+        circle(CD_HOLE + 1, 2, "rgba(110, 116, 120, 0.5)");
+
+        // small print, under the hub
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(70, 86, 106, 0.8)";
+        ctx.font = "bold " + (17 * k).toFixed(1) + "px Helvetica, Arial, sans-serif";
+        ctx.fillText("CD-R", c, c + 92 * k);
+        ctx.font = (9.5 * k).toFixed(1) + "px Helvetica, Arial, sans-serif";
+        ctx.fillText("700 MB  \u00b7  80 min  \u00b7  52x", c, c + 110 * k);
+        ctx.strokeStyle = "rgba(70, 86, 106, 0.45)";
+        ctx.lineWidth = 0.6 * k;
+        [124, 136, 148].forEach(function (y) { // lines to write on
+            var half = Math.sqrt(Math.pow(CD_R - 16, 2) - y * y);
+            ctx.beginPath();
+            ctx.moveTo(c - half * k, c + y * k);
+            ctx.lineTo(c + half * k, c + y * k);
+            ctx.stroke();
+        });
+
+        // and what somebody wrote on it, over the hub: letter by letter, none quite
+        // like the one before, whatever the font
+        var text = "emerson.txt", size = 30 * k;
+        ctx.font = "italic bold " + size.toFixed(1) + "px 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', 'Comic Neue', cursive";
+        ctx.fillStyle = "#1c2230";
+        ctx.save();
+        ctx.translate(c, c - 104 * k);
+        ctx.rotate(-0.07);
+        var widths = text.split("").map(function (ch) {
+            return ctx.measureText(ch).width * 0.97;
+        });
+        var x = -widths.reduce(function (a, b) { return a + b; }, 0) / 2;
+        text.split("").forEach(function (ch, i) {
+            ctx.save();
+            ctx.translate(x + widths[i] / 2, (rand() - 0.5) * size * 0.1);
+            ctx.rotate((rand() - 0.5) * 0.14);
+            ctx.fillText(ch, 0, 0);
+            ctx.restore();
+            x += widths[i];
+        });
+        // (underlined in one stroke, not quite straight)
+        ctx.strokeStyle = "#1c2230";
+        ctx.lineWidth = 2.2 * k;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-x, size * 0.62);
+        ctx.quadraticCurveTo(0, size * 0.74, x * 0.94, size * 0.58);
+        ctx.stroke();
+        ctx.restore();
+    });
+}
+
+/**
+ * The tower's CD-ROM drive (see Drive in index.js), added to the tower's group: the
+ * tray with its door, which is all of the drive that moves (`userData.tray`: a group
+ * whose origin is the middle of the door, on the tower's front while it is shut), the
+ * disc lying in it, the button and the light. The slot in the tower's front is only
+ * painted (towerFascia): shut, the door covers it. `userData.slide(share)` puts the
+ * tray at a share of its way out. Every mesh a press on which works the drive has
+ * `userData.drive`.
+ */
+function buildDrive(tower, leds, plastic) {
+    var D = CD_DOOR, T = CD_TRAY;
+    var front = TOWER_PANEL_Z;
+    var cast = function (mesh) {
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.userData.drive = true;
+        return mesh;
+    };
+    var tray = new THREE.Group();
+    tray.position.set(0, D.y, front);
+
+    // the door: a plate with rounded edges, standing a little proud of the front
+    var BEVEL = 2;
+    var door = cast(new THREE.Mesh(new THREE.ExtrudeGeometry(
+        roundedRect(new THREE.Shape(), -D.w / 2 + BEVEL, -D.h / 2 + BEVEL, D.w / 2 - BEVEL, D.h / 2 - BEVEL, 3),
+        { depth: D.d - 2 * BEVEL, bevelEnabled: true, bevelThickness: BEVEL, bevelSize: BEVEL, bevelSegments: 2, curveSegments: 6 }
+    ).translate(0, 0, D.proud - D.d + BEVEL), plastic));
+
+    // the tray, flat behind it: a slab with a round well for the disc. Drawn from above
+    // (x to the right, y = how far behind the door) and laid down. (Its floor is whole:
+    // the edges of an opening under the disc showed through the disc, seen from afar)
+    var outline = function () {
+        return roundedRect(new THREE.Shape(), -T.w / 2, 0, T.w / 2, T.l, 12);
+    };
+    var middle = T.lip + CD_R + 4;   // of the well, behind the door
+    var floor = outline(), rim = outline();
+    rim.holes.push(new THREE.Path().absarc(0, middle, CD_R + 4, 0, Math.PI * 2, false));
+    var lay = function (shape, thick, y) {
+        return new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false, curveSegments: 24 })
+            .rotateX(-Math.PI / 2).translate(0, y, D.proud - D.d);
+    };
+    var bottom = T.top - T.h;
+    var beige = new THREE.MeshStandardMaterial({ color: 0xcdccc5, roughness: 0.55 });
+    var slab = new THREE.Group();
+    slab.add(
+        cast(new THREE.Mesh(lay(floor, T.h - T.well, bottom), beige)),
+        cast(new THREE.Mesh(lay(rim, T.well, T.top - T.well), beige))
+    );
+
+    // the disc in the well: label up (a picture on a ring of its own, just over it)
+    var disc = new THREE.Group();
+    disc.position.set(0, T.top - T.well, D.proud - D.d - middle);
+    disc.rotation.y = CD_TURN;
+    var round = new THREE.Shape().absarc(0, 0, CD_R, 0, Math.PI * 2, false);
+    round.holes.push(new THREE.Path().absarc(0, 0, CD_HOLE, 0, Math.PI * 2, true));
+    var body = cast(new THREE.Mesh(
+        new THREE.ExtrudeGeometry(round, { depth: CD_THICK, bevelEnabled: false, curveSegments: 32 }).rotateX(-Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0xdfe6e4, roughness: 0.2, metalness: 0.6 })
+    ));
+    var label = cast(new THREE.Mesh(
+        new THREE.RingGeometry(CD_HOLE, CD_R, 64).rotateX(-Math.PI / 2).translate(0, CD_THICK + 0.15, 0),
+        new THREE.MeshStandardMaterial({ map: cdLabel(), roughness: 0.42, metalness: 0.2 })
+    ));
+    label.castShadow = false;
+    disc.add(body, label);
+    tray.add(door, slab, disc);
+
+    // on the drive's front, under the tray: the button and the light
+    var button = cast(new THREE.Mesh(
+        new THREE.BoxGeometry(CD_BUTTON.w, CD_BUTTON.h, 6),
+        new THREE.MeshStandardMaterial({ color: 0xc9c8c0, roughness: 0.4 })
+    ));
+    button.position.set(CD_BUTTON.x, CD_BUTTON.y, front + 1);
+    leds.drive = buildLed(tower, CD_LED.x, CD_LED.y, front + 0.4, 3.6);
+    tower.add(tray, button);
+
+    var u = tower.userData;
+    u.tray = tray;
+    u.door = door;
+    u.slab = slab;
+    u.disc = disc;
+    u.label = label;
+    u.eject = button;
+    /** Puts the tray at a share of its way out (0 = shut); returns whether that moved it. */
+    u.slide = function (share) {
+        var z = front + share * CD_TRAVEL;
+        var moved = tray.position.z !== z;
+        tray.position.z = z;
+        // (shut, there is nothing of it to see but the door)
+        slab.visible = disc.visible = share > 0;
+        return moved;
+    };
+    u.slide(0);
 }
 
 // ---------------------------------------------------------------------- desk
@@ -3809,13 +4016,14 @@ var Monitor3D = {
             };
         }
         if (view === "tower") {
-            // its front, a little from the monitor's side and from above
+            // its front, from the monitor's side and from above: high enough to look
+            // into the tray of its CD-ROM drive when that is out
             target = new THREE.Vector3(TOWER_X, GROUND_Y + TOWER_H / 2, TOWER_Z - TOWER_D / 2);
             return {
                 target: target,
-                theta: 0.2,
-                phi: 1.45,
-                radius: Monitor3D.fitDistance(TOWER_W * 1.6, TOWER_H * 1.22) + TOWER_D / 2,
+                theta: 0.35,
+                phi: 1.15,
+                radius: Monitor3D.fitDistance(TOWER_W * 1.6, TOWER_H * 1.3) + TOWER_D / 2,
                 min: Monitor3D.reach(parts.tower, target) + CLEAR
             };
         }
@@ -4105,6 +4313,31 @@ var Monitor3D = {
     },
 
     /**
+     * Whether what is drawn at a point of the page is the tower's CD-ROM drive: its
+     * button, or its tray with what is in it (a press there sends the tray out or in).
+     * Not where something else stands in front of it.
+     */
+    driveAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return !!hit && hit.object.userData.drive === true;
+    },
+
+    /** The drive of the model follows Drive (index.js): how far out its tray is, and its light. */
+    syncDrive: function () {
+        var D = window.Drive;
+        var moved = Monitor3D.parts.tower.userData.slide(D.place()); // (the tray casts a shadow; the light does not)
+        Monitor3D.setLed(Monitor3D.leds.drive, D.lit() ? LED_AMBER : null);
+        Monitor3D.requestRender(moved);
+    },
+
+    /** The drive's tray gets on for as long as the last frame took (Drive keeps where it is). */
+    glide: function (now) {
+        var ms = Monitor3D.glidAt ? now - Monitor3D.glidAt : 0;
+        Monitor3D.glidAt = now;
+        window.Drive.pass(ms);
+    },
+
+    /**
      * The string of the guitar that a click at a point of the page plucks: 0 (the 6th,
      * the lowest) to 5 (the 1st). It is the one nearest to what is drawn there, between
      * the saddle and the nut and no further from the string than half way to the next
@@ -4362,6 +4595,7 @@ var Monitor3D = {
         window.Turntable.onChange = Monitor3D.syncTurntable;
         window.Guitar.onChange = Monitor3D.syncStrings;
         window.Medal.onChange = Monitor3D.syncMedal;
+        window.Drive.onChange = Monitor3D.syncDrive;
         Monitor3D.foliage = [parts.shelf.userData.leaves, parts.plant.userData.leaves];
         scene.add(Monitor3D.screenMesh);
         for (var name in parts) scene.add(parts[name]);
@@ -4571,6 +4805,10 @@ var Monitor3D = {
                 e.stopPropagation();
                 e.preventDefault();
                 window.Turntable.toggle();
+            } else if (hit.object.userData.drive) {
+                e.stopPropagation();
+                e.preventDefault();
+                window.Drive.toggle();
             } else if (hit.object.userData.control === "arm" && !grip && !swing) {
                 swing = { id: e.pointerId, y: hit.point.y, lead: player().angle(window.Turntable.arm) - player().bearing(hit.point) };
                 take(e, "is-holding-arm");
@@ -4600,6 +4838,7 @@ var Monitor3D = {
             stage.classList.toggle("is-over-mouse", !!hit && hit.object.userData.mouse === true);
             stage.classList.toggle("is-over-knob", control === "knob");
             stage.classList.toggle("is-over-arm", control === "arm");
+            stage.classList.toggle("is-over-drive", !!hit && hit.object.userData.drive === true);
             stage.classList.toggle("is-over-medal", !!hit && hit.object.userData.hangs === true);
             stage.classList.toggle("is-over-string", !!hit && Monitor3D.stringOf(hit) !== null);
         });
@@ -4610,14 +4849,16 @@ var Monitor3D = {
         });
 
         // A double click on one of the models zooms in on it. Not on the terminal (it
-        // selects a word there), on a button, on a key or on the record player's knob:
-        // those were two clicks. Nor on a string of the guitar seen from as near as its
-        // own view: there it is played, and the camera must stay where it is
+        // selects a word there), on a button, on a key, on the record player's knob or
+        // on the tower's CD-ROM drive: those were two clicks. Nor on a string of the
+        // guitar seen from as near as its own view: there it is played, and the camera
+        // must stay where it is
         stage.addEventListener("dblclick", function (e) {
             if (e.target.closest(".crt-screen, button")) return;
             var hit = Monitor3D.hitAt(e.clientX, e.clientY);
             var knob = Monitor3D.turntableAt(e.clientX, e.clientY);
             if (knob && knob.control === "knob") return;
+            if (Monitor3D.driveAt(e.clientX, e.clientY)) return;
             if (Monitor3D.stringAt(e.clientX, e.clientY) !== null) {
                 var near = Monitor3D.poseOf("guitar");
                 if (Monitor3D.camera.position.distanceTo(near.target) < near.radius * 1.1) return;
@@ -4716,6 +4957,7 @@ var Monitor3D = {
         Monitor3D.syncMouse();
         Monitor3D.syncTurntable();
         Monitor3D.syncStrings();
+        Monitor3D.syncDrive();
         Monitor3D.resize();
         if (Monitor3D.view === "custom") Monitor3D.render();
         else Monitor3D.setView(Monitor3D.view, false);
@@ -4754,6 +4996,8 @@ var Monitor3D = {
         // nor a medal or plants, left swinging
         window.Medal.reset();
         Monitor3D.calm();
+        // nor a tower: a tray left out could not be sent back in
+        window.Drive.reset();
     },
 
     /** Turns 3D on or off to match the viewport, and keeps its size up to date. */
@@ -4840,7 +5084,7 @@ var Monitor3D = {
 
     loop: function () {
         cancelAnimationFrame(Monitor3D.raf);
-        Monitor3D.spunAt = Monitor3D.rangAt = Monitor3D.dangledAt = Monitor3D.rustledAt = 0;
+        Monitor3D.spunAt = Monitor3D.rangAt = Monitor3D.dangledAt = Monitor3D.rustledAt = Monitor3D.glidAt = 0;
         Monitor3D.waftedAt = -Infinity;
         var frame = function (now) {
             if (!Monitor3D.enabled) return;
@@ -4850,7 +5094,8 @@ var Monitor3D = {
             Monitor3D.spin(now); // (asks for a frame while the record turns)
             Monitor3D.ring(now); // (and while a string of the guitar swings,
             Monitor3D.dangle(now); // the medal on the wall,
-            Monitor3D.rustle(now); // or a leaf that was touched)
+            Monitor3D.rustle(now); // or a leaf that was touched,
+            Monitor3D.glide(now); // or the tray of the tower's drive goes out or in)
             Monitor3D.waft(now); // (and so does the steam over the mug, while it is in sight)
             if (Monitor3D.needsRender) Monitor3D.render();
         };
