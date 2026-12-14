@@ -1542,6 +1542,77 @@ test("scenery: shelves, a poster, a guitar and a plant along the back wall", asy
     }
 });
 
+test("scenery: the mug on the shelves is a white one with the Java cup printed on its front", async () => {
+    const M = w.Monitor3D;
+    const V = M.THREE.Vector3;
+    const CM = 28; // (model units to the centimetre)
+    M.scene.updateMatrixWorld();
+    const mug = M.parts.shelf.userData.mug;
+    ok(mug && mug.isMesh, "the mug's printed wall");
+    const box = boxOf(mug), size = box.getSize(new V()), centre = box.getCenter(new V());
+    near(size.x, 8 * CM, 3, "8 cm across");
+    near(size.z, 8 * CM, 3, "round");
+    ok(size.y > 8.5 * CM && size.y < 9.5 * CM, "about 9 cm tall: " + size.y / CM);
+    ok(boxOf(M.parts.shelf).containsBox(box), "among the shelves");
+
+    // the print: white all round, and in the middle red steam over a blue cup and its saucer, and the name in red
+    const picture = mug.material.map.image;
+    const ctx = picture.getContext("2d");
+    const pixel = (x, y) => [...ctx.getImageData(Math.round(picture.width * x), Math.round(picture.height * y), 1, 1).data];
+    const white = (c) => c[0] > 230 && c[1] > 230 && c[2] > 225;
+    const red = (c) => c[0] > 180 && c[1] < 90 && c[2] < 90;
+    const blue = (c) => c[2] > 150 && c[0] < 80 && c[1] > 80;
+    for (const at of [[0.1, 0.5], [0.9, 0.5], [0.3, 0.1], [0.7, 0.9], [0.5, 0.04]]) ok(white(pixel(at[0], at[1])), "white at " + at + ": " + pixel(at[0], at[1]));
+    ok(red(pixel(0.513, 0.3)), "steam: " + pixel(0.513, 0.3));
+    ok(blue(pixel(0.5, 0.445)), "the cup's rim: " + pixel(0.5, 0.445));
+    ok(blue(pixel(0.5, 0.69)), "the saucer: " + pixel(0.5, 0.69));
+    ok(white(pixel(0.5, 0.55)), "white between two lines of the cup: " + pixel(0.5, 0.55));
+    // (the letters depend on the font: count what is red in their band, and nothing blue there)
+    const band = ctx.getImageData(0, Math.round(picture.height * 0.76), picture.width, Math.round(picture.height * 0.14)).data;
+    let letters = 0, stray = 0;
+    for (let i = 0; i < band.length; i += 4) {
+        const c = [band[i], band[i + 1], band[i + 2]];
+        if (red(c)) letters++;
+        if (blue(c)) stray++;
+    }
+    ok(letters > 800, "\"Java\" under the cup: " + letters + " red pixels");
+    eq(stray, 0, "the name is all red");
+
+    // the middle of the print is the mug's front: it faces the room, a little towards the desk
+    const uv = mug.geometry.attributes.uv, normals = mug.geometry.attributes.normal;
+    let middle = 0;
+    for (let i = 1; i < uv.count; i++) if (Math.abs(uv.getX(i) - 0.5) < Math.abs(uv.getX(middle) - 0.5)) middle = i;
+    near(uv.getX(middle), 0.5, 1e-6, "a column of the wall carries the print's middle");
+    const front = new V().fromBufferAttribute(normals, middle).transformDirection(mug.matrixWorld);
+    ok(front.z > 0.9 && front.x > 0.1 && Math.abs(front.y) < 1e-6, "the print faces the room: " + front.toArray());
+
+    // it stands on a board, and its handle is on the left of the print, as in the picture it was copied from
+    const ray = new M.THREE.Raycaster();
+    const left = new V(-front.z, 0, front.x);
+    const first = (from, dir) => {
+        ray.set(from, dir);
+        return ray.intersectObject(M.parts.shelf, true)[0];
+    };
+    const board = first(centre.clone().addScaledVector(left, -6 * CM), new V(0, -1, 0));
+    ok(board && box.min.y - board.point.y >= 0 && box.min.y - board.point.y < 12, "on a board: " + (board && box.min.y - board.point.y));
+    const handle = first(centre.clone().addScaledVector(left, 11 * CM), left.clone().negate());
+    const bare = first(centre.clone().addScaledVector(left, -11 * CM), left);
+    ok(11 * CM - handle.distance > 6.5 * CM, "a handle on the left: " + (11 * CM - handle.distance) / CM + " cm from the middle");
+    near(11 * CM - bare.distance, 4 * CM, 2, "none on the right");
+    ok(bare.object === mug, "(the wall itself there)");
+
+    // and the print is what the scene shows there, from the shelves' view and from the room's
+    const spot = centre.clone().addScaledVector(front, 4 * CM);
+    for (const view of ["shelf", "room"]) {
+        M.setView(view);
+        ok(inWindow(M.toScreen(spot)), view + ": the print is in the window");
+        ray.set(M.camera.position, spot.clone().sub(M.camera.position).normalize());
+        ok(ray.intersectObjects(Object.keys(M.parts).map((name) => M.parts[name]), true)[0].object === mug, view + ": nothing stands in front of the print");
+        const at = M.toScreen(spot);
+        eq(M.hitAt(at.x, at.y).part, "shelf", view + ": it belongs to the shelves");
+    }
+});
+
 test("scenery: the room view stands back to show it all: from the menu, or a double click on a wall or the floor", async () => {
     const M = w.Monitor3D;
     const V = M.THREE.Vector3;

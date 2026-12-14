@@ -128,6 +128,11 @@ var SHELF_W = 104 * CM;
 var SHELF_D = 32 * CM;
 var SHELF_H = 172 * CM;
 var SHELF_BOARDS = [10 * CM, 55.5 * CM, 96 * CM, 137 * CM]; // top of each board, above the floor
+var MUG_R = 4;                          // the mug on the shelves, in centimetres: radius, height,
+var MUG_H = 9.5;
+var MUG_X = 0.04 * SHELF_W;             // where it stands on its board, from the shelves' middle,
+var MUG_TURN = 0.3;                     // and how far its print is turned to the room (rad)
+var MUG_WHITE = 0xf3f2ed;
 var POSTER_X = 300;
 var POSTER_Y = GROUND_Y + 2460;         // its centre: the tower must not cover it seen from the front
 var POSTER_W = 60 * CM;                 // the print; the moulding goes around it
@@ -1969,21 +1974,99 @@ function penguinFigure() {
     return pieces;
 }
 
-/** A coffee mug (in centimetres), handle to the right. */
-function mug() {
-    var BLACK = 0x161618;
-    return [
-        tubAt(3.7, 4, 9.5, 0, 0, 0, BLACK, 28),
-        tint(new THREE.CircleGeometry(3.45, 28).rotateX(-Math.PI / 2).translate(0, 9.52, 0), 0x2a1a10),
-        tint(new THREE.TorusGeometry(2.5, 0.55, 8, 18, Math.PI).rotateZ(-Math.PI / 2).translate(3.9, 4.8, 0), BLACK)
+/**
+ * The print that goes all the way round the mug (w × h in centimetres): a steaming
+ * cup and "Java" on white, in the middle of the picture, which is the mug's front.
+ * Drawn in the pixels of the picture it was copied from (36 to the centimetre).
+ */
+function mugPrint(w, h) {
+    return canvasTexture(w, h, 40, function (ctx) {
+        var RED = "#e12a26", BLUE = "#1d70b7";
+        ctx.fillStyle = new THREE.Color(MUG_WHITE).getStyle();
+        ctx.fillRect(0, 0, w, h);
+        ctx.translate(w / 2, h / 2);
+        ctx.scale(1 / 36, 1 / 36);
+        ctx.translate(-269, -227);
+
+        var fill = function (color, d) {
+            ctx.fillStyle = color;
+            ctx.fill(new Path2D(d));
+        };
+        /** A line of the cup: thick in the middle, sagging, with a point at each end. */
+        var swoosh = function (x0, y0, x1, y1, sag, thick) {
+            var mx = (x0 + x1) / 2, my = (y0 + y1) / 2 + sag;
+            ctx.fillStyle = BLUE;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.bezierCurveTo(x0 + (mx - x0) * 0.3, my + thick, x1 - (x1 - mx) * 0.3, my + thick, x1, y1);
+            ctx.bezierCurveTo(x1 - (x1 - mx) * 0.4, my - thick, x0 + (mx - x0) * 0.4, my - thick, x0, y0);
+            ctx.fill();
+        };
+        // steam: a big flame and a smaller one to its right
+        fill(RED, "M289,96 C301,124 247,140 250,168 C251,180 258,189 266,197 C257,181 260,168 272,154 C287,137 298,121 289,96 Z");
+        fill(RED, "M303,131 C285,138 270,151 281,166 C290,178 286,187 277,195 C297,186 302,173 293,161 C286,151 287,142 303,131 Z");
+        // cup: rim, two lines down its side, and its handle
+        swoosh(222, 204, 300, 205, 9, 5.5);
+        swoosh(228, 223, 296, 225, 8, 5);
+        swoosh(233, 242, 290, 244, 7, 4.5);
+        ctx.strokeStyle = BLUE;
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(307, 201);
+        ctx.bezierCurveTo(338, 196, 336, 228, 304, 236);
+        ctx.stroke();
+        // saucer
+        swoosh(213, 259, 306, 263, 11, 5.5);
+        swoosh(222, 277, 329, 272, 19, 5);
+        // the name
+        ctx.fillStyle = RED;
+        ctx.font = "60px 'Liberation Sans', Helvetica, Arial, sans-serif";
+        ctx.textBaseline = "alphabetic";
+        var name = ctx.measureText("Java").width || 122;
+        ctx.translate(208, 352);
+        ctx.scale(122 / name, 1);
+        ctx.fillText("Java", 0, 0);
+    });
+}
+
+/**
+ * A white coffee mug with that print, as in the picture it was copied from (in
+ * centimetres, standing on the origin). Front to +z and handle to the left of it,
+ * the whole turned by `turn` around itself. Returns { pieces, wall }: the plain
+ * parts, for fuse(), and the wall that carries the print, a geometry with UVs.
+ */
+function mug(turn) {
+    var R = MUG_R, H = MUG_H;
+    var Y0 = 0.3, Y1 = H - 0.2;         // the wall, between the rounded foot and the rim
+    var COFFEE = H - 1.3;
+    var profile = function (points) {
+        return new THREE.LatheGeometry(points.map(function (p) {
+            return new THREE.Vector2(p[0], p[1]);
+        }), 40);
+    };
+    var ear = new THREE.CatmullRomCurve3([[-R + 0.3, 7.5], [-R - 1.7, 7.7], [-R - 2.9, 6.3], [-R - 2.8, 4], [-R - 1.6, 2.5], [-R + 0.3, 2.1]].map(function (p) {
+        return new THREE.Vector3(p[0], p[1], 0);
+    }));
+    var pieces = [
+        tint(profile([[0, 0], [R - 0.3, 0], [R, Y0]]), MUG_WHITE),
+        tint(profile([[R, Y1], [R - 0.08, H], [R - 0.3, H], [R - 0.38, Y1], [R - 0.38, COFFEE]]), MUG_WHITE),
+        tint(new THREE.CircleGeometry(R - 0.38, 40).rotateX(-Math.PI / 2).translate(0, COFFEE, 0), 0x2a1a10),
+        tint(new THREE.TubeGeometry(ear, 24, 0.55, 10).scale(1, 1, 1.35), MUG_WHITE)
     ];
+    // (its picture starts and ends at the back, so that the middle of it is at +z)
+    var wall = new THREE.CylinderGeometry(R, R, Y1 - Y0, 40, 1, true, Math.PI).translate(0, (Y0 + Y1) / 2, 0);
+    pieces.concat(wall).forEach(function (g) {
+        g.rotateY(turn || 0);
+    });
+    return { pieces: pieces, wall: wall, print: mugPrint(2 * Math.PI * R, Y1 - Y0) };
 }
 
 /**
  * The shelves: black steel posts, wooden boards with a strip of warm light under the
  * upper ones, and on them books, a trailing plant, a penguin, a cage lamp, a mug, a
  * small plant and two storage boxes. Built from the floor up, x centred, z = 0 at
- * the back.
+ * the back. group.userData.mug is the mug's printed wall.
  */
 function buildShelf() {
     var group = new THREE.Group();
@@ -2088,7 +2171,12 @@ function buildShelf() {
     group.add(bulbGlow);
 
     // mug and a small plant in a concrete pot
-    gloss.push.apply(gloss, stand(mug(), 0.04 * W, board(1), D * 0.55));
+    var cup = mug(MUG_TURN);
+    gloss.push.apply(gloss, stand(cup.pieces, MUG_X, board(1), D * 0.55));
+    var printed = new THREE.Mesh(stand([cup.wall], MUG_X, board(1), D * 0.55)[0], new THREE.MeshStandardMaterial({ map: cup.print, roughness: 0.3 }));
+    printed.castShadow = printed.receiveShadow = true;
+    group.add(printed);
+    group.userData.mug = printed;
     var POT_X = 0.3 * W, POT_Z = D * 0.5;
     matte.push.apply(matte, stand([
         tubAt(4.6, 5.8, 8.5, 0, 0, 0, 0xa9a69f, 24),
