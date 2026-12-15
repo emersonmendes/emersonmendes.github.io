@@ -275,6 +275,10 @@ var SHELF_SET = {
 // `h` cm high from the board to the tip of its mast, its middle at `x` (a share of SHELF_W)
 // and `z` cm from the back of the shelves
 var SKY_TOWER = { x: 0.105, z: 24, h: 29, text: "Sky Tower - Auckland - New Zealand" };
+// And left of the tower another one: a Barcelos rooster, the painted one of Portugal, on a
+// base with the country's name; placed and sized likewise (`x` and `z`: the middle of its
+// base), and turned a little, by `turn`, towards the desk
+var ROOSTER = { x: -0.034, z: 23, h: 24, turn: 0.16, text: "Portugal" };
 var SHELF_LAMP = { light: 1.3, near: 22, reach: 240 }; // the cage lamp on them: how bright it makes what is `near` cm from it (further away, less), and how far its light gets at all (cm)
 var POSTER_X = 300;
 var POSTER_Y = GROUND_Y + 2460;         // its centre: the tower must not cover it seen from the front
@@ -4192,10 +4196,397 @@ function buildSkyTower() {
 }
 
 /**
+ * The Barcelos rooster, in pixels of the picture it was modelled after (x to the right, y
+ * down), where it is ROOSTER_H high, stands on y = ROOSTER_AT.y and its base is turned
+ * around x = ROOSTER_AT.x. Outlines of the two flat pieces, the comb and the tail, each
+ * from its tip round its outer edge (as far as `outer`) and back along the inner one;
+ * `nicks` = where small notches are cut in that edge.
+ */
+var ROOSTER_H = 505;
+var ROOSTER_AT = { x: 223.5, y: 552 };
+var ROOSTER_COMB = {
+    line: [
+        [208, 205], [200, 201], [192, 190], [183, 177], [175, 165], [171, 155], [168, 140], [168.5, 125], [172, 108], [179, 93], [190, 78],
+        [202, 67], [215, 58], [229, 51.5], [243, 48], [257, 47], [271, 48], [285, 52], [297, 60], [308, 70], [317, 82], [323, 95], [325, 108],
+        [324.5, 124], [321, 140], [314, 156], [302, 169], [288, 180], [272, 184], [252, 178], [236, 168], [226, 159], [215, 155], [207, 159],
+        [204, 168], [206, 182], [209, 196]
+    ],
+    outer: [288, 180], nicks: [[175, 165], [172, 108], [229, 51.5], [297, 61], [324.5, 124]]
+};
+var ROOSTER_TAIL = {
+    line: [
+        [128, 405], [112, 401], [98, 394.5], [84, 386], [69, 374], [57, 361], [46, 346], [38, 329], [34, 312], [33, 294], [35, 277], [40, 258],
+        [48, 241], [59, 226], [74, 212], [91, 203.5], [108, 199.5], [124, 199.5], [141, 203.5], [157, 210], [171, 221], [182, 234], [189, 248],
+        [192, 264], [193, 281], [196, 300], [208, 312], [212, 340], [195, 372], [172, 384], [159, 381], [154, 362], [148, 347], [138, 339.5], [126, 340.5],
+        [116, 347], [112.5, 358], [114, 370], [120, 381], [127, 392], [131, 402]
+    ],
+    outer: [196, 300], nicks: [[102, 396], [56, 360], [36, 273], [73, 212.5], [143, 204]]
+};
+/**
+ * Its rounded parts: cross-sections from one end to the other, each an ellipse that goes
+ * from one edge of the picture to the other: x, y on one side, x, y on the other, and how
+ * far it comes out towards the viewer (and as far away from them) in the middle.
+ */
+var ROOSTER_BODY = [
+    [248, 149.5, 248, 149.5, 0], [240, 151, 256, 151, 6], [235, 154, 261, 154, 10], [229, 160, 266, 160, 13.5], [222, 170, 267, 170, 16],
+    [218, 182, 265, 182, 17], [216, 196, 259, 196, 17], [216, 212, 256, 212, 17.5], [216, 232, 257, 232, 18.5], [215, 256, 259, 256, 20.5],
+    [213, 280, 261, 280, 24], [210, 295, 264, 295, 27], [206, 305, 268, 305, 30], [199, 314, 276, 314, 34], [186, 323, 287, 322, 39],
+    [172, 333, 295, 332, 43.5], [165, 345, 300, 344, 46.5], [162.5, 358, 302, 356, 47.5], [161, 378, 298, 371, 46.5], [160, 400, 287, 387, 42],
+    [158.5, 420, 271, 402, 35], [157, 436, 257, 413, 27], [158, 443, 250, 418, 19], [166, 444, 243, 421, 9], [190, 438, 226, 428, 0]
+];
+var ROOSTER_BEAK = [[262, 172, 254, 206, 12], [274, 178, 264, 211, 11], [286, 187, 277, 212.5, 8], [295, 200, 290, 213.5, 4.5], [300, 209, 298.5, 214, 2], [300, 213, 300, 213, 0]];
+var ROOSTER_WATTLE = [[255, 194, 255, 194, 0], [251, 197, 263, 196, 4], [247, 206, 271, 204, 7], [246, 220, 274, 216, 8.5], [247, 234, 272, 231, 8], [251, 246, 266, 244, 5], [257, 254, 257, 254, 0]];
+// Its base, from the floor up: radius and height (over ROOSTER_AT.y) of every corner
+var ROOSTER_BASE = [[0, 0], [47, 0], [50.5, 2], [54, 12], [56.5, 25], [57.5, 40], [57, 53], [55.5, 63], [52, 73], [46, 83], [39.5, 92], [34, 101], [30.5, 109], [28, 112], [0, 112]];
+var ROOSTER_PAINT = { black: "#151313", white: "#e3e7ee", clay: "#cb4a2c", yellow: "#efb400", blue: "#3d96d8", pink: "#efa3c3", red: "#dc1c1e", green: "#7c9a22" };
+
+/**
+ * A closed outline through `points`, sampled every couple of pixels: x, y, the way in
+ * from there (nx, ny) and how far one can go that way before the other side is as near
+ * (`room`).
+ */
+function roosterOutline(points) {
+    var curve = new THREE.CatmullRomCurve3(points.map(function (p) {
+        return new THREE.Vector3(p[0], p[1], 0);
+    }), true);
+    var pts = curve.getSpacedPoints(Math.round(curve.getLength() / 1.8)).slice(1);
+    var way = THREE.ShapeUtils.area(pts) > 0 ? 1 : -1;
+    var line = pts.map(function (p, i) {
+        var a = pts[(i + pts.length - 1) % pts.length], b = pts[(i + 1) % pts.length];
+        var len = Math.hypot(b.x - a.x, b.y - a.y);
+        return { x: p.x, y: p.y, nx: -way * (b.y - a.y) / len, ny: way * (b.x - a.x) / len, room: Infinity };
+    });
+    line.forEach(function (p) { // (the biggest circle that touches the outline at p from inside)
+        line.forEach(function (q) {
+            var dx = q.x - p.x, dy = q.y - p.y, deep = dx * p.nx + dy * p.ny;
+            if (deep > 0) p.room = Math.min(p.room, (dx * dx + dy * dy) / (2 * deep));
+        });
+    });
+    return line;
+}
+
+/** Index of the point of an outline that is nearest to [x, y]. */
+function roosterNearest(line, at) {
+    var best = 0;
+    line.forEach(function (p, i) {
+        if (Math.hypot(p.x - at[0], p.y - at[1]) < Math.hypot(line[best].x - at[0], line[best].y - at[1])) best = i;
+    });
+    return best;
+}
+
+/** A flat piece of the rooster (ROOSTER_COMB, ROOSTER_TAIL), `thick` px thick, its edges rounded off, as geometries in px with y up. */
+function roosterSlab(piece, thick) {
+    var R = thick * 0.42, STEPS = 5;
+    var line = roosterOutline(piece.line);
+    piece.nicks.forEach(function (at) {
+        var c = line[roosterNearest(line, at)], cx = c.x, cy = c.y;
+        line.forEach(function (p) {
+            var deep = 4.5 * (1 - Math.hypot(p.x - cx, p.y - cy) / 3);
+            if (deep > 0) {
+                p.x += p.nx * deep;
+                p.y += p.ny * deep;
+            }
+        });
+    });
+    var rings = [];
+    var edge = function (a, side) {    // the outline on its way over the rounded edge: a = 0 the face, 1 the side
+        var inset = R * (1 - Math.sin(a * Math.PI / 2)), z = side * (thick / 2 - R + R * Math.cos(a * Math.PI / 2));
+        return line.map(function (p) {
+            var by = Math.min(inset, p.room * 0.8);
+            return new THREE.Vector3(p.x + p.nx * by, -p.y - p.ny * by, z);
+        });
+    };
+    for (var i = 0; i <= STEPS; i++) rings.push(edge(i / STEPS, 1));
+    for (i = STEPS; i >= 0; i--) rings.push(edge(i / STEPS, -1));
+    var turned = THREE.ShapeUtils.area(rings[0]) < 0;
+    var geos = [loft(rings, turned)];
+    [rings[0], rings[rings.length - 1]].forEach(function (pts, back) {
+        var pos = [], normal = [];
+        THREE.ShapeUtils.triangulateShape(pts, []).forEach(function (t) {
+            var flip = THREE.ShapeUtils.area([pts[t[0]], pts[t[1]], pts[t[2]]]) < 0;
+            (flip !== !!back ? [t[0], t[2], t[1]] : t).forEach(function (k) {
+                pos.push(pts[k].x, pts[k].y, pts[k].z);
+                normal.push(0, 0, back ? -1 : 1);
+            });
+        });
+        var face = new THREE.BufferGeometry();
+        face.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        face.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+        geos.push(face);
+    });
+    return geos;
+}
+
+/** A rounded part of the rooster: the skin over its cross-sections (ROOSTER_BODY...), in px with y up, `z` px off the middle. */
+function roosterSkin(sections, z) {
+    var ROUND = 48, STEPS = 4;
+    var side = function (i) {
+        return new THREE.CatmullRomCurve3(sections.map(function (s) {
+            return new THREE.Vector3(s[i], s[i + 1], s[4]);
+        }), false, "catmullrom");
+    };
+    var one = side(0), other = side(2), n = (sections.length - 1) * STEPS;
+    var rings = [];
+    for (var i = 0; i <= n; i++) {
+        var a = one.getPoint(i / n), b = other.getPoint(i / n), out = Math.max(0, (a.z + b.z) / 2);
+        var pts = [];
+        for (var k = 0; k < ROUND; k++) {
+            var turn = k / ROUND * Math.PI * 2, c = (1 + Math.cos(turn)) / 2;
+            pts.push(new THREE.Vector3(a.x + (b.x - a.x) * c, -a.y - (b.y - a.y) * c, (z || 0) + out * Math.sin(turn)));
+        }
+        rings.push(pts);
+    }
+    return loft(rings, true);
+}
+
+/** The rooster's paint on its body and tail, seen from the side: `view` = the piece of the picture it covers (x, y, w, h). */
+function roosterPaint(view) {
+    var SCALE = 5, C = ROOSTER_PAINT;
+    return canvasTexture(view.w, view.h, SCALE, function (ctx) {
+        ctx.translate(-view.x, -view.y);
+        var rand = seeded(5);
+        ctx.lineCap = ctx.lineJoin = "round";
+        ctx.fillStyle = C.black;
+        ctx.fillRect(view.x, view.y, view.w, view.h);
+        /** A dab of the brush: never quite round, nor twice the same. */
+        var dot = function (x, y, r, color) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.ellipse(x + (rand() - 0.5) * 0.6, y + (rand() - 0.5) * 0.6, r * (0.92 + rand() * 0.2), r * (0.84 + rand() * 0.2), rand() * 3, 0, Math.PI * 2);
+            ctx.fill();
+        };
+        /** A heart with its notch at (x, y), in a white line and a string of white dots. */
+        var heart = function (x, y, sx, sy) {
+            var path = new THREE.Path();
+            path.moveTo(0, 0);
+            [[1, -10, 8, -15, 15, -15], [26, -15, 32, -7, 31.5, 2], [31, 12, 22, 20, 27.5, 29], [30, 33, 35, 36, 39, 37], [28, 40, 16, 41, 6, 38],
+                [-12, 33, -27, 24, -27, 10], [-27, 0, -18, -5, -9, -4], [-4, -3.5, -1, -2, 0, 0]].forEach(function (c) {
+                path.bezierCurveTo.apply(path, c);
+            });
+            var pts = path.getSpacedPoints(160).map(function (p) {
+                return new THREE.Vector2(x + p.x * sx, y + p.y * sy);
+            });
+            var line = new Path2D();
+            pts.forEach(function (p, i) {
+                line[i ? "lineTo" : "moveTo"](p.x, p.y);
+            });
+            line.closePath();
+            /** Whether a point is in it or nearer to it than `by`. */
+            var near = function (px, py, by) {
+                ctx.lineWidth = by * 2;
+                var cx = (px - view.x) * SCALE, cy = (py - view.y) * SCALE;
+                return ctx.isPointInPath(line, cx, cy) || ctx.isPointInStroke(line, cx, cy);
+            };
+            return {
+                near: near,
+                draw: function () {
+                    ctx.strokeStyle = C.white;
+                    ctx.lineWidth = 2;
+                    ctx.stroke(line);
+                    ctx.fillStyle = C.red;
+                    ctx.fill(line);
+                    var last = null;
+                    pts.forEach(function (p, i) {
+                        var q = pts[(i + 1) % 160], len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+                        var dx = p.x + (q.y - p.y) / len * 4.4, dy = p.y - (q.x - p.x) / len * 4.4;
+                        if (near(dx, dy, 3.8) || (last && Math.hypot(dx - last[0], dy - last[1]) < 4.1)) return; // (no room in the notch)
+                        last = [dx, dy];
+                        dot(dx, dy, 1.35, C.white);
+                    });
+                }
+            };
+        };
+        /** A leaf: one stroke from a to b that swells on its way past c. */
+        var leaf = function (ax, ay, bx, by, cx, cy, wide) {
+            var dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy), w = wide || 4.6;
+            [[w, "#4d6a17"], [w * 0.5, C.green]].forEach(function (pass) {
+                var ox = -dy / len * pass[0], oy = dx / len * pass[0];
+                ctx.fillStyle = pass[1];
+                ctx.beginPath();
+                ctx.moveTo(ax, ay);
+                ctx.quadraticCurveTo(cx + ox, cy + oy, bx, by);
+                ctx.quadraticCurveTo(cx - ox, cy - oy, ax, ay);
+                ctx.fill();
+            });
+        };
+        var flower = function (x, y, r, petals, color, middle) {
+            for (var i = 0; i < petals; i++) {
+                var a = i / petals * Math.PI * 2 + 0.4;
+                dot(x + Math.cos(a) * r, y + Math.sin(a) * r, r * 0.42, color);
+            }
+            dot(x, y, r * 0.32, middle);
+        };
+
+        // the tail: rows of dots along its outer edge, one inside the other...
+        var line = roosterOutline(ROOSTER_TAIL.line), end = roosterNearest(line, ROOSTER_TAIL.outer);
+        [["white", 6, 2.7], ["clay", 13, 2.5], ["yellow", 19.5, 2.4], ["blue", 26, 2.4], ["pink", 32, 2.2]].forEach(function (row) {
+            var last = null;
+            line.slice(4, end).forEach(function (p) {
+                var x = p.x + p.nx * row[1], y = p.y + p.ny * row[1];
+                if (p.room < row[1] + 2 || (last && Math.hypot(x - last[0], y - last[1]) < row[2] * 2.35)) return;
+                last = [x, y];
+                dot(x, y, row[2], C[row[0]]);
+            });
+        });
+        // ...and in the middle of them a heart among flowers
+        [[83, 244, 128, 239, 106, 224], [126, 240, 136, 277, 152, 252], [150, 265, 151, 299, 164, 280], [160, 298, 162, 320, 171, 306], [72, 300, 88, 327, 70, 320],
+            [106, 308, 136, 317, 122, 303], [136, 317, 100, 331, 112, 314], [148, 300, 160, 291, 156, 298, 1.6], [164, 325, 178, 320, 172, 326, 2], [152, 337, 167, 331, 160, 338, 2],
+            [74, 326, 97, 333, 84, 334, 2], [137, 274, 143, 264, 142, 270, 1.6]].forEach(function (l) {
+            leaf.apply(null, l);
+        });
+        heart(91.5, 262, 0.97, 0.97).draw();
+        flower(138.5, 288.5, 8.6, 7, C.pink, C.yellow);
+        flower(150.5, 316, 9.4, 6, C.white, C.black);
+        flower(95.5, 316.5, 9.2, 8, C.yellow, C.clay);
+        flower(120.5, 328, 8.6, 7, C.clay, C.white);
+        flower(101.5, 341, 7.6, 6, C.blue, C.yellow);
+        flower(142, 333, 4.6, 4, C.pink, C.pink);
+
+        // the body: fields of dots around the heart on it, each of its colour, between white
+        // lines that go out from the heart (in the order of their bearings: from the right down and round)
+        var MIDDLE = [218, 366];
+        var LINES = [[244, 364, 272, 357, 304, 357], [236, 388, 247, 398, 257, 417], [206, 384, 176, 408, 156, 441], [182, 366, 172, 366, 158, 371], [214, 341, 206, 326, 200, 303], [238, 338, 250, 322, 290, 308]];
+        var FIELDS = ["yellow", "pink", "blue", "yellow", "white", "clay"]; // (before the first line, after it...)
+        var bearing = function (x, y) {
+            return (Math.atan2(y - MIDDLE[1], x - MIDDLE[0]) + Math.PI * 2 + 0.4) % (Math.PI * 2);
+        };
+        var strokes = LINES.map(function (l) {
+            var path = new Path2D();
+            path.moveTo(l[0], l[1]);
+            path.quadraticCurveTo(l[2], l[3], l[4], l[5]);
+            return path;
+        });
+        var bounds = LINES.map(function (l) {
+            return bearing(l[2], l[3]);
+        });
+        var big = heart(214.5, 352.5, 0.92, 0.95);
+        for (var r = 20; r < 100; r += 6.3) {
+            var count = Math.round(Math.PI * 2 * r / 6.6);
+            for (var i = 0; i < count; i++) {
+                var a = (i + (Math.round(r / 6.3) % 2) / 2) / count * Math.PI * 2;
+                var x = MIDDLE[0] + Math.cos(a) * r, y = MIDDLE[1] + Math.sin(a) * r;
+                // (the tail's root is on the left, the bare neck over y = 288)
+                if (y < 289 || big.near(x, y, 8.4)) continue;
+                ctx.lineWidth = 7.6;
+                if (strokes.some(function (path) {
+                    return ctx.isPointInStroke(path, (x - view.x) * SCALE, (y - view.y) * SCALE);
+                })) continue;
+                var at = bearing(x, y), field = 0;
+                while (field < bounds.length && at > bounds[field]) field++;
+                // (on the tail's root only what is on the body: its left edge)
+                if (x < 160 - Math.max(0, y - 400) * 0.1 || (y < 345 && x < 166 + (345 - y) * 0.9)) continue;
+                dot(x, y, 2.25, C[FIELDS[field % FIELDS.length]]);
+            }
+        }
+        ctx.strokeStyle = C.white;
+        ctx.lineWidth = 1.7;
+        strokes.forEach(function (path) {
+            ctx.stroke(path);
+        });
+        big.draw();
+
+        // the head: the eye, and the yellow patch under it
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = C.clay;
+        ctx.beginPath();
+        ctx.arc(242, 176, 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = C.yellow;
+        ctx.beginPath();
+        ctx.ellipse(240, 201, 5, 13.5, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+    });
+}
+
+/**
+ * The other souvenir on the top board: a Barcelos rooster, the painted one of Portugal, on
+ * a blue base with the country's name on its front. Built in px of its picture from the
+ * board up, the middle of its base at the origin, its side to +z and its beak to +x, and
+ * scaled to ROOSTER.h. `userData.body` and `.tail` are what has the paint on it (the same
+ * on both sides), `.plain` what is of one colour (comb, beak, wattles, the stem it stands
+ * on) and `.base` the base, whose picture (`.base.material.map`) has the name.
+ */
+function buildRooster() {
+    var group = new THREE.Group();
+    var C = ROOSTER_PAINT, view = { x: 28, y: 143, w: 280, h: 309 };
+    var place = function (geo) {
+        return geo.translate(-ROOSTER_AT.x, ROOSTER_AT.y, 0);
+    };
+    /** Plain pieces for fuse(). */
+    var colored = function (geos, color) {
+        return geos.map(function (geo) {
+            return tint(place(geo), color);
+        });
+    };
+    var LACQUER = 0.24;
+    var paint = new THREE.MeshStandardMaterial({ map: roosterPaint(view), roughness: LACQUER });
+    /** A mesh with the paint on it, put on from the side. */
+    var painted = function (geos) {
+        var mesh = fuse(geos.map(function (geo) {
+            return tint(geo, 0xffffff);
+        }), paint);
+        var at = mesh.geometry.attributes.position, uv = new Float32Array(at.count * 2);
+        for (var i = 0; i < at.count; i++) {
+            uv[i * 2] = (at.getX(i) - view.x) / view.w;
+            uv[i * 2 + 1] = 1 - (-at.getY(i) - view.y) / view.h;
+        }
+        mesh.geometry.deleteAttribute("color");
+        mesh.geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+        place(mesh.geometry);
+        return mesh;
+    };
+    var body = painted([roosterSkin(ROOSTER_BODY)]);
+    var tail = painted(roosterSlab(ROOSTER_TAIL, 17));
+    var plain = fuse([].concat(
+        colored(roosterSlab(ROOSTER_COMB, 17), C.red),
+        colored([roosterSkin(ROOSTER_BEAK)], C.yellow),
+        colored([roosterSkin(ROOSTER_WATTLE, 10), roosterSkin(ROOSTER_WATTLE, -10)], C.red),
+        tubAt(28, 26.5, 30, 0, 108, 0, C.black, 40)
+    ), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: LACQUER }));
+
+    // the base, with the name on its front: a strip of the picture as long as the base is round
+    var R = 57.5, ROUND = 2 * Math.PI * R, TALL = 112;
+    var line = new THREE.CatmullRomCurve3(ROOSTER_BASE.slice(1, -1).map(function (p) {
+        return new THREE.Vector3(p[0], p[1], 0);
+    })).getPoints(48).map(function (p) {
+        return new THREE.Vector2(p.x, p.y);
+    });
+    var turned = new THREE.LatheGeometry([new THREE.Vector2(0, 0)].concat(line, new THREE.Vector2(0, TALL)), 64);
+    var uv = turned.attributes.uv, at = turned.attributes.position;
+    for (var i = 0; i < uv.count; i++) uv.setY(i, at.getY(i) / TALL);
+    turned.rotateY(Math.PI);           // (the skin's seam goes to the back, its middle to the front)
+    var base = new THREE.Mesh(turned, new THREE.MeshStandardMaterial({
+        roughness: LACQUER,
+        map: canvasTexture(ROUND, TALL, 5, function (ctx) {
+            ctx.fillStyle = "#2f93d3";
+            ctx.fillRect(0, 0, ROUND, TALL);
+            ctx.lineCap = "round";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "alphabetic";
+            ctx.font = "italic 700 30px Georgia, 'Times New Roman', 'DejaVu Serif', serif";
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(ROOSTER.text, ROUND / 2, 76, 112);
+            ctx.strokeStyle = C.yellow;
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(ROUND / 2 - 42, 91);
+            ctx.quadraticCurveTo(ROUND / 2, 84, ROUND / 2 + 42, 90);
+            ctx.stroke();
+        })
+    }));
+    base.castShadow = base.receiveShadow = true;
+
+    group.add(body, tail, plain, base);
+    group.userData = { body: body, tail: tail, plain: plain, base: base };
+    group.scale.setScalar(ROOSTER.h * CM / ROOSTER_H);
+    return group;
+}
+
+/**
  * The shelves: black steel posts, wooden boards with a strip of warm light under the
  * upper ones, and on them books (a boxed set on the top board, a row of programming
  * books lower down: SHELF_BOOKS), a souvenir of Auckland (`userData.skyTower`: see
- * buildSkyTower), a trailing plant, a penguin, a cage lamp (which gives a little light:
+ * buildSkyTower) and one of Portugal (`userData.rooster`: buildRooster), a trailing plant, a penguin, a cage lamp (which gives a little light:
  * `userData.lamp`), a small plant and two storage boxes. Built from the floor up, x
  * centred, z = 0 at the back.
  */
@@ -4327,6 +4718,13 @@ function buildShelf() {
     skyTower.position.set(SKY_TOWER.x * W, board(3), SKY_TOWER.z * CM);
     group.add(skyTower);
     group.userData.skyTower = skyTower;
+
+    // and left of that, the rooster
+    var rooster = buildRooster();
+    rooster.position.set(ROOSTER.x * W, board(3), ROOSTER.z * CM);
+    rooster.rotation.y = ROOSTER.turn;
+    group.add(rooster);
+    group.userData.rooster = rooster;
 
     var bookMaterial = new THREE.MeshStandardMaterial({ color: 0x77736b, roughness: 0.62 });
     var uvs = new Float32Array(prints.length * 12), places = new Float32Array(prints.length * 18), normals = new Float32Array(prints.length * 18);

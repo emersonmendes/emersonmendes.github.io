@@ -2001,6 +2001,109 @@ test("scenery: the Sky Tower of Auckland stands in metal on the top board, left 
     eq(M.hitAt(pt.x, pt.y), { part: "shelf", code: null }, "part of the shelves");
 });
 
+test("scenery: the Barcelos rooster stands left of the Sky Tower, with \"Portugal\" on its base", async () => {
+    const M = w.Monitor3D;
+    const CM = 28; // (model units to the centimetre)
+    const shelf = M.parts.shelf, u = shelf.userData, rooster = u.rooster;
+    ok(rooster && rooster.parent === shelf, "it is one of the things on the shelves");
+    const { body, tail, plain, base } = rooster.userData;
+    const all = boxOf(rooster), foot = boxOf(base), tower = boxOf(u.skyTower), shelves = boxOf(shelf);
+
+    // where: on the tower's board, between it and the hanging plant
+    near(all.min.y, tower.min.y, 0.1, "on the same board as the tower");
+    near(foot.min.y, all.min.y, 0.01, "standing on its base");
+    ok(all.max.x < tower.min.x - 1 * CM, "left of the tower, clear of it: " + (tower.min.x - all.max.x) / CM);
+    ok(all.max.x > tower.min.x - 8 * CM, "right beside it");
+    ok(all.min.z > shelves.min.z + 2 * CM, "clear of the wall");
+    ok(all.max.z <= tower.max.z + 1 * CM, "as far out as the tower");
+    const leaves = u.leaves.geometry.attributes.position, vine = vec(0, 0, 0);
+    let right = -Infinity;
+    for (let i = 0; i < leaves.count; i++) {
+        u.leaves.localToWorld(vine.fromBufferAttribute(leaves, i));
+        if (vine.y > all.min.y) right = Math.max(right, vine.x);
+    }
+    ok(right > shelves.min.x && right < all.min.x - 1 * CM, "clear of the hanging plant: " + (all.min.x - right) / CM);
+
+    // what it is like
+    near(all.max.y - all.min.y, 24 * CM, 0.3 * CM, "its height");
+    ok(all.max.y < tower.max.y, "lower than the tower");
+    const bodyBox = boxOf(body), tailBox = boxOf(tail);
+    ok(tailBox.min.x < bodyBox.min.x - 4 * CM && tailBox.max.x < bodyBox.max.x, "its tail is on the left, so it looks at the tower");
+    ok(bodyBox.max.z - bodyBox.min.z > 1.3 * (tailBox.max.z - tailBox.min.z), "its body is round, its tail flat");
+    ok(bodyBox.min.y < foot.max.y + 1 * CM && bodyBox.min.y > foot.min.y + 3 * CM, "the body is on top of the base");
+    [body, tail, plain, base].forEach((mesh) => {
+        ok(mesh.castShadow, "with a shadow");
+        const pos = mesh.geometry.attributes.position.array, normal = mesh.geometry.attributes.normal.array;
+        ok(pos.every(isFinite) && normal.every(isFinite), "a sound geometry");
+    });
+    // (a skin turned inside out would show the far side of it)
+    [body, tail, plain].forEach((mesh) => {
+        const at = mesh.geometry.attributes.position, a = vec(0, 0, 0), b = vec(0, 0, 0), c = vec(0, 0, 0);
+        let volume = 0;
+        for (let i = 0; i < at.count; i += 3) {
+            a.fromBufferAttribute(at, i);
+            volume += a.dot(b.fromBufferAttribute(at, i + 1).cross(c.fromBufferAttribute(at, i + 2))) / 6;
+        }
+        ok(volume > 0, "its faces face outwards");
+    });
+
+    // its paint: all the colours of the dots, on black
+    const COLORS = { black: [21, 19, 19], white: [227, 231, 238], clay: [203, 74, 44], yellow: [239, 180, 0], blue: [61, 150, 216], pink: [239, 163, 195], red: [220, 28, 30] };
+    const art = body.material.map.image, dots = art.getContext("2d").getImageData(0, 0, art.width, art.height).data;
+    const seen = {};
+    for (let i = 0; i < dots.length; i += 4) {
+        for (const name in COLORS) if (COLORS[name].every((v, k) => Math.abs(v - dots[i + k]) < 4)) seen[name] = (seen[name] || 0) + 1;
+    }
+    Object.keys(COLORS).forEach((name) => ok(seen[name] / (dots.length / 4) > 0.005, name + " is on it: " + seen[name]));
+    ok(tail.material === body.material, "the tail has the same paint");
+
+    // the country's name: written in the middle of the base's skin, which is its front
+    const canvas = base.material.map.image, W = canvas.width, H = canvas.height;
+    const inked = (x0, x1) => {
+        const px = canvas.getContext("2d").getImageData(W * x0, H * 0.4, W * (x1 - x0), H * 0.35).data;
+        let n = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] > 240 && px[i + 1] > 240 && px[i + 2] > 240) n++;
+        return n / (px.length / 4);
+    };
+    ok(inked(0.36, 0.64) > 0.1, "something is written on the front: " + inked(0.36, 0.64));
+    eq([inked(0, 0.3), inked(0.7, 1)], [0, 0], "and nowhere else");
+    // (the word itself: the same one written afresh, in the same letters, covers the same spots)
+    const matches = (word) => {
+        const copy = w.document.createElement("canvas"), ctx = copy.getContext("2d");
+        copy.width = W;
+        copy.height = H;
+        const own = canvas.getContext("2d");
+        ctx.setTransform(own.getTransform());
+        ctx.font = own.font;
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(word, 57.5 * Math.PI, 76, 112);
+        const a = ctx.getImageData(0, 0, W, H).data, b = own.getImageData(0, 0, W, H).data;
+        let both = 0, either = 0;
+        for (let i = 0; i < a.length; i += 4) {
+            const there = a[i + 3] > 128, here = b[i] > 150;
+            if (there && here) both++;
+            if (there || (here && b[i + 2] > 150)) either++;
+        }
+        return both / either;
+    };
+    ok(matches("Portugal") > 0.95, "it says Portugal: " + matches("Portugal"));
+    ok(matches("Barcelos") < 0.8, "and no other word: " + matches("Barcelos"));
+
+    // seen from the room, the name is what is there, and it belongs to the shelves
+    const middle = rooster.localToWorld(vec(0, 45, 57));
+    M.applyPose({ target: middle, theta: 0.2, phi: 1.4, radius: 900 });
+    M.markView("custom");
+    M.render();
+    const ray = new M.THREE.Raycaster(M.camera.position, middle.clone().sub(M.camera.position).normalize());
+    const hit = ray.intersectObjects(Object.keys(M.parts).map((part) => M.parts[part]), true)[0];
+    ok(hit.object === base, "the base is in sight");
+    near(hit.uv.x, 0.5, 0.05, "with the middle of the name to the front");
+    ok(hit.uv.y > 0.3 && hit.uv.y < 0.6, "at its height: " + hit.uv.y);
+    const pt = M.toScreen(middle);
+    eq(M.hitAt(pt.x, pt.y), { part: "shelf", code: null }, "part of the shelves");
+});
+
 
 // ---------------------------------------------------------------------- medal
 
