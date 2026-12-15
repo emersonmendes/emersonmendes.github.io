@@ -1598,6 +1598,12 @@ test("scenery: the picture over the desk is a map of the world, golden but for t
         ok(ink("#names", 306, 202, 6.6, 1.5) > 0.15, "England's name");
         ok(ink("#notes", 298.2, 204.3, 2.4, 2) > 0.15, "Wales's number");
         ok(ink("#notes", 111, 426.3, 14, 2.5) > 0.1, "Wales in the key to the numbers");
+        // the islands of the Caribbean: each has its name by it
+        ok(ink("#notes", 173.2, 277.4, 9, 2) > 0.15, "Jamaica, under its island");
+        ok(ink("#notes", 184.8, 277.4, 5, 2) > 0.15, "Haiti, under its side of the island");
+        ok(ink("#notes", 189.6, 266, 12.4, 2) > 0.15 && ink("#notes", 189.6, 269.4, 9.8, 2) > 0.15, "Dominican Republic, over its side");
+        ok(ink("#notes", 199.5, 274.3, 12.7, 2) > 0.15, "Puerto Rico, right of its island");
+        eq(ink("#notes", 202.2, 269.4, 2, 2.6), 0, "and no longer over it");
         const fillOf = (code) => countries.find((c) => c.id === code).getAttribute("fill");
         eq(new Set(["ie", "gb-eng", "gb-wls"].map(fillOf)).size, 3, "Ireland, Wales and England are told apart by their colours");
 
