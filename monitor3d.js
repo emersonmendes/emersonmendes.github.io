@@ -340,6 +340,7 @@ var TT_GROOVES = { first: 14.6, last: 6 }; // the needle plays between these rad
 var TT_SPINDLE = { x: -5.5, z: 0.3 };   // middle of the platter, from the middle of the case
 var TT_PIVOT = { x: 15.5, z: -11 };     // where the arm turns
 var TT_LID_OPEN = 1.43;                 // the dust cover stands open (rad); Lid in index.js says whether it does
+var TT_HOLD = 1.5;                      // a hand nearer to the record's middle than this has no hold of it (cm)
 var TT_KNOB = { off: 0.9, on: -0.6 };   // where the knob's mark points (rad, from straight up)
 var COLOR_WALL = 0x3a3a41;
 
@@ -5044,9 +5045,10 @@ function speakerCloth(w, h) {
  * loudspeaker's cloth and the knob that switches it on in its front, a black plate
  * with the platter and the arm on top, and a clear dust cover standing open behind.
  * On the platter a record with TT_LABEL in the middle; under the player, the last
- * record of the row leans on the others and shows its cover, TT_COVER. Both the knob and the arm
- * work (meshes with userData.control = "knob" / "arm"; Turntable in index.js keeps
- * the state, and `userData.pose` puts the arm where it says), and the dust cover
+ * record of the row leans on the others and shows its cover, TT_COVER. The knob and the arm
+ * work, and the record can be turned by hand (meshes with userData.control = "knob" /
+ * "arm" / "record"; Turntable in index.js keeps the state, `userData.pose` puts the arm
+ * where it says, and `userData.around` says where around the spindle a point is), and the dust cover
  * shuts (`userData.lid`, a mesh with userData.lid, which is taken with the pointer:
  * Lid in index.js keeps how far up it is, and `userData.lift` puts it there;
  * `userData.hinged` and `.hingeAt` say where around its hinges a point or the
@@ -5223,6 +5225,9 @@ function buildTurntable(leds) {
     ));
     spindle.position.y = PLATTER_H + VINYL + 0.5;
     platter.add(disc, record, label, spindle);
+    platter.children.forEach(function (piece) {
+        piece.userData.control = "record"; // (taken by any of them, it is turned by hand)
+    });
     var shine = recordShine(), light = null;
     if (shine) {
         light = lightDecal(TT_RECORD_R * 2, TT_RECORD_R * 2, shine);
@@ -5411,6 +5416,11 @@ function buildTurntable(leds) {
     group.userData.bearing = function (point) {
         var p = deck.worldToLocal(point.clone());
         return Math.atan2(TT_PIVOT.x - p.x, p.z - TT_PIVOT.z);
+    };
+    /** Where a point of the scene is from the record's middle: { r, angle } = how far (cm), and which way (rad, growing clockwise seen from above, as Turntable's angle does). */
+    group.userData.around = function (point) {
+        var p = deck.worldToLocal(point.clone());
+        return { r: Math.hypot(p.x - TT_SPINDLE.x, p.z - TT_SPINDLE.z), angle: Math.atan2(p.z - TT_SPINDLE.z, p.x - TT_SPINDLE.x) };
     };
     group.userData.pose(0, false);
 
@@ -5901,9 +5911,9 @@ var Monitor3D = {
 
     /**
      * What of the record player's controls is drawn at a point of the page: { control,
-     * point } with "knob" (it switches the player on and off) or "arm" (it is dragged
-     * to the record and back) and the point of it there, or null: also where something
-     * else stands in front of it.
+     * point } with "knob" (it switches the player on and off), "arm" (it is dragged to
+     * the record and back) or "record" (it is turned by hand) and the point of it there,
+     * or null: also where something else stands in front of it.
      */
     turntableAt: function (clientX, clientY) {
         var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
@@ -6500,6 +6510,14 @@ var Monitor3D = {
         var player = function () {
             return Monitor3D.parts.turntable.userData;
         };
+        // The record is held too, by the spot it was taken by, and goes round with the
+        // pointer, either way
+        var scratch = null; // pointer id, the height of that spot, and which way from the record's middle the pointer was (null: too near to it to have a hold)
+        /** Which way from the record's middle a point is, or null where a hand has no hold of it. */
+        var hold = function (point) {
+            var around = player().around(point);
+            return around.r < TT_HOLD ? null : around.angle;
+        };
         /** Where the pointer's ray meets the level at a height, or null: over the horizon no place of it is pointed at. */
         var onLevel = function (e, y) {
             var ray = Monitor3D.rayAt(e.clientX, e.clientY);
@@ -6608,6 +6626,16 @@ var Monitor3D = {
                 if (bearing !== null) hung.toy.moveTo(hung.lead + bearing);
                 return;
             }
+            if (scratch && e.pointerId === scratch.id) {
+                if (!e.buttons) return drop(e);
+                var on = onLevel(e, scratch.y);
+                if (!on) return;
+                var was = scratch.angle, by = hold(on);
+                scratch.angle = by;
+                // (the shorter way round from where the pointer was)
+                if (was !== null && by !== null) window.Turntable.push(Math.atan2(Math.sin(by - was), Math.cos(by - was)));
+                return;
+            }
             var held = grip && e.pointerId === grip.id ? grip : swing && e.pointerId === swing.id ? swing : null;
             if (!held && !(strum && e.pointerId === strum.id)) return;
             if (!e.buttons) return drop(e); // (let go where the page could not see it)
@@ -6626,6 +6654,11 @@ var Monitor3D = {
                 swing = null;
                 stage.classList.remove("is-holding-arm");
                 window.Turntable.release();
+            }
+            if (scratch && e.pointerId === scratch.id) {
+                scratch = null;
+                stage.classList.remove("is-holding-record");
+                window.Turntable.letGo();
             }
             if (strum && e.pointerId === strum.id) {
                 strum = null;
@@ -6698,10 +6731,14 @@ var Monitor3D = {
                 e.stopPropagation();
                 e.preventDefault();
                 window.Lamp.toggle();
-            } else if (hit.object.userData.control === "arm" && !grip && !swing) {
+            } else if (hit.object.userData.control === "arm" && !grip && !swing && !scratch) {
                 swing = { id: e.pointerId, y: hit.point.y, lead: player().angle(window.Turntable.arm) - player().bearing(hit.point) };
                 take(e, "is-holding-arm");
                 window.Turntable.take();
+            } else if (hit.object.userData.control === "record" && !grip && !swing && !strum && !hung && !pull && !hand && !flap && !scratch) {
+                scratch = { id: e.pointerId, y: hit.point.y, angle: hold(hit.point) };
+                take(e, "is-holding-record");
+                window.Turntable.grab();
             } else if (hit.object.userData.hangs && !grip && !swing && !strum && !hung) {
                 grab(e, hit, Monitor3D.parts.medal, window.Medal.angle, window.Medal);
                 window.Medal.take();
@@ -6734,7 +6771,7 @@ var Monitor3D = {
         }, true);
         var last = null; // where the pointer was at its last move over the scene
         stage.addEventListener("pointermove", function (e) {
-            var hit = Monitor3D.interacting || grip || swing || strum || hung || pull || hand || flap ? null : Monitor3D.cast(e.clientX, e.clientY);
+            var hit = Monitor3D.interacting || grip || swing || strum || hung || pull || hand || flap || scratch ? null : Monitor3D.cast(e.clientX, e.clientY);
             // (a leaf gives way to the pointer that goes over it, whatever else it is doing there)
             if (last && !e.buttons) Monitor3D.brush(hit, e.clientX - last.x, e.clientY - last.y);
             last = { x: e.clientX, y: e.clientY };
@@ -6745,6 +6782,7 @@ var Monitor3D = {
             stage.classList.toggle("is-over-mouse", !!hit && hit.object.userData.mouse === true);
             stage.classList.toggle("is-over-knob", control === "knob");
             stage.classList.toggle("is-over-arm", control === "arm");
+            stage.classList.toggle("is-over-record", control === "record");
             stage.classList.toggle("is-over-drive", !!hit && hit.object.userData.drive === true);
             stage.classList.toggle("is-over-medal", !!hit && hit.object.userData.hangs === true);
             stage.classList.toggle("is-over-pennant", !!hit && hit.object.userData.pennant !== undefined);

@@ -1376,8 +1376,10 @@ var Mouse = {
  * The record player of the 3D scene (it stands on its own table by the left wall,
  * see monitor3d.js): whether it is switched on, where its arm is, and how far the
  * record has turned. The record turns while the player is on and the needle is
- * over it; it takes a moment to get up to speed and to stop. It has nothing to do
- * with the computer. Nothing is drawn here: `onChange` tells whoever draws it.
+ * over it; it takes a moment to get up to speed and to stop. The record can also be
+ * taken in the hand and turned, either way and as fast as the hand goes, whatever the
+ * motor does (`grab` / `push` / `letGo`): let go, it goes on from the speed the hand
+ * gave it. It has nothing to do with the computer. Nothing is drawn here: `onChange` tells whoever draws it.
  * Nothing sounds here either: it keeps how much of the record's side has gone
  * under the needle (`groove`), and Speaker makes that heard.
  */
@@ -1394,9 +1396,18 @@ var Turntable = {
     RPM: 100 / 3,
     /** How long the platter takes to get most of the way to its speed, or to a stop (ms). */
     SPIN_UP: 600,
-    /** How far the record has turned (rad, clockwise seen from above) and how fast it turns now (rad/ms). */
+    /** How far the record has turned (rad, clockwise seen from above) and how fast it turns now (rad/ms; below 0 = backwards). */
     angle: 0,
     speed: 0,
+    /**
+     * Whether the record is in the hand, and how far the hand is ahead of it (rad,
+     * clockwise): the record closes in on the hand, most of the way within HAND ms.
+     */
+    gripped: false,
+    reach: 0,
+    HAND: 25,
+    /** The fastest a hand can throw it: so many times the speed it is driven at. */
+    THROW: 10,
     /**
      * What is on the record's side, in ms of it at 33⅓ rpm: LEAD_IN of bare groove
      * (only the crackle of the vinyl), then the first EXCERPT of the song, the last
@@ -1407,7 +1418,8 @@ var Turntable = {
     FADE: 6000,
     /**
      * How much of the side has gone under the needle since it came down (ms of the
-     * record at its full speed: a record that turns slower gets on slower).
+     * record at its full speed: a record that turns slower gets on slower, and one that
+     * turns backwards goes back, as far as the beginning of the side).
      */
     groove: 0,
     /** Whether the needle was on the record at the last change. */
@@ -1445,9 +1457,9 @@ var Turntable = {
         return Turntable.isOn && Turntable.arm >= Turntable.EDGE;
     },
 
-    /** The record is turning: driven, or still coming to a stop. */
+    /** The record is turning: driven, or still coming to a stop, or by the hand that has it. */
     turning: function () {
-        return Turntable.playing() || Turntable.speed > 0;
+        return Turntable.speed !== 0 || (Turntable.gripped ? Turntable.reach !== 0 : Turntable.playing());
     },
 
     toggle: function () {
@@ -1480,25 +1492,61 @@ var Turntable = {
         if (Turntable.arm < Turntable.EDGE) Turntable.arm = 0;
     },
 
-    /** Time goes by (ms): the platter turns, gaining or losing speed as it has to. */
+    /** The record is taken in the hand, which stops it: from now on it only goes where the hand does. */
+    grab: function () {
+        Turntable.gripped = true;
+        Turntable.reach = 0;
+        Turntable.changed();
+    },
+
+    /** The hand that has the record goes on by an angle (rad, clockwise; below 0 = backwards). The record follows as time goes by. */
+    push: function (by) {
+        if (Turntable.gripped && isFinite(by)) Turntable.reach += by;
+    },
+
+    /** The record is let go, at the speed the hand gave it: from there the motor has it again, or it comes to a stop. */
+    letGo: function () {
+        if (!Turntable.gripped) return;
+        var most = Turntable.THROW * Turntable.fullSpeed();
+        Turntable.gripped = false;
+        Turntable.reach = 0;
+        Turntable.speed = Math.min(Math.max(Turntable.speed, -most), most);
+        Turntable.changed();
+    },
+
+    /** The record goes round by an angle, and as much of its side under the needle if that is down. */
+    go: function (by) {
+        Turntable.angle = (Turntable.angle + by) % (2 * Math.PI);
+        if (Turntable.needleDown()) Turntable.groove = Math.max(0, Turntable.groove + by / Turntable.fullSpeed());
+    },
+
+    /** Time goes by (ms): the platter turns, gaining or losing speed as it has to, or following the hand. */
     turn: function (ms) {
         if (!(ms > 0) || !Turntable.turning()) return;
+        if (Turntable.gripped) {
+            // (the last hair's breadth at once: it does get there)
+            var by = Turntable.reach * (Math.abs(Turntable.reach) < 1e-3 ? 1 : 1 - Math.exp(-ms / Turntable.HAND));
+            Turntable.reach -= by;
+            Turntable.speed = by / ms;
+            Turntable.go(by);
+            Turntable.changed();
+            return;
+        }
         var full = Turntable.playing() ? Turntable.fullSpeed() : 0;
         // the speed closes in on `full`, the faster the further from it
         var left = Math.exp(-ms / Turntable.SPIN_UP);
         var off = Turntable.speed - full;
         var gone = full * ms + off * Turntable.SPIN_UP * (1 - left);
-        Turntable.angle = (Turntable.angle + gone) % (2 * Math.PI);
-        if (Turntable.needleDown()) Turntable.groove += gone / Turntable.fullSpeed();
+        Turntable.go(gone);
         Turntable.speed = full + off * left;
-        if (!full && Turntable.speed < 1e-5) Turntable.speed = 0; // (it does stop)
+        if (!full && Math.abs(Turntable.speed) < 1e-5) Turntable.speed = 0; // (it does stop)
         Turntable.changed();
     },
 
-    /** Off, the arm on its rest, the record still. */
+    /** Off, the arm on its rest, the record still, nothing of it in the hand. */
     reset: function () {
-        Turntable.isOn = Turntable.held = false;
-        Turntable.arm = Turntable.angle = Turntable.speed = Turntable.groove = 0;
+        Turntable.isOn = Turntable.held = Turntable.gripped = false;
+        Turntable.arm = Turntable.angle = Turntable.speed = Turntable.groove = Turntable.reach = 0;
         Turntable.changed();
     }
 };
@@ -1515,8 +1563,12 @@ var Turntable = {
  * Everything sounds at the speed the record turns at: lower and softer while it
  * gets going or comes to a stop (the rate and the loudness close in on their
  * target as Turntable's speed does, on the audio clock: nothing is done per frame).
+ * With the record in the hand (or thrown backwards, until the motor has turned it
+ * round) they follow its speed from frame to frame instead (`steer`). A browser plays
+ * no sound backwards, so a record that does is heard through copies of the sounds that
+ * are the wrong way round (`reversed`), from the same place of the side (`turnRound`).
  * A browser only lets a page sound after the visitor did something on it: the
- * knob and the arm are that. Where there is no Web Audio the player is silent.
+ * knob, the arm and the record are that. Where there is no Web Audio the player is silent.
  */
 var Speaker = {
     /** The song on the record (any length: only Turntable.EXCERPT of it is used). */
@@ -1535,8 +1587,15 @@ var Speaker = {
     side: null,
     /** Whether FILE was asked for. */
     asked: false,
-    /** What sounds now, while the needle is down: { gain, sources, song, driven }. */
+    /**
+     * What sounds now, while the needle is down: { gain, sources, song, back, follows },
+     * `back` = the sounds are those of a record that turns backwards, `follows` = what
+     * their pitch and loudness go by: "hand" (see byHand) or whether the platter is driven.
+     */
     voice: null,
+    /** How long pitch and loudness take to follow the hand, and one sound to give way to the same one backwards (s). */
+    STEER: 0.012,
+    FLIP: 0.004,
 
     /**
      * The page's audio context, with its way out (`out`): made at the first call,
@@ -1585,25 +1644,78 @@ var Speaker = {
             return;
         }
         if (!voice) {
-            if (!T.turning() || !Speaker.wake()) return; // (on a record that stands still there is nothing to hear)
+            // (on a record that stands still there is nothing to hear, unless a hand is about to turn it)
+            if (!(T.turning() || T.gripped) || !Speaker.wake()) return;
             voice = Speaker.start();
             if (landed && T.isOn) Speaker.land();
         }
-        if (voice.driven !== T.playing()) Speaker.drive(T.playing());
+        if (T.speed && voice.back !== T.speed < 0) Speaker.turnRound();
+        else if (!voice.song) Speaker.playSong(); // (a record turned back may get into the song from after its end)
+        if (Speaker.byHand()) Speaker.steer();
+        else if (voice.follows !== T.playing()) Speaker.drive(T.playing());
+    },
+
+    /** The record goes as a hand has it, or had it: thrown backwards, until it turns forwards again. */
+    byHand: function () {
+        return Turntable.gripped || Turntable.speed < 0;
+    },
+
+    /** How fast the record goes under the needle, whichever way: 1 = as it should. */
+    pace: function () {
+        return Math.abs(Turntable.speed) / Turntable.fullSpeed();
+    },
+
+    /** A param (how fast a sound plays, how loud the record is) starts at a value, and goes where the platter goes. */
+    begin: function (param, value) {
+        var now = Speaker.ctx.currentTime;
+        param.setValueAtTime(value, now);
+        if (!Speaker.byHand()) param.setTargetAtTime(Turntable.playing() ? 1 : 0, now, Turntable.SPIN_UP / 1000);
     },
 
     /** The needle is on a turning record: the groove is heard, from where the needle is. */
     start: function () {
-        var T = Turntable, ctx = Speaker.ctx;
-        var gain = ctx.createGain();
-        gain.gain.setValueAtTime(T.speed / T.fullSpeed(), ctx.currentTime);
-        gain.gain.setTargetAtTime(T.playing() ? 1 : 0, ctx.currentTime, T.SPIN_UP / 1000);
+        var gain = Speaker.ctx.createGain();
+        Speaker.begin(gain.gain, Math.min(Speaker.pace(), 1));
         gain.connect(Speaker.out);
-        Speaker.voice = { gain: gain, sources: [], song: null, driven: T.playing() };
-        var noise = Speaker.play(Speaker.noise, Speaker.NOISE, 0);
-        noise.loop = true;
+        Speaker.voice = {
+            gain: gain, sources: [], song: null, back: Turntable.speed < 0,
+            follows: Speaker.byHand() ? "hand" : Turntable.playing()
+        };
+        Speaker.playNoise();
         Speaker.playSong();
         return Speaker.voice;
+    },
+
+    /**
+     * The record now turns the other way: what sounded gives way to the same sounds the
+     * other way round, from where the needle is. (The two meet at the same place of the
+     * side, so one fades into the other without a click.)
+     */
+    turnRound: function () {
+        var voice = Speaker.voice, now = Speaker.ctx.currentTime;
+        for (var i = 0; i < voice.sources.length; i++) {
+            voice.sources[i].level.gain.setTargetAtTime(0, now, Speaker.FLIP);
+            voice.sources[i].stop(now + Speaker.FLIP * 8);
+        }
+        voice.sources = [];
+        voice.song = null;
+        voice.back = !voice.back;
+        Speaker.playNoise(true);
+        Speaker.playSong(true);
+    },
+
+    /** A sound the wrong way round: made at the first need, and kept with it. */
+    reversed: function (buffer) {
+        if (!buffer.wrongWay) {
+            var back = Speaker.ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+            for (var c = 0; c < buffer.numberOfChannels; c++) {
+                var to = back.getChannelData(c);
+                to.set(buffer.getChannelData(c));
+                to.reverse();
+            }
+            buffer.wrongWay = back;
+        }
+        return buffer.wrongWay;
     },
 
     /** The needle lands on the record with a thump (not a thing of the groove: whatever the record's speed). */
@@ -1614,36 +1726,62 @@ var Speaker = {
         thump.start(0);
     },
 
-    /** The song of the side joins what sounds, at the place of the side the needle is at (if it is there yet, and not over). */
-    playSong: function () {
-        var voice = Speaker.voice, at = Turntable.groove / 1000;
-        if (!voice || voice.song || !Speaker.side || at >= Speaker.side.duration) return;
-        voice.song = Speaker.play(Speaker.side, Speaker.VOLUME, at);
+    /** The bare groove sounds, round and round, its scratch where the needle comes by it (`fade`: see play). */
+    playNoise: function (fade) {
+        var at = Turntable.groove / 1000 % Speaker.noise.duration;
+        Speaker.play(Speaker.noise, Speaker.NOISE, at, fade).loop = true;
     },
 
-    /** A sound of the record starts, at the speed the record has and going where it goes. */
-    play: function (buffer, volume, offset) {
-        var T = Turntable, ctx = Speaker.ctx, voice = Speaker.voice;
+    /**
+     * The song of the side joins what sounds, at the place of the side the needle is at
+     * (if it is there yet, and not over, or, backwards, not at its beginning).
+     */
+    playSong: function (fade) {
+        var voice = Speaker.voice, at = Turntable.groove / 1000;
+        if (!voice || voice.song || !Speaker.side || at >= Speaker.side.duration || (voice.back && !at)) return;
+        voice.song = Speaker.play(Speaker.side, Speaker.VOLUME, at, fade);
+    },
+
+    /**
+     * A sound of the record starts at a place of it (s), the way round the record turns,
+     * at the speed it has and going where it goes; with `fade`, coming up from nothing.
+     */
+    play: function (buffer, volume, at, fade) {
+        var ctx = Speaker.ctx, voice = Speaker.voice;
         var source = ctx.createBufferSource();
         var level = ctx.createGain();
-        source.buffer = buffer;
+        source.buffer = voice.back ? Speaker.reversed(buffer) : buffer;
         level.gain.value = volume;
-        source.playbackRate.setValueAtTime(T.speed / T.fullSpeed(), ctx.currentTime);
-        source.playbackRate.setTargetAtTime(T.playing() ? 1 : 0, ctx.currentTime, T.SPIN_UP / 1000);
+        if (fade) {
+            level.gain.setValueAtTime(0, ctx.currentTime);
+            level.gain.setTargetAtTime(volume, ctx.currentTime, Speaker.FLIP);
+        }
+        Speaker.begin(source.playbackRate, Speaker.pace());
         source.connect(level);
         level.connect(voice.gain);
-        source.start(0, offset);
+        source.start(0, voice.back ? buffer.duration - at : at);
+        source.level = level;
         voice.sources.push(source);
         return source;
     },
 
+    /** Pitch and loudness close in on a pace (1 = the record's own) with a lag (s); a fast record is higher, not louder. */
+    follow: function (pace, lag) {
+        var voice = Speaker.voice, now = Speaker.ctx.currentTime;
+        voice.gain.gain.setTargetAtTime(Math.min(pace, 1), now, lag);
+        for (var i = 0; i < voice.sources.length; i++) voice.sources[i].playbackRate.setTargetAtTime(pace, now, lag);
+    },
+
+    /** The record is in the hand: pitch and loudness follow the speed that gives it. */
+    steer: function () {
+        Speaker.voice.follows = "hand";
+        Speaker.follow(Speaker.pace(), Speaker.STEER);
+    },
+
     /** The platter is driven, or no longer: pitch and loudness go the way of its speed. */
     drive: function (driven) {
-        var voice = Speaker.voice, now = Speaker.ctx.currentTime;
-        var target = driven ? 1 : 0, lag = Turntable.SPIN_UP / 1000;
-        voice.driven = driven;
-        voice.gain.gain.setTargetAtTime(target, now, lag);
-        for (var i = 0; i < voice.sources.length; i++) voice.sources[i].playbackRate.setTargetAtTime(target, now, lag);
+        Speaker.voice.follows = driven;
+        Speaker.follow(driven ? 1 : 0, Turntable.SPIN_UP / 1000);
     },
 
     /** The needle comes off the record: silence. */
@@ -2301,9 +2439,9 @@ var Lid = {
         if (Lid.onChange) Lid.onChange();
     },
 
-    /** It is taken in the hand, where it is. Not while the arm is in the hand. Returns whether it was. */
+    /** It is taken in the hand, where it is. Not while the arm or the record is in the hand. Returns whether it was. */
     take: function () {
-        if (Turntable.held) return false;
+        if (Turntable.held || Turntable.gripped) return false;
         Lid.held = true;
         Lid.changed();
         return true;

@@ -4557,7 +4557,7 @@ test("turntable: the knob switches it on and off; on its own that turns nothing"
     pointerAt("pointermove", knob);
     ok(stage.classList.contains("is-over-knob"), "the pointer shows it can be pressed");
     const centre = M.toScreen(u.platter.localToWorld(vec(8, 1.5, 0)));
-    eq(M.turntableAt(centre.x, centre.y), null, "the record is neither knob nor arm");
+    eq(M.turntableAt(centre.x, centre.y).control, "record", "the record is neither knob nor arm");
     pointerAt("pointermove", centre);
     ok(!stage.classList.contains("is-over-knob"), "not over the record");
 
@@ -4924,6 +4924,348 @@ test("turntable: switched off with the needle down, the song slows to a stop, an
     eq(ctx.sources[sofar + 1].started.offset, 0, "from the beginning of the side");
 });
 
+/** Scene point on the record, so many cm from its middle, at an angle (rad) that grows clockwise seen from above. */
+const recordSpot = (r, angle) => {
+    const u = player();
+    const c = u.deck.worldToLocal(u.label.getWorldPosition(vec()));
+    return u.deck.localToWorld(vec(c.x + r * Math.cos(angle), c.y, c.z + r * Math.sin(angle)));
+};
+const recordPoint = (r, angle) => w.Monitor3D.toScreen(recordSpot(r, angle));
+
+test("turntable: the record is turned by hand, either way, whether the player is on or not", () => {
+    const M = w.Monitor3D, T = w.Turntable;
+    const stage = w.document.getElementById("stage3d");
+    M.setView("turntable");
+    const start = pose(), shadows = M.webgl.shadowMap;
+    const from = recordPoint(11, 0.6);
+    const cursor = () => w.getComputedStyle(w.document.elementFromPoint(from.x, from.y)).cursor;
+    const hit = M.turntableAt(from.x, from.y);
+    eq(hit.control, "record", "the record under its own picture");
+    near(hit.point.distanceTo(recordSpot(11, 0.6)), 0, 3, "at the point of it that is drawn there");
+    for (const r of [0.1, 3, 14.8]) {
+        const pt = recordPoint(r, 2.5);
+        eq(M.turntableAt(pt.x, pt.y).control, "record", "all of it, label and spindle too: " + r);
+    }
+    pointerAt("pointermove", from);
+    ok(stage.classList.contains("is-over-record"), "the pointer shows it can be taken");
+    eq(cursor(), "move");
+
+    // taken, with the player off: it goes round with the pointer, clockwise
+    M.render();
+    pointerAt("pointerdown", from);
+    ok(T.gripped && stage.classList.contains("is-holding-record"), "in the hand");
+    eq(cursor(), "grabbing");
+    ok(!T.held, "(the arm is not)");
+    T.turn(500);
+    eq([T.angle, T.speed, T.turning()], [0, 0, false], "taking it does not turn it");
+    pointerTo(recordPoint(11, 1.1));
+    eq(T.angle, 0, "it follows as time goes by,");
+    ok(T.turning());
+    T.turn(16);
+    ok(T.angle > 0.15 && T.angle < 0.5, "at once, if not in no time: " + T.angle);
+    ok(T.speed > 0);
+    T.turn(300);
+    near(T.angle, 0.5, 0.01, "as far as the pointer went");
+    near(player().platter.rotation.y, -T.angle, 1e-9, "label and all");
+    ok(M.needsRender && !shadows.needsUpdate, "drawn, with the shadow it had");
+    T.turn(300);
+    T.turn(300);
+    eq([T.speed, T.turning()], [0, false], "held still it stands still");
+
+    // and back, further than it came; from nearer to the middle it is the same angle
+    pointerTo(recordPoint(11, 0.3));
+    pointerTo(recordPoint(7, -0.4));
+    T.turn(50);
+    ok(T.speed < 0, "backwards");
+    T.turn(1000);
+    near(T.angle, -1, 0.01, "as far as the pointer went back");
+    // all the way round and on, the short way from each place to the next, also beside the record
+    const before = T.angle;
+    for (let a = -0.4; a < -0.4 + 2 * Math.PI + 0.5; a += 0.5) {
+        pointerTo(recordPoint(a > 2 ? 17 : 9, a + 0.5));
+        T.turn(1000);
+    }
+    near(turned(before, T.angle), 14 * 0.5 - 2 * Math.PI, 0.02, "once round, and a little more");
+    // over the spindle there is no hold of it: what the pointer does there turns nothing
+    pointerTo(recordPoint(9, 0.1));
+    T.turn(1000);
+    const held = T.angle;
+    for (const a of [0.1, 1.7, 3.2, 5]) pointerTo(recordPoint(0.8, a));
+    pointerTo(recordPoint(9, 3));
+    T.turn(1000);
+    eq(T.angle, held, "through the middle and out on the other side");
+    pointerTo(recordPoint(9, 3.2));
+    T.turn(1000);
+    near(turned(held, T.angle), 0.2, 0.01, "and from there it is held again");
+
+    // thrown: it goes on by itself, slower and slower
+    pointerTo(recordPoint(9, 3.6));
+    T.turn(20);
+    const thrown = T.speed, at = T.angle;
+    ok(thrown > 0);
+    pointerTo(recordPoint(9, 3.6), "pointerup");
+    ok(!T.gripped && !stage.classList.contains("is-holding-record"), "let go");
+    eq(T.speed, thrown, "at the speed it had");
+    T.turn(300);
+    ok(T.speed > 0 && T.speed < thrown && T.angle !== at, "turning on, slower");
+    T.turn(20000);
+    eq([T.speed, T.turning()], [0, false], "and off, it comes to a stop");
+    const stopped = T.angle;
+    pointerTo(recordPoint(9, 5));
+    T.turn(1000);
+    eq(T.angle, stopped, "no longer after the pointer");
+
+    // a button let go where the page could not see it lets go of the record too
+    pointerAt("pointerdown", from);
+    ok(T.gripped);
+    pointerAt("pointermove", from);
+    ok(!T.gripped && !stage.classList.contains("is-holding-record"), "let go");
+
+    // none of it is a drag of the scene; and the right button is the scene's
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().target.distanceTo(start.target), 0, 1e-9, "nor move");
+    eq([M.view, line()], ["turntable", "|"]);
+    drag(w.document.elementFromPoint(from.x, from.y), 60, 0, from, 2);
+    ok(!T.gripped && T.angle === stopped, "the right button does not take it");
+    ok(pose().target.distanceTo(start.target) > 1, "it drags the scene, as anywhere");
+
+    // under the shut dust cover it is out of reach, and the cover does not come down on the hand
+    M.setView("turntable");
+    T.grab();
+    eq([w.Lid.take(), w.Lid.held], [false, false], "the cover stays up while the record is in the hand");
+    T.letGo();
+    w.Lid.take();
+    w.Lid.moveTo(0);
+    w.Lid.release();
+    pointerAt("pointerdown", from);
+    ok(!T.gripped && w.Lid.held, "shut, it is the cover that is taken");
+    pointerTo(from, "pointerup");
+});
+
+test("turntable: the hand on a playing record stops the motor's hold of it; let go, it is back at its speed", () => {
+    const T = w.Turntable;
+    T.toggle();
+    needleTo(0.7);
+    T.turn(10000);
+    near(T.speed, fullSpeed(), fullSpeed() / 1000);
+    const groove = T.groove;
+    T.grab();
+    T.turn(16);
+    eq([T.speed, T.turning(), T.playing()], [0, false, true], "stopped by the hand, with the motor on");
+    T.turn(5000);
+    eq(T.groove, groove, "the side stands still under the needle");
+
+    // the side goes by as the record does: forwards, faster than it should...
+    for (let i = 0; i < 20; i++) { T.push(fullSpeed() * 16 * 3); T.turn(16); }
+    near(T.speed / fullSpeed(), 3, 0.01, "three times as fast");
+    T.turn(1000);
+    near(T.groove, groove + 20 * 16 * 3, 1, "and three times as much of the side");
+    // ...and backwards
+    for (let i = 0; i < 20; i++) { T.push(-fullSpeed() * 16 * 2); T.turn(16); }
+    near(T.speed / fullSpeed(), -2, 0.01, "backwards, twice as fast");
+    T.turn(1000);
+    near(T.groove, groove + 20 * 16, 1, "the side goes back");
+    // the beginning of the side is as far back as it goes; the record turns on
+    T.push(-200);
+    const angle = T.angle;
+    T.turn(40);
+    T.turn(5000);
+    eq(T.groove, 0, "not before its beginning");
+    ok(T.angle !== angle);
+    T.push(fullSpeed() * 1000);
+    T.turn(5000);
+    near(T.groove, 1000, 1, "and forwards from there");
+    // a push that is no angle, or of a record nobody holds, is none
+    T.push(NaN);
+    T.turn(16);
+    T.turn(16);
+    eq([T.reach, T.speed], [0, 0]);
+
+    // thrown backwards: it slows down, turns round, and gets back to its speed
+    T.push(1000);
+    T.turn(1000);
+    T.push(-fullSpeed() * 16 * 4);
+    T.turn(16);
+    T.letGo();
+    const back = T.speed, then = T.groove;
+    ok(back < 0);
+    T.push(5);
+    eq(T.reach, 0, "(let go, it is pushed no more)");
+    T.turn(100);
+    ok(T.speed > back && T.speed < 0 && T.groove < then, "still backwards, slower");
+    T.turn(6000);
+    near(T.speed, fullSpeed(), fullSpeed() / 1000, "then at 33⅓ rpm again");
+    ok(T.groove > then, "and on with the side");
+
+    // there is an end to how fast it can be thrown
+    T.grab();
+    T.push(-500);
+    T.turn(16);
+    T.letGo();
+    near(T.speed / fullSpeed(), -T.THROW, 1e-9);
+    // with the needle up the side stays where it is
+    T.take();
+    const up = T.groove;
+    T.grab();
+    T.push(3);
+    T.turn(1000);
+    eq(T.groove, up);
+    T.reset();
+    eq([T.gripped, T.reach, T.speed], [false, 0, 0], "reset lets go of it");
+});
+
+test("turntable: turned by hand the song is heard faster, slower, or backwards", () => {
+    const T = w.Turntable, S = w.Speaker;
+    const push = (pace) => { T.push(fullSpeed() * 16 * pace); T.turn(16); };
+    T.toggle();
+    const ctx = sound.made[0];
+    // (a song that says where it is: each sample its own place)
+    const tune = steadySong(ctx, 60);
+    tune.getChannelData(0).forEach((v, i, a) => { a[i] = i / a.length; });
+    songArrives(ctx, tune);
+    needleTo(0.7);
+    T.turn(20000);
+    const voice = S.voice, [noise, song] = ctx.sources;
+    eq(ctx.sources.length, 3);
+
+    // the hand stops it: pitch and loudness go to nothing at once, not as slowly as the platter would
+    ctx.currentTime = 20;
+    T.grab();
+    T.turn(16);
+    for (const param of [noise.playbackRate, song.playbackRate, voice.gain.gain]) {
+        eq(lastEvent(param), ["target", 0, 20, S.STEER], "stopped");
+    }
+    ok(S.STEER < 0.05 && S.voice === voice && song.stopped === null, "the sounds wait");
+
+    // forwards: higher with the speed, but no louder than the record is
+    for (let i = 0; i < 40; i++) push(2.5);
+    near(lastEvent(song.playbackRate)[1], 2.5, 0.01, "two and a half times as fast");
+    near(lastEvent(noise.playbackRate)[1], 2.5, 0.01, "crackle and all");
+    eq(lastEvent(voice.gain.gain)[1], 1, "as loud as ever");
+    for (let i = 0; i < 40; i++) push(0.5);
+    near(lastEvent(song.playbackRate)[1], 0.5, 0.01, "slower: lower");
+    near(lastEvent(voice.gain.gain)[1], 0.5, 0.01, "and softer");
+    eq(ctx.sources.length, 3, "the same sounds all the while");
+
+    // backwards: a browser cannot play that, so the same sounds start the wrong way round, from where the needle is
+    ctx.currentTime = 22;
+    push(-6);
+    ok(T.speed < 0);
+    eq(ctx.sources.length, 5, "two new sounds, and no thump");
+    const [noiseBack, songBack] = ctx.sources.slice(3);
+    ok(noiseBack.loop && !songBack.loop);
+    eq([noiseBack.buffer.length, songBack.buffer.length], [S.noise.length, S.side.length]);
+    const there = S.side.getChannelData(0), back = songBack.buffer.getChannelData(0), n = there.length;
+    for (const i of [0, 1, 30000, 200000, n - 1]) ok(back[i] === there[n - 1 - i], "the side the wrong way round, at " + i);
+    eq(songBack.buffer.numberOfChannels, 2);
+    ok(there[200000] > there[100000], "(the side itself is as it was)");
+    near(songBack.started.offset, S.side.duration - T.groove / 1000, 1e-9, "from the needle's place of the side");
+    near(noiseBack.started.offset, S.noise.duration - T.groove / 1000 % S.noise.duration, 1e-9, "the scratch at its place of the record too");
+    near(songBack.playbackRate.events[0][1], S.pace(), 1e-9, "at the speed it has,");
+    ok(songBack.playbackRate.events.every((e) => e[1] >= 0), "which is no negative number");
+    ok(song.stopped > 22 && song.stopped < 22.1 && noise.stopped === song.stopped, "the others stop");
+    eq(lastEvent(song.to[0].gain), ["target", 0, 22, S.FLIP], "fading out");
+    eq(songBack.to[0].gain.events, [["set", 0, 22], ["target", S.VOLUME, 22, S.FLIP]], "as these fade in");
+    ok(songBack.to[0].to[0] === voice.gain && S.voice === voice && voice.song === songBack);
+    for (let i = 0; i < 40; i++) push(-1.5);
+    near(lastEvent(songBack.playbackRate)[1], 1.5, 0.01, "half as fast again, backwards");
+    eq(ctx.sources.length, 5);
+
+    // forwards again, and back: each time from where the needle is, with the copies already made
+    push(8);
+    eq(ctx.sources.length, 7);
+    ok(ctx.sources[6].buffer === S.side && ctx.sources[5].buffer === S.noise, "the right way round");
+    near(ctx.sources[6].started.offset, T.groove / 1000, 1e-9);
+    push(-12);
+    eq(ctx.sources.length, 9);
+    ok(ctx.sources[8].buffer === songBack.buffer, "nothing is turned round twice");
+
+    // thrown backwards: heard so until the motor has it turning forwards, then up to speed as ever
+    for (let i = 0; i < 10; i++) push(-3);
+    ctx.currentTime = 30;
+    T.letGo();
+    T.turn(16);
+    ok(T.speed < 0);
+    near(lastEvent(ctx.sources[8].playbackRate)[1], S.pace(), 1e-9, "slowing down with the record");
+    eq(lastEvent(ctx.sources[8].playbackRate)[3], S.STEER);
+    while (T.speed < 0) T.turn(16);
+    eq(ctx.sources.length, 11, "round it goes");
+    const last = ctx.sources[10];
+    ok(last.buffer === S.side && ctx.sources[8].stopped !== null);
+    near(last.started.offset, T.groove / 1000, 1e-9);
+    eq([lastEvent(last.playbackRate), lastEvent(voice.gain.gain)], [["target", 1, 30, T.SPIN_UP / 1000], ["target", 1, 30, T.SPIN_UP / 1000]], "back up to speed with the platter");
+    const scheduled = last.playbackRate.events.length;
+    T.turn(16);
+    T.turn(5000);
+    eq([ctx.sources.length, last.playbackRate.events.length], [11, scheduled], "and nothing more to do");
+
+    // let go while it turns forwards: the same sounds go on
+    T.grab();
+    for (let i = 0; i < 10; i++) push(2);
+    T.letGo();
+    eq(ctx.sources.length, 11);
+    eq(lastEvent(last.playbackRate), ["target", 1, 30, T.SPIN_UP / 1000]);
+
+    // the arm lifted: silence, whatever the hand does
+    T.take();
+    eq(S.voice, null);
+    T.grab();
+    push(-3);
+    push(3);
+    eq([S.voice, ctx.sources.length], [null, 11], "nothing to hear of it");
+});
+
+test("turntable: turned by hand past the ends of the song, or with the player off, it sounds as it should", () => {
+    const T = w.Turntable, S = w.Speaker;
+    const push = (ms) => { T.push(fullSpeed() * ms); T.turn(2000); };
+    // off, the needle on a record that stands still: silent until a hand takes the record
+    needleTo(0.7);
+    eq(sound.made.length, 0);
+    T.grab();
+    eq(sound.made.length, 1, "the hand is what lets the page sound");
+    const ctx = sound.made[0];
+    eq(ctx.sources.length, 1, "the groove, and no thump");
+    eq(ctx.sources[0].playbackRate.events[0], ["set", 0, 0], "still standing");
+    push(-500);
+    eq(T.groove, 0);
+    ok(S.voice.back && S.voice.song === null, "backwards from the beginning: the bare groove");
+    // the song arrives with the record turned back to its beginning: it has nothing to say there
+    songArrives(ctx, steadySong(ctx, 60));
+    eq(S.voice.song, null);
+    push(5000);
+    ok(S.voice.song && !S.voice.back && S.voice.song.buffer === S.side, "forwards, there it is");
+    ok(lastEvent(S.voice.song.playbackRate)[1] > 0, "at the hand's speed, with the player off");
+
+    // past the end there is no song, also backwards, until the needle is back in it
+    push(60000);
+    const sofar = ctx.sources.length;
+    push(-1000);
+    eq([ctx.sources.length, S.voice.song], [sofar + 1, null], "after the end: only the groove turns back");
+    push(-20000);
+    const song = S.voice.song;
+    ok(song && ctx.sources.length === sofar + 2, "back in it, it is heard");
+    near(song.started.offset, S.side.duration - T.groove / 1000, 1e-9, "from there");
+
+    // thrown with the player off: it runs down to silence
+    T.push(fullSpeed() * 40);
+    T.turn(16);
+    T.letGo();
+    eq(lastEvent(S.voice.gain.gain), ["target", 0, 0, T.SPIN_UP / 1000], "as when switched off");
+    T.turn(20000);
+    ok(!T.turning());
+
+    // no Web Audio: it turns in silence
+    T.reset();
+    Object.assign(S, { ctx: null, out: null, noise: null, thump: null, side: null, voice: null, asked: false, Context: null });
+    T.toggle();
+    needleTo(0.7);
+    T.grab();
+    push(3000);
+    push(-1000);
+    near(T.groove, 2000, 1);
+    eq(S.voice, null);
+});
+
 test("turntable: the song may come late or not at all, and a browser without sound breaks nothing", () => {
     const T = w.Turntable, S = w.Speaker;
     T.toggle();
@@ -5079,6 +5421,14 @@ test("turntable: a record left playing stops when the page goes to the CSS monit
         await setViewport(1000);
     }
     ok(!T.isOn && !T.turning() && S.voice === null, "back in 3D it stays so until someone switches it on");
+    // nor does a record stay in a hand that is gone
+    T.grab();
+    await setViewport(400);
+    try {
+        ok(!T.gripped, "let go");
+    } finally {
+        await setViewport(1000);
+    }
 });
 
 test("turntable: the last record of the row under the player shows its cover to the room", async () => {
