@@ -2190,18 +2190,21 @@ var Drawers = {
 
 /**
  * The dust cover of the record player of the 3D scene (see monitor3d.js): the clear
- * lid hinged at its back. A click shuts it, another opens it: it swings all the way
- * by itself (`toggle`; one that was swinging turns back where it is). The page
- * starts with it open. Shut, it covers the record and the arm, which is all it
- * does: the record plays on under it. Nothing is drawn here: `onChange` tells
- * whoever draws it. It makes no sound.
+ * lid hinged at its back. It is shut and opened by hand, not by a click: taken
+ * (`take`), it goes down and up with the hand (`moveTo`), and let go (`release`) it
+ * does not stay half way: it falls shut, or goes back up, whichever is nearer, by
+ * itself. The page starts with it open. Shut, it covers the record and the arm,
+ * which is all it does: the record plays on under it. Nothing is drawn here:
+ * `onChange` tells whoever draws it. It makes no sound.
  */
 var Lid = {
-    /** Whether it is open, or on its way there. */
+    /** Whether it is open, or on its way there by itself: what it was nearer to when it was let go. */
     isOpen: true,
-    /** How much of its way up the hand has taken it: 0 = shut, 1 = open. */
+    /** How much of its way up it is: 0 = shut, 1 = open (see place()). */
     up: 1,
-    /** How long the whole way takes (ms). */
+    /** Whether it is in the hand. */
+    held: false,
+    /** How long the whole way takes it by itself (ms). */
     SWING: 700,
     /** Called after anything of the above changed. */
     onChange: null,
@@ -2210,17 +2213,32 @@ var Lid = {
         if (Lid.onChange) Lid.onChange();
     },
 
-    /** A click on it: down if it was up, up if it was down. Not while the arm is in the hand. Returns whether it took it. */
-    toggle: function () {
+    /** It is taken in the hand, where it is. Not while the arm is in the hand. Returns whether it was. */
+    take: function () {
         if (Turntable.held) return false;
-        Lid.isOpen = !Lid.isOpen;
+        Lid.held = true;
         Lid.changed();
         return true;
     },
 
-    /** It is on its way. */
+    /** The hand takes it to a share of its way up (0 = shut, 1 = open: what place() then is), and no further than either. */
+    moveTo: function (share) {
+        if (!Lid.held || isNaN(share)) return;
+        Lid.up = Blind.ungentle(Math.min(Math.max(share, 0), 1)); // (place() is as gentle as the blind's ways)
+        Lid.changed();
+    },
+
+    /** It is let go: it goes the rest of the way by itself, shut or open, whichever it is nearer to. */
+    release: function () {
+        if (!Lid.held) return;
+        Lid.held = false;
+        Lid.isOpen = Lid.up > 0.5;
+        Lid.changed();
+    },
+
+    /** It is on its way by itself. */
     moving: function () {
-        return Lid.up !== (Lid.isOpen ? 1 : 0);
+        return !Lid.held && Lid.up !== (Lid.isOpen ? 1 : 0);
     },
 
     /** Where it is, as a share of its way up (0 to 1): it sets off and arrives gently. */
@@ -2237,9 +2255,10 @@ var Lid = {
         Lid.changed();
     },
 
-    /** Open, at once: as the page starts. */
+    /** Open, at once, in nobody's hand: as the page starts. */
     reset: function () {
         Lid.isOpen = true;
+        Lid.held = false;
         Lid.up = 1;
         Lid.changed();
     }
@@ -2247,20 +2266,30 @@ var Lid = {
 
 /**
  * The venetian blind in the window of the 3D scene (see monitor3d.js). Two things
- * can be done to it, each by itself: its cord pulls it up or lets it down (`pull`),
- * and its wand turns the slats shut or open (`turn`); either goes all the way by
- * itself, and one that was under way turns back where it is. The page starts with
- * it down and its slats open. `light()` is how much of the daylight gets into the
- * room past it. Nothing is drawn here: `onChange` tells whoever draws it. It makes
- * no sound.
+ * can be done to it, each by itself: its cord pulls it up or lets it down, and its
+ * wand turns the slats shut or open. A click on either (`pull`, `turn`) sends it all
+ * the way, by itself, and one that was under way turns back where it is. Either can
+ * also be taken in the hand (`take` / `moveTo` / `release`) and the blind put as far
+ * down, or its slats as far shut, as wanted: let go, it stays there. The page starts
+ * with it down and its slats open. `light()` is how much of the daylight gets into
+ * the room past it. Nothing is drawn here: `onChange` tells whoever draws it. It
+ * makes no sound.
  */
 var Blind = {
-    /** Whether it is down (or on its way down), and whether its slats are shut (or being turned shut). */
+    /**
+     * Whether it is down (or on its way down), and whether its slats are shut (or
+     * being turned shut). Left somewhere in between by the hand, it is what it is
+     * nearer to: that is what the next click undoes.
+     */
     isDown: true,
     isShut: false,
     /** How much of its way down the cord has let it (0 = pulled all the way up, 1 = down), and of their way shut the wand has turned the slats (0 = open, 1 = shut). */
     down: 1,
     shut: 0,
+    /** Where each of those is going by itself (where it is, if it is not going anywhere). */
+    aim: { down: 1, shut: 0 },
+    /** What of it is in the hand: "cord", "wand", or null. */
+    held: null,
     /** How long the whole way down or up takes, and turning the slats (ms). */
     DRAW: 1800,
     TURN: 600,
@@ -2273,21 +2302,61 @@ var Blind = {
         if (Blind.onChange) Blind.onChange();
     },
 
-    /** The cord: up if it was down, down if it was up. */
+    /** A click on the cord: all the way up if it was down, down if it was up. Not while the cord is in the hand. */
     pull: function () {
+        if (Blind.held === "cord") return;
         Blind.isDown = !Blind.isDown;
+        Blind.aim.down = Blind.isDown ? 1 : 0;
         Blind.changed();
     },
 
-    /** The wand: the slats shut if they were open, open if they were shut. */
+    /** A click on the wand: the slats shut if they were open, open if they were shut. Not while the wand is in the hand. */
     turn: function () {
+        if (Blind.held === "wand") return;
         Blind.isShut = !Blind.isShut;
+        Blind.aim.shut = Blind.isShut ? 1 : 0;
         Blind.changed();
     },
 
-    /** It is going up or down, or its slats are being turned. */
+    /** It is going up or down, or its slats are being turned, by itself. */
     moving: function () {
-        return Blind.down !== (Blind.isDown ? 1 : 0) || Blind.shut !== (Blind.isShut ? 1 : 0);
+        return Blind.down !== Blind.aim.down || Blind.shut !== Blind.aim.shut;
+    },
+
+    /** The share of a way (0 to 1) at which something that sets off and arrives gently is so far along it: what lowered() and turned() undo. */
+    ungentle: function (share) {
+        return share <= 0 ? 0 : share >= 1 ? 1 : 0.5 - Math.sin(Math.asin(1 - 2 * share) / 3);
+    },
+
+    /** The cord ("cord") or the wand ("wand") is taken in the hand: what it works stops where it is. */
+    take: function (what) {
+        if (what !== "cord" && what !== "wand") return;
+        Blind.held = what;
+        if (what === "cord") Blind.aim.down = Blind.down;
+        else Blind.aim.shut = Blind.shut;
+        Blind.changed();
+    },
+
+    /**
+     * The hand works what it holds: the cord puts the blind as far down as said
+     * (0 = all the way up, 1 = down: what lowered() then is), the wand the slats
+     * as far shut (0 = open, 1 = shut: turned()).
+     */
+    moveTo: function (share) {
+        if (!Blind.held || isNaN(share)) return;
+        var at = Blind.ungentle(Math.min(Math.max(share, 0), 1));
+        if (Blind.held === "cord") Blind.down = Blind.aim.down = at;
+        else Blind.shut = Blind.aim.shut = at;
+        Blind.changed();
+    },
+
+    /** What was in the hand is let go: the blind stays as it is. */
+    release: function () {
+        if (!Blind.held) return;
+        if (Blind.held === "cord") Blind.isDown = Blind.down > 0.5;
+        else Blind.isShut = Blind.shut > 0.5;
+        Blind.held = null;
+        Blind.changed();
     },
 
     /** How far down it hangs (0 to 1), and how far shut its slats are (0 to 1): both set off and arrive gently. */
@@ -2316,17 +2385,18 @@ var Blind = {
             var step = ms / whole;
             return Math.abs(to - at) <= step ? to : at + (to > at ? step : -step);
         };
-        Blind.down = on(Blind.down, Blind.isDown ? 1 : 0, Blind.DRAW);
-        Blind.shut = on(Blind.shut, Blind.isShut ? 1 : 0, Blind.TURN);
+        Blind.down = on(Blind.down, Blind.aim.down, Blind.DRAW);
+        Blind.shut = on(Blind.shut, Blind.aim.shut, Blind.TURN);
         Blind.changed();
     },
 
-    /** Down, with its slats open, at once: as the page starts. */
+    /** Down, with its slats open, at once, in nobody's hand: as the page starts. */
     reset: function () {
         Blind.isDown = true;
         Blind.isShut = false;
-        Blind.down = 1;
-        Blind.shut = 0;
+        Blind.down = Blind.aim.down = 1;
+        Blind.shut = Blind.aim.shut = 0;
+        Blind.held = null;
         Blind.changed();
     }
 };

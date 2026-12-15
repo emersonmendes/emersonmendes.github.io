@@ -203,6 +203,11 @@ var SWITCH = { x: 66, y: 108, w: 8, h: 12 };
  */
 var LIGHT = { key: 1.7, fill: 0.5, around: 0.5, day: 0.7, dark: 0.16 };
 var TAP_SLACK = 5;                      // how many px the pointer may go between a press and its release for that to be a click
+var WAND_DRAG = 160;                    // how many px the pointer goes, with the blind's wand in the hand, to turn its slats all the way
+// The lamp's switch is seen in the dark: its plastic glows (as bright as this in a room
+// without any light, the paler the lighter the room), and a small light in its rocker
+// is on while the lamp is off
+var SWITCH_GLOW = { color: 0x8dffb2, dark: 0.5, pilot: 0xff8a3c };
 // Against the back wall, from left to right: the shelves, the poster over the desk, the
 // medal and the guitar; the plant stands in the corner under the window
 var SHELF_X = -3750;
@@ -2525,6 +2530,10 @@ function buildRoom() {
  * works is said by `userData.blind` of the mesh: "turn" (a slat that hangs, the wand)
  * or "pull" (the cord, the bottom rail, a slat in the bundle); the wand and the cord,
  * too thin to be hit, each have a box around them that is not drawn (`userData.zones`).
+ * Those two can also be taken in the hand (`userData.grip` of their meshes and boxes:
+ * "wand" / "cord"): the cord's tassel then goes up and down with the pointer
+ * (`userData.cordAt(ray)` = the height at which a ray passes the cord,
+ * `userData.loweredAt(y)` = how far down the blind is with the tassel hanging there).
  * `userData.cover` = { rail, stack }: the bottom of the blind and the top of the bundle,
  * which is what the sunlight goes by. It casts no shadow, like the room.
  */
@@ -2534,11 +2543,12 @@ function buildBlind() {
     var S = blindSize(), n = S.count;
     var FRAME = 0x141416, SLAT = 0x1d1d20, CORD = 0x2a2a2e, PALE = 0xcfccc2, WOOD = 0xb9824a;
     var dark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
-    var add = function (mesh, x, y, z, does) {
+    var add = function (mesh, x, y, z, does, grip) {
         mesh.position.set(x, y, z);
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         if (does) mesh.userData.blind = does;
+        if (grip) mesh.userData.grip = grip;
         group.add(mesh);
         return mesh;
     };
@@ -2569,20 +2579,20 @@ function buildBlind() {
         tint(new THREE.CylinderGeometry(WAND.r, WAND.r, WAND.len, 6).translate(0, -WAND.len / 2, 0), PALE),
         tint(new THREE.CylinderGeometry(WAND.grip, WAND.grip, 0.28 * WAND.len, 6).translate(0, -0.86 * WAND.len, 0), PALE),
         tint(new THREE.SphereGeometry(WAND.grip, 10, 8).translate(0, -WAND.len, 0), PALE)
-    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25 })), S.x - HANG, under + 6, WAND_Z, "turn");
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25 })), S.x - HANG, under + 6, WAND_Z, "turn", "wand");
     // the cord: built one unit long, with its tassel at the end
-    var line = add(new THREE.Mesh(tint(new THREE.BoxGeometry(7, 1, 7).translate(0, -0.5, 0), PALE), dark), S.x - HANG, under + 6, CORD_Z, "pull");
+    var line = add(new THREE.Mesh(tint(new THREE.BoxGeometry(7, 1, 7).translate(0, -0.5, 0), PALE), dark), S.x - HANG, under + 6, CORD_Z, "pull", "cord");
     var tassel = add(fuse([
         tubAt(20, 9, PULL.tassel * 0.7, 0, -PULL.tassel, 0, WOOD, 16),
         tubAt(9, 6, PULL.tassel * 0.3, 0, -PULL.tassel * 0.3, 0, WOOD, 16)
-    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 })), S.x - HANG, 0, CORD_Z, "pull");
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 })), S.x - HANG, 0, CORD_Z, "pull", "cord");
     // and around each, room for the pointer: boxes that are there for it alone
-    var zone = function (z, does) {
-        var box = add(new THREE.Mesh(new THREE.BoxGeometry(70, 1, 190).translate(0, -0.5, 0), dark), S.x - HANG, under + 6, z, does);
+    var zone = function (z, does, grip) {
+        var box = add(new THREE.Mesh(new THREE.BoxGeometry(70, 1, 190).translate(0, -0.5, 0), dark), S.x - HANG, under + 6, z, does, grip);
         box.visible = false;
         return box;
     };
-    var zones = { turn: zone(WAND_Z, "turn"), pull: zone(CORD_Z, "pull") };
+    var zones = { turn: zone(WAND_Z, "turn", "wand"), pull: zone(CORD_Z, "pull", "cord") };
     zones.turn.scale.y = WAND.len + 2 * WAND.grip;
 
     var FREE = 30;                     // how far over the bundle a slat hangs before that takes it up
@@ -2615,6 +2625,18 @@ function buildBlind() {
         zones.pull.scale.y = hang + PULL.tassel + 20;
         group.userData.cover.rail = y - S.rail.h / 2;
         group.userData.cover.stack = stack;
+    };
+    /** The height at which a ray passes the cord (the point of the cord's line that is nearest to it), or null if it runs along it. */
+    group.userData.cordAt = function (ray) {
+        var to = new THREE.Vector3(S.x - HANG - ray.origin.x, -ray.origin.y, CORD_Z - ray.origin.z);
+        var slope = ray.direction.y, flat = 1 - slope * slope;
+        if (flat < 1e-6) return null;
+        // (the nearest points of the two lines: s up the cord's from y = 0, t along the ray)
+        return (slope * to.dot(ray.direction) - to.y) / flat;
+    };
+    /** How far down the blind is (as `set` takes it, not kept within 0 and 1) with the top of the cord's tassel at a height. */
+    group.userData.loweredAt = function (y) {
+        return (under + 6 - y - PULL.up) / (PULL.down - PULL.up);
     };
     group.userData.set(1, 0);
     return group;
@@ -2706,7 +2728,9 @@ function buildLamp() {
  * (`.handle`); right of it, at the height of a hand, the switch:
  * a plate (`userData.plate`) and its rocker (`userData.rocker`, tipped by
  * `userData.flip(on)`: in at the top when the lamp is on), both with
- * `userData.switch`. Unlike the walls it has sides, which would show from behind the
+ * `userData.switch`. It is found in the dark: its plastic glows the more the darker
+ * the room is (`userData.glow(dark)`, 0 to 1), and the small light in its rocker
+ * (`userData.pilot`) is on while the lamp is off. Unlike the walls it has sides, which would show from behind the
  * wall: Monitor3D.hide() takes the whole part away while the camera is out there. It
  * casts no shadow, like the room.
  */
@@ -2767,12 +2791,20 @@ function buildDoor() {
 
     // the switch
     var W = SWITCH, PLATE = 0.7;
-    var plastic = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
+    var plastic = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, emissive: SWITCH_GLOW.color, emissiveIntensity: 0 });
     var plate = add(new THREE.Mesh(tint(new THREE.BoxGeometry(W.w, W.h, PLATE), 0xdcd9d0), plastic));
     plate.position.set(W.x, W.y, PLATE / 2);
     var rocker = add(new THREE.Mesh(tint(new THREE.BoxGeometry(W.w * 0.46, W.h * 0.52, 1).translate(0, 0, 0.3), 0xf1efe8), plastic));
     rocker.position.set(W.x, W.y, PLATE);
-    plate.userData.switch = rocker.userData.switch = true;
+    // (the light in the rocker: a small window near its lower end, which tips with it)
+    var pilot = new THREE.Mesh(new THREE.BoxGeometry(W.w * 0.2, W.h * 0.05, 0.12), new THREE.MeshBasicMaterial({ color: 0x3a2a22, toneMapped: false }));
+    pilot.position.set(0, -W.h * 0.17, 0.82);
+    pilot.castShadow = pilot.receiveShadow = false;
+    var pilotGlow = glow(SWITCH_GLOW.pilot, 3.4);
+    pilotGlow.position.set(0, 0, 0.3);
+    pilot.add(pilotGlow);
+    rocker.add(pilot);
+    plate.userData.switch = rocker.userData.switch = pilot.userData.switch = true;
 
     group.userData.casing = casing;
     group.userData.leaf = leaf;
@@ -2780,9 +2812,16 @@ function buildDoor() {
     group.userData.hinges = hinges;
     group.userData.plate = plate;
     group.userData.rocker = rocker;
-    /** Tips the rocker: in at the top with the lamp on, in at the bottom with it off. */
+    group.userData.pilot = pilot;
+    /** Tips the rocker: in at the top with the lamp on, in at the bottom with it off, and then its light is on. */
     group.userData.flip = function (on) {
         rocker.rotation.x = on ? -0.16 : 0.16;
+        pilot.material.color.setHex(on ? 0x3a2a22 : SWITCH_GLOW.pilot);
+        pilotGlow.visible = !on;
+    };
+    /** The switch's plastic glows as for a room that dark (0 = light, 1 = no light at all). */
+    group.userData.glow = function (dark) {
+        plastic.emissiveIntensity = SWITCH_GLOW.dark * dark;
     };
     group.userData.flip(true);
     group.scale.setScalar(CM);
@@ -4030,8 +4069,10 @@ function speakerCloth(w, h) {
  * record of the row leans on the others and shows its cover, TT_COVER. Both the knob and the arm
  * work (meshes with userData.control = "knob" / "arm"; Turntable in index.js keeps
  * the state, and `userData.pose` puts the arm where it says), and the dust cover
- * shuts (`userData.lid`, a mesh with userData.lid; Lid in index.js keeps how far up
- * it is, and `userData.lift` puts it there). `userData.shine` is the light painted on
+ * shuts (`userData.lid`, a mesh with userData.lid, which is taken with the pointer:
+ * Lid in index.js keeps how far up it is, and `userData.lift` puts it there;
+ * `userData.hinged` and `.hingeAt` say where around its hinges a point or the
+ * pointer's ray is). `userData.shine` is the light painted on
  * the record, which goes with the room's.
  *
  * Built in centimetres (the group is scaled) as seen from in front of it: origin on
@@ -4346,6 +4387,29 @@ function buildTurntable(leds) {
     group.userData.knob = knob;
     group.userData.lid = lid;
     group.userData.shine = light || null;
+    /** Where a point of the scene is from the dust cover's hinges: { r, angle } = how far from their line (cm), and how high around it (rad: 0 = level, towards the front of the player; up = more). */
+    group.userData.hinged = function (point) {
+        var p = deck.worldToLocal(point.clone());
+        return { r: Math.hypot(p.y - lid.position.y, p.z - lid.position.z), angle: Math.atan2(p.y - lid.position.y, p.z - lid.position.z) };
+    };
+    /**
+     * Where around the hinges a ray passes, `r` cm from their line: the angle (as
+     * above) of the nearer of its two points that far from the line, or, if it does
+     * not come that near, of its point nearest to the line. Null for a ray along
+     * the hinges.
+     */
+    group.userData.hingeAt = function (ray, r) {
+        var inv = new THREE.Matrix4().copy(deck.matrixWorld).invert();
+        var o = ray.origin.clone().applyMatrix4(inv), d = ray.direction.clone().transformDirection(inv);
+        var oy = o.y - lid.position.y, oz = o.z - lid.position.z;
+        var a = d.y * d.y + d.z * d.z;
+        if (a < 1e-9) return null;
+        var b = oy * d.y + oz * d.z, c = oy * oy + oz * oz - r * r;
+        var root = b * b - a * c;
+        var t = root > 0 ? (-b - Math.sqrt(root)) / a : -b / a;
+        if (root > 0 && t < 0) t = (-b + Math.sqrt(root)) / a; // (from within that distance: the point ahead)
+        return Math.atan2(oy + d.y * t, oz + d.z * t);
+    };
     /** Puts the dust cover at a share of its way up (0 = shut, 1 = open); tells whether that moved it. */
     group.userData.lift = function (share) {
         var turn = -TT_LID_OPEN * share;
@@ -4401,8 +4465,10 @@ var Monitor3D = {
     /** How far a drawer of the desk comes out, and how many px a press on one may go before it is a pull. */
     DRAWER_TRAVEL: DRAWER_TRAVEL,
     DRAWER_SLACK: DRAWER_SLACK,
-    /** How many px the pointer may go between a press and its release for that to be a click (on the dust cover, on the blind). */
+    /** How many px the pointer may go between a press and its release for that to be a click (on the blind). */
     TAP_SLACK: TAP_SLACK,
+    /** How many px the pointer goes with the blind's wand in the hand to turn its slats all the way. */
+    WAND_DRAG: WAND_DRAG,
     /** The room's lights as the page starts, and what of them the window gives (see light()). */
     LIGHT: LIGHT,
     roamCentre: new THREE.Vector3().fromArray(ROAM_CENTRE),
@@ -4864,13 +4930,12 @@ var Monitor3D = {
     },
 
     /**
-     * What a click on what cast() has just met works, of the things that take a click
-     * and leave a drag to the camera: "lid" (the record player's dust cover), or of
-     * the blind "pull" (its cord, its bottom rail, the slats gathered on that) or
-     * "turn" (its wand, a slat that hangs). Null for anything else.
+     * What a click on what cast() has just met works, if that is something of the
+     * blind: "pull" (its cord, its bottom rail, the slats gathered on that) or "turn"
+     * (its wand, a slat that hangs). Null for anything else.
      */
     tapOf: function (hit) {
-        return hit.object.userData.lid ? "lid" : hit.object.userData.blind || null;
+        return hit.object.userData.blind || null;
     },
 
     /** The same, of what is drawn at a point of the page (null also where something stands in front). */
@@ -4879,15 +4944,20 @@ var Monitor3D = {
         return hit ? Monitor3D.tapOf(hit) : null;
     },
 
-    /** A click on one of those: the dust cover swings, the blind goes up or down, its slats turn. */
+    /** A click on one of those: the blind goes up or down, or its slats turn. */
     tap: function (what) {
-        if (what === "lid") window.Lid.toggle();
-        else if (what === "pull") window.Blind.pull();
+        if (what === "pull") window.Blind.pull();
         else if (what === "turn") window.Blind.turn();
     },
 
-    /** The view in which each of them is at hand: from as near as that, a double click on one is two clicks and no more. */
-    TAP_VIEW: { lid: "turntable", pull: "blind", turn: "blind" },
+    /** The view in which they are at hand: from as near as that, a double click on one is two clicks and no more. */
+    TAP_VIEW: { pull: "blind", turn: "blind" },
+
+    /** The point of the record player's dust cover that is drawn at a point of the page, or null: also where something stands in front of it. */
+    lidAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return hit && hit.object.userData.lid ? hit.point : null;
+    },
 
     /** The dust cover of the model follows Lid (index.js): as far up as that says. It casts no shadow. */
     syncLid: function () {
@@ -4948,7 +5018,8 @@ var Monitor3D = {
      * which shapes can still be made out), and what is drawn
      * without them but would not be seen without light either: the glare on the
      * screen's glass, the steam over the mug and the shine on the record. The poster's
-     * lamp, the lamp and the strips on the shelves and every LED stay as they are.
+     * lamp, the lamp and the strips on the shelves and every LED stay as they are, and
+     * the lamp's switch begins to glow.
      * The shadows stay too: the light comes from where it came.
      */
     syncLight: function () {
@@ -4961,6 +5032,7 @@ var Monitor3D = {
         Monitor3D.screenMesh.material.uniforms.uRoom.value = shine;
         parts.mug.userData.steam.material.uniforms.uColor.value.setHex(STEAM_COLOR).multiplyScalar(0.08 + 0.92 * shine);
         if (parts.turntable.userData.shine) parts.turntable.userData.shine.material.opacity = shine;
+        parts.door.userData.glow(Math.pow(1 - shine, 3)); // (and the lamp's switch glows in the dark: hardly at all before it is nearly dark)
         Monitor3D.requestRender();
     },
 
@@ -5422,10 +5494,25 @@ var Monitor3D = {
         // (`taken`), how far out it is less how near the pointer's spot is
         var pull = null;
         var drawerPress = null; // where the last press of a button was, if that was on a drawer
-        // The record player's dust cover and the window's blind take a click, and leave
-        // a drag that starts on them to the camera: the press is only kept, and its
-        // release, if the pointer has not gone anywhere, is the click
+        // The record player's dust cover is held like its arm: it turns on its hinges by
+        // as much as the pointer goes around them, at the distance from them it was
+        // taken at, and is let go wherever (it then falls shut, or back open)
+        var flap = null; // pointer id, that distance, and how far up the lid is (rad) less how high around the hinges the pointer is
+        // The window's blind (its slats and its bottom rail: the cord and the wand are
+        // held, see `hand`) takes a click, and leaves a drag that starts on it to the
+        // camera: the press is only kept, and its release, if the pointer has not gone
+        // anywhere, is the click
         var tap = null; // pointer id, where the button went down, and what a click there works (see tapOf)
+        // The blind's cord and its wand are the camera's no more than a drawer is: a
+        // press and a release in place is the click (the blind goes all the way), and with
+        // the pointer moved they are in the hand. The cord's tassel then goes up and down
+        // with the pointer, and the blind the other way; the wand turns the slats by as
+        // much as the pointer goes sideways (to the right: open, more light)
+        // pointer id, which ("cord" / "wand"), where the button went down, whether the
+        // pointer has `moved` since and, once it is in the hand (`taken`), for the cord
+        // how far over the pointer its tassel is, for the wand where the pointer was then
+        // and how far shut the slats were
+        var hand = null;
         var across = function (ray) {
             var at = Monitor3D.parts.guitar.userData.cross(ray);
             // (a ray that only grazes their plane meets it far away: that is beside them all)
@@ -5441,6 +5528,28 @@ var Monitor3D = {
             }
         };
         var slide = function (e) {
+            if (flap && e.pointerId === flap.id) {
+                if (!e.buttons) return drop(e);
+                var around = player().hingeAt(Monitor3D.rayAt(e.clientX, e.clientY), flap.r);
+                if (around !== null) window.Lid.moveTo((flap.lead + around) / TT_LID_OPEN);
+                return;
+            }
+            if (hand && e.pointerId === hand.id) {
+                if (!e.buttons) return drop(e);
+                if (!hand.moved && Math.abs(e.clientX - hand.x) + Math.abs(e.clientY - hand.y) < TAP_SLACK) return;
+                hand.moved = true;
+                var blind = Monitor3D.parts.blind.userData;
+                var high = hand.what === "cord" ? blind.cordAt(Monitor3D.rayAt(e.clientX, e.clientY)) : 0;
+                if (high === null) return;
+                if (!hand.taken) { // (taken as it is by now: it may have been on its way)
+                    hand.taken = true;
+                    hand.lead = hand.what === "cord" ? blind.tassel.position.y - high : window.Blind.turned();
+                    hand.from = e.clientX;
+                    window.Blind.take(hand.what);
+                }
+                window.Blind.moveTo(hand.what === "cord" ? blind.loweredAt(high + hand.lead) : hand.lead - (e.clientX - hand.from) / WAND_DRAG);
+                return;
+            }
             if (pull && e.pointerId === pull.id) {
                 if (!e.buttons) return drop(e);
                 if (!pull.moved && Math.abs(e.clientX - pull.x) + Math.abs(e.clientY - pull.y) < DRAWER_SLACK) return;
@@ -5488,6 +5597,18 @@ var Monitor3D = {
                 hung = null;
                 stage.classList.remove("is-holding-medal");
                 window.Medal.release();
+            }
+            if (flap && e.pointerId === flap.id) {
+                flap = null;
+                stage.classList.remove("is-holding-lid");
+                window.Lid.release();
+            }
+            if (hand && e.pointerId === hand.id) {
+                var was = hand;
+                hand = null;
+                stage.classList.remove("is-holding-cord", "is-holding-wand");
+                if (was.taken) window.Blind.release();
+                else if (!was.moved && e.type === "pointerup") Monitor3D.tap(was.what === "cord" ? "pull" : "turn"); // (it was a click)
             }
             if (tap && e.pointerId === tap.id) {
                 var tapped = tap;
@@ -5556,13 +5677,22 @@ var Monitor3D = {
                 pull = { id: e.pointerId, drawer: Monitor3D.drawerOf(hit), level: hit.point.y, x: e.clientX, y: e.clientY, moved: false, taken: false, lead: 0 };
                 drawerPress = { x: e.clientX, y: e.clientY };
                 take(e, "is-holding-drawer");
+            } else if (hit.object.userData.lid && !grip && !swing && !strum && !hung && !pull && !hand && !flap) {
+                var hinged = player().hinged(hit.point);
+                if (window.Lid.take()) {
+                    flap = { id: e.pointerId, r: hinged.r, lead: window.Lid.place() * TT_LID_OPEN - hinged.angle };
+                    take(e, "is-holding-lid");
+                }
+            } else if (hit.object.userData.grip && !grip && !swing && !strum && !hung && !pull && !hand) {
+                hand = { id: e.pointerId, what: hit.object.userData.grip, x: e.clientX, y: e.clientY, moved: false, taken: false, lead: 0, from: 0 };
+                take(e, hand.what === "cord" ? "is-holding-cord" : "is-holding-wand");
             } else if (Monitor3D.tapOf(hit) && !grip && !swing && !strum && !hung && !pull) {
                 tap = { id: e.pointerId, x: e.clientX, y: e.clientY, what: Monitor3D.tapOf(hit) }; // (the camera controls get the press too)
             }
         }, true);
         var last = null; // where the pointer was at its last move over the scene
         stage.addEventListener("pointermove", function (e) {
-            var hit = Monitor3D.interacting || grip || swing || strum || hung || pull ? null : Monitor3D.cast(e.clientX, e.clientY);
+            var hit = Monitor3D.interacting || grip || swing || strum || hung || pull || hand || flap ? null : Monitor3D.cast(e.clientX, e.clientY);
             // (a leaf gives way to the pointer that goes over it, whatever else it is doing there)
             if (last && !e.buttons) Monitor3D.brush(hit, e.clientX - last.x, e.clientY - last.y);
             last = { x: e.clientX, y: e.clientY };
@@ -5577,8 +5707,11 @@ var Monitor3D = {
             stage.classList.toggle("is-over-medal", !!hit && hit.object.userData.hangs === true);
             stage.classList.toggle("is-over-drawer", !!hit && Monitor3D.drawerOf(hit) !== null);
             stage.classList.toggle("is-over-switch", !!hit && hit.object.userData.switch === true);
-            stage.classList.toggle("is-over-lid", !!hit && Monitor3D.tapOf(hit) === "lid");
-            stage.classList.toggle("is-over-blind", !!hit && !!hit.object.userData.blind);
+            stage.classList.toggle("is-over-lid", !!hit && hit.object.userData.lid === true);
+            var inHand = hit ? hit.object.userData.grip || null : null; // (of the blind: its cord or its wand)
+            stage.classList.toggle("is-over-blind", !!hit && !!hit.object.userData.blind && !inHand);
+            stage.classList.toggle("is-over-cord", inHand === "cord");
+            stage.classList.toggle("is-over-wand", inHand === "wand");
             stage.classList.toggle("is-over-string", !!hit && Monitor3D.stringOf(hit) !== null);
         });
         window.addEventListener("pointermove", slide, true);
@@ -5593,9 +5726,8 @@ var Monitor3D = {
         // were two clicks (and the drawer may have slid away from under the pointer by
         // now, so it is the press there that tells). Nor on a string of the guitar seen
         // from as near as its own view: there it is played, and the camera must stay where
-        // it is; and the same goes for the record player's dust cover and for the blind,
-        // which from further away were clicked twice (so they are as they were) and are
-        // zoomed in on
+        // it is; and the same goes for the blind, which from further away was clicked
+        // twice (so it is as it was) and is zoomed in on
         stage.addEventListener("dblclick", function (e) {
             if (e.target.closest(".crt-screen, button")) return;
             if (drawerPress && Math.abs(e.clientX - drawerPress.x) + Math.abs(e.clientY - drawerPress.y) < DRAWER_SLACK) return;

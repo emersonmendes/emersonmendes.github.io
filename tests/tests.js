@@ -5295,8 +5295,8 @@ test("guitar: each string's tone is its own note, bright at first and dying away
 // ------------------------------------------------- dust cover, blind, lamp, door
 
 /**
- * A click at a page point, on something that leaves a drag to the camera: the
- * pointer's button pressed and let go there, the camera controls getting both (a
+ * A click at a page point, on something that leaves a drag to the camera (the
+ * blind's slats): the pointer's button pressed and let go there, the camera controls getting both (a
  * scripted pointer cannot be captured, so that is taken out of their way).
  */
 const tapAt = (pt) => {
@@ -5314,42 +5314,68 @@ const rightPressAt = (pt) => {
     pointerAt("pointerup", pt);
     for (let i = 0; i < 300; i++) w.Monitor3D.controls.update();
 };
-/** A page point on the record player's dust cover: the middle of its top. */
+/** Page points on the record player's dust cover: the middle of its top, and where that spot is with the cover at a share of its way up. */
 const lidPoint = () => w.Monitor3D.toScreen(player().lid.localToWorld(vec(0, 5.2, 16)));
+const lidSpotAt = (share) => {
+    const M = w.Monitor3D, u = player();
+    const open = new M.THREE.Matrix4().makeRotationX(-LID_OPEN * share);
+    return M.toScreen(u.deck.localToWorld(vec(0, 5.2, 16).applyMatrix4(open).add(u.lid.position)));
+};
+let LID_OPEN = 0; // (how far it turns to stand open, rad: read from the model as the page starts)
 
-test("lid: the record player's dust cover starts open; a click shuts it over the record and the arm, and another opens it", () => {
+test("lid: the record player's dust cover starts open; pulled down with the pointer it shuts over the record and the arm, and a click does nothing", () => {
     const M = w.Monitor3D, L = w.Lid, T = w.Turntable, u = player();
+    const stage = w.document.getElementById("stage3d");
     const shadows = M.webgl.shadowMap;
+    stage.setPointerCapture = stage.releasePointerCapture = () => {};
     M.setView("turntable");
-    eq([L.isOpen, L.up, L.place(), L.moving()], [true, 1, 1, false], "the page starts with it open");
+    eq([L.isOpen, L.up, L.place(), L.held, L.moving()], [true, 1, 1, false, false], "the page starts with it open");
     const open = u.lid.rotation.x;
+    LID_OPEN = -open;
     ok(open < -1.2, "standing on its hinges: " + open);
     const record = boxOf(u.record), stood = boxOf(u.lid);
     ok(stood.max.y > record.max.y + 20 * TT_CM, "high over the record");
-    ok(u.lid.userData.lid === true && u.lid.material.transparent, "the clear cover takes the click");
+    ok(u.lid.userData.lid === true && u.lid.material.transparent, "the clear cover is what is taken");
+    const start = pose();
 
-    // a click on it: it comes down, gently
-    let pt = lidPoint();
-    eq(M.tapAt(pt.x, pt.y), "lid", "the dust cover is what is drawn there");
+    // over it, the pointer shows it can be taken; a click does nothing
+    const from = whole(lidPoint());
+    ok(M.lidAt(from.x, from.y), "the dust cover is what is drawn there");
+    pointerAt("pointermove", from);
+    ok(stage.classList.contains("is-over-lid"), "the pointer is over it");
+    eq(w.getComputedStyle(w.document.elementFromPoint(from.x, from.y)).cursor, "move");
     M.render();
-    tapAt(pt);
-    eq([L.isOpen, L.up, L.moving()], [false, 1, true], "on its way down");
-    eq(M.view, "turntable", "the camera stayed");
-    L.pass(L.SWING / 4);
-    near(L.up, 0.75, 1e-9);
-    ok(L.place() > 0.75, "it sets off gently: " + L.place());
+    pressAt(from);
+    eq([L.isOpen, L.up, L.held, L.moving()], [true, 1, false, false], "a click leaves it open");
+    eq(u.lid.rotation.x, open);
+
+    // taken, it comes down with the pointer
+    pointerAt("pointerdown", from);
+    eq([L.held, L.up], [true, 1], "in the hand, where it was");
+    ok(stage.classList.contains("is-holding-lid"));
+    heldMove(lidSpotAt(0.5));
+    near(L.place(), 0.5, 0.03, "half way down with the pointer");
     near(u.lid.rotation.x, open * L.place(), 1e-9, "the model follows");
+    near(lidPoint().y, lidSpotAt(0.5).y, 3, "the spot it was taken by is under the pointer");
     ok(!shadows.needsUpdate, "(it casts no shadow)");
-    L.pass(L.SWING / 4);
-    near(L.up, 0.5, 1e-9);
-    near(u.lid.rotation.x, open / 2, 1e-9, "half way down");
-    L.pass(L.SWING / 4);
-    ok(L.place() < 0.25, "and arrives gently: " + L.place());
-    L.pass(L.SWING);
-    eq([L.up, L.moving()], [0, false], "shut");
+    ok(!L.moving(), "it does nothing by itself in the hand");
+    L.pass(2000);
+    near(L.place(), 0.5, 0.03);
+    heldMove(lidSpotAt(0.8));
+    near(L.place(), 0.8, 0.03, "up a little again");
+    heldMove(lidSpotAt(0.1));
+    near(L.place(), 0.1, 0.03, "nearly shut");
+    // and no further than shut
+    heldMove({ x: lidSpotAt(0).x, y: stage.clientHeight - 4 });
+    eq([L.place(), L.up], [0, 0], "pulled past the player: shut, and no further");
     near(u.lid.rotation.x, 0, 1e-9, "lying on the player");
-    L.pass(1000);
-    eq(L.up, 0, "and it stays");
+    pointerAt("pointerup", { x: lidSpotAt(0).x, y: stage.clientHeight - 4 });
+    eq([L.held, L.isOpen, L.up, L.moving()], [false, false, 0, false], "let go: shut");
+    ok(!stage.classList.contains("is-holding-lid"));
+    for (let i = 0; i < 300; i++) M.controls.update();
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().phi, start.phi, 1e-9);
+    eq(M.view, "turntable");
 
     // shut, it is over the record and the arm, close above them
     const shut = boxOf(u.lid), arm = boxOf(u.arm);
@@ -5361,7 +5387,7 @@ test("lid: the record player's dust cover starts open; a click shuts it over the
     // so the arm is out of reach, but the knob, on the front, is not
     const armPt = M.toScreen(armSpot());
     eq(M.turntableAt(armPt.x, armPt.y), null, "the arm is under it");
-    eq(M.tapAt(armPt.x, armPt.y), "lid");
+    ok(M.lidAt(armPt.x, armPt.y), "the cover is what is met there");
     eq(M.turntableAt(knobPoint().x, knobPoint().y).control, "knob", "the knob is still at hand");
     // and a record plays on under it
     pressAt(knobPoint());
@@ -5370,23 +5396,39 @@ test("lid: the record player's dust cover starts open; a click shuts it over the
     const angle = T.angle;
     T.turn(500);
     ok(T.angle > angle, "the record turns");
+    pressAt(whole(lidPoint()));
+    eq([L.isOpen, L.up, L.moving()], [false, 0, false], "a click leaves it shut");
 
-    // another click opens it; one on its way turns it round where it is
-    pt = lidPoint();
-    eq(M.tapAt(pt.x, pt.y), "lid");
-    tapAt(pt);
-    eq([L.isOpen, L.moving()], [true, true], "on its way up");
-    L.pass(L.SWING * 0.3);
-    near(L.up, 0.3, 1e-9);
-    const there = u.lid.rotation.x;
-    pt = lidPoint();
-    eq(M.tapAt(pt.x, pt.y), "lid", "the lid, where it is by now");
-    tapAt(pt);
-    eq(L.isOpen, false, "it turns round");
-    eq(u.lid.rotation.x, there, "(not jumping anywhere)");
+    // let go on the way, it does not stay there: it falls shut, or goes back up, whichever is nearer
+    pointerAt("pointerdown", whole(lidPoint()));
+    heldMove(lidSpotAt(0.3));
+    near(L.place(), 0.3, 0.03, "lifted a little");
+    const low = L.up;
+    pointerAt("pointerup", whole(lidSpotAt(0.3)));
+    eq([L.held, L.isOpen, L.moving()], [false, false, true], "let go low: it falls");
+    eq(L.up, low, "(from where it was)");
     L.pass(L.SWING * 0.1);
-    near(L.up, 0.2, 1e-9, "and goes back down from there");
-    tapAt(lidPoint());
+    near(L.up, low - 0.1, 1e-9);
+    ok(u.lid.rotation.x > open * L.place() - 1e-9 && u.lid.rotation.x < 0, "the model with it");
+    L.pass(L.SWING);
+    eq([L.up, L.moving()], [0, false], "shut");
+    pointerAt("pointerdown", whole(lidPoint()));
+    heldMove(lidSpotAt(0.7));
+    near(L.place(), 0.7, 0.03, "lifted most of the way");
+    const high = L.up;
+    pointerAt("pointerup", whole(lidSpotAt(0.7)));
+    eq([L.held, L.isOpen, L.moving()], [false, true, true], "let go high: it goes on up");
+    // taken again on its way, it stops in the hand
+    L.pass(L.SWING * 0.05);
+    near(L.up, high + 0.05, 1e-9);
+    const there = u.lid.rotation.x;
+    const on = whole(lidPoint());
+    ok(M.lidAt(on.x, on.y), "the lid, where it is by now");
+    pointerAt("pointerdown", on);
+    eq([L.held, L.moving()], [true, false], "taken on its way");
+    L.pass(1000);
+    eq(u.lid.rotation.x, there, "it stops where it is");
+    pointerAt("pointerup", on);
     L.pass(L.SWING);
     eq([L.isOpen, L.up, L.moving()], [true, 1, false], "open again");
     near(u.lid.rotation.x, open, 1e-9);
@@ -5394,71 +5436,63 @@ test("lid: the record player's dust cover starts open; a click shuts it over the
     eq(M.turntableAt(armNow.x, armNow.y).control, "arm", "and the arm is at hand again");
     ok(T.playing(), "the record played on all the while");
 
-    // with the arm in the hand the lid is left alone
+    // by itself (what the pointer does to it)
+    L.moveTo(0.2);
+    eq(L.up, 1, "nothing moves it that does not hold it");
     T.take();
-    eq(L.toggle(), false, "not with the arm in the hand");
-    eq([L.isOpen, L.moving()], [true, false]);
+    eq(L.take(), false, "not with the arm in the hand");
+    eq(L.held, false);
     T.release();
-    eq(L.toggle(), true);
-    eq(L.isOpen, false);
+    eq(L.take(), true);
+    L.moveTo(0.25);
+    near(L.place(), 0.25, 1e-9);
+    L.moveTo(-2);
+    eq(L.place(), 0);
+    L.moveTo(5);
+    eq(L.place(), 1);
+    L.moveTo(NaN);
+    eq(L.place(), 1);
+    L.moveTo(0.5);
+    L.release();
+    eq(L.isOpen, false, "right in the middle, it falls");
+    L.release();
     L.reset();
-    eq([L.isOpen, L.up, u.lid.rotation.x], [true, 1, open], "reset: open at once");
+    eq([L.isOpen, L.up, L.held, u.lid.rotation.x], [true, 1, false, open], "reset: open at once");
 });
 
-test("lid: a drag that starts on the dust cover turns the camera; a double click is two clicks, or from afar a way in; it stays as it is without the 3D scene", async () => {
+test("lid: the right button and a double click are not for the dust cover; it goes on shutting when the 3D scene comes back", async () => {
     const M = w.Monitor3D, L = w.Lid, u = player();
     const stage = w.document.getElementById("stage3d");
-    M.setView("turntable");
-    const start = pose(), open = u.lid.rotation.x;
-
-    drag(stage, 160, 40, lidPoint());
-    for (let i = 0; i < 300; i++) M.controls.update();
-    ok(Math.abs(pose().theta - start.theta) > 0.05, "the camera turned");
-    eq(M.view, "custom");
-    eq([L.isOpen, L.moving()], [true, false], "and the lid was left alone");
-    // a press that goes no further than a click's slack is a click
-    M.setView("turntable");
-    const pt = lidPoint();
     stage.setPointerCapture = stage.releasePointerCapture = () => {};
-    pointerAt("pointerdown", pt);
-    pointerAt("pointerup", { x: pt.x + M.TAP_SLACK - 2, y: pt.y });
-    eq(L.isOpen, false, "let go a pixel or two away: still a click");
-    for (let i = 0; i < 300; i++) M.controls.update();
-    L.reset();
-    // the right button is the camera's
     M.setView("turntable");
-    rightPressAt(lidPoint());
-    eq([L.isOpen, L.moving()], [true, false], "the right button does not work it");
+    const open = u.lid.rotation.x;
 
-    // from as near as its view, a double click is two clicks and the camera stays
-    M.setView("turntable");
-    const near1 = lidPoint();
-    tapAt(near1);
-    tapAt(near1);
-    dblclickAt(near1);
-    eq(M.view, "turntable", "the camera stays where it is");
-    eq([L.isOpen, L.up, L.moving()], [true, 1, false], "down and up again: as it was");
-    // from the middle of the room it is also the way to the player
+    // the right button is the camera's
+    rightPressAt(lidPoint());
+    eq([L.isOpen, L.held, L.moving()], [true, false, false], "the right button does not take it");
+    // a double click on it is the way to the player, like anywhere else on it: nothing was done to the lid
     const deck = boxOf(u.deck);
     M.applyPose({ target: deck.getCenter(vec()), theta: 1.2, phi: 1.2, radius: 5000 });
     M.markView("custom");
     M.render();
-    const far = lidPoint();
-    eq(M.tapAt(far.x, far.y), "lid", "the dust cover, seen from afar");
-    tapAt(far);
-    tapAt(far);
+    const far = whole(lidPoint());
+    ok(M.lidAt(far.x, far.y), "the dust cover, seen from afar");
+    pressAt(far);
+    pressAt(far);
     dblclickAt(far);
-    eq(M.view, "turntable", "a double click from afar zooms in on the player");
-    eq([L.isOpen, L.up], [true, 1]);
+    eq(M.view, "turntable", "a double click on it zooms in on the player");
+    eq([L.isOpen, L.up, L.held], [true, 1, false], "and it is as it was");
 
     // the CSS monitor has no record player: the lid is left as it is, and is the same when the scene is back
-    L.toggle();
-    L.pass(L.SWING * 0.4);
+    L.take();
+    L.moveTo(0.4);
+    L.release();
+    L.pass(L.SWING * 0.1);
+    const up = L.up;
     try {
         await setViewport(600);
         ok(!M.enabled);
-        near(L.up, 0.6, 1e-9, "as it was");
-        eq([L.isOpen, L.moving()], [false, true]);
+        eq([L.isOpen, L.up, L.moving()], [false, up, true], "as it was: falling");
     } finally {
         await setViewport(1000);
     }
@@ -6109,4 +6143,255 @@ test("door: a door stands shut in the wall opposite the desk; from behind that w
     M.setView("free");
     M.render();
     ok(M.parts.door.visible, "back in the room, it is there again");
+});
+
+test("blind: the cord in the hand pulls it up as far as the pointer takes the tassel, and it stays where it is let go", () => {
+    const M = w.Monitor3D, B = w.Blind, u = blind();
+    const stage = w.document.getElementById("stage3d");
+    const sun = M.parts.room.userData.sun.uniforms;
+    stage.setPointerCapture = stage.releasePointerCapture = () => {};
+    M.setView("blind");
+    const start = pose(), rail = u.rail.position.y;
+
+    // over the cord, the pointer shows which way it goes
+    const from = whole(cordPoint());
+    eq(M.cast(from.x, from.y).object.userData.grip, "cord", "the cord is what is drawn there, to be taken");
+    eq([u.tassel.userData.grip, u.zones.pull.userData.grip, u.wand.userData.grip, u.zones.turn.userData.grip], ["cord", "cord", "wand", "wand"]);
+    ok(!u.rail.userData.grip && !u.slats[3].userData.grip, "the rail and the slats are only clicked");
+    pointerAt("pointermove", from);
+    ok(stage.classList.contains("is-over-cord") && !stage.classList.contains("is-over-blind"), "the pointer is over the cord");
+    const cursorAt = (pt) => w.getComputedStyle(w.document.elementFromPoint(pt.x, pt.y)).cursor;
+    eq(cursorAt(from), "ns-resize", "up and down");
+
+    // a press alone, or one that hardly moves, takes nothing
+    pointerAt("pointerdown", from);
+    eq(B.held, null, "pressed: not in the hand yet");
+    heldMove({ x: from.x, y: from.y + 2 });
+    eq([B.held, B.lowered()], [null, 1]);
+    // moved, the cord is in the hand, as it is
+    heldMove({ x: from.x, y: from.y + 6 });
+    eq([B.held, B.lowered(), B.moving()], ["cord", 1, false], "in the hand");
+    ok(stage.classList.contains("is-holding-cord"));
+    eq(cursorAt(from), "ns-resize");
+    // pulled down, the tassel goes with the pointer and the blind comes up
+    heldMove({ x: from.x, y: from.y + 66 });
+    near(cordPoint().y, from.y + 60, 2, "the tassel went down with the pointer");
+    const some = B.lowered();
+    ok(some < 0.95 && some > 0.4, "the blind has come up some of the way: " + some);
+    ok(u.rail.position.y > rail + 100, "the bottom rail with it");
+    near(sun.uRail.value, boxOf(u.rail).min.y, 1e-6, "and the sun gets in under it");
+    near(B.light(), 1 - some + some * B.GAPS, 1e-9, "that much more daylight");
+    ok(M.level > 1, "the room is brighter");
+    heldMove({ x: from.x + 40, y: from.y + 126 });
+    near(cordPoint().y, from.y + 120, 2, "further down (sideways makes no difference)");
+    ok(B.lowered() < some - 0.1, "further up: " + B.lowered());
+    eq([B.isDown, B.moving()], [true, false], "(it is not going anywhere by itself)");
+    // past the end of the cord: all the way up, and no further
+    heldMove({ x: from.x, y: from.y + 2000 });
+    eq([B.lowered(), B.down], [0, 0], "all the way up");
+    ok(u.slats[0].position.y - u.slats[u.slats.length - 1].position.y < 400, "the slats in their bundle");
+    const low = cordPoint();
+    // let up again to where it is 40% down
+    let lo = low.y - 400, hi = low.y;
+    for (let i = 0; i < 30; i++) { // (the pointer's height at which the blind is 40% down)
+        const mid = (lo + hi) / 2;
+        heldMove({ x: from.x, y: mid });
+        if (B.lowered() > 0.4) lo = mid; else hi = mid;
+    }
+    near(B.lowered(), 0.4, 1e-3, "let up to where it is wanted");
+    const there = u.rail.position.y;
+    pointerAt("pointerup", { x: from.x, y: Math.round(hi) });
+    eq(B.held, null, "let go");
+    ok(!stage.classList.contains("is-holding-cord"));
+    near(B.lowered(), 0.4, 1e-3);
+    eq([B.moving(), B.isDown], [false, false], "it stays, more up than down");
+    B.pass(5000);
+    eq(u.rail.position.y, there, "and goes on staying");
+    near(B.light(), 0.6 + 0.4 * B.GAPS, 1e-3);
+    // the camera had nothing of it
+    for (let i = 0; i < 300; i++) M.controls.update();
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().phi, start.phi, 1e-9);
+    eq(M.view, "blind");
+
+    // a click on the cord still sends it all the way: down, as it was more up than down
+    tapAt(cordPoint());
+    eq([B.isDown, B.moving(), B.held], [true, true, null], "a click: on its way down");
+    B.pass(B.DRAW * 0.2);
+    // and taken on its way, it stops in the hand
+    const mid = B.lowered(), on = whole(cordPoint());
+    ok(mid > 0.4 && mid < 1);
+    pointerAt("pointerdown", on);
+    heldMove({ x: on.x, y: on.y - 8 });
+    eq(B.held, "cord");
+    near(B.lowered(), mid, 1e-9, "taken where it was");
+    B.pass(1000);
+    near(B.lowered(), mid, 1e-9, "it no longer goes by itself");
+    heldMove({ x: on.x, y: on.y - 2000 });
+    eq(B.lowered(), 1, "let all the way up: the blind is down, and no further");
+    near(u.rail.position.y, rail, 1e-9);
+    heldMove({ x: on.x, y: 5 }); // (back in the window, still past the end)
+    pointerAt("pointerup", { x: on.x, y: 5 });
+    eq([B.held, B.lowered(), B.isDown, B.moving()], [null, 1, true, false]);
+
+    // by itself (what the pointer does to it)
+    B.take("rail");
+    eq(B.held, null, "only the cord and the wand are taken");
+    B.moveTo(0.2);
+    eq(B.lowered(), 1, "nothing moves it that does not hold it");
+    B.take("cord");
+    B.pull();
+    eq([B.isDown, B.moving()], [true, false], "no click on a cord that is in the hand");
+    B.moveTo(0.25);
+    near(B.lowered(), 0.25, 1e-9);
+    B.moveTo(-3);
+    eq(B.lowered(), 0);
+    B.moveTo(7);
+    eq(B.lowered(), 1);
+    B.moveTo(NaN);
+    eq(B.lowered(), 1);
+    B.turn();
+    eq(B.isShut, true, "the wand is free meanwhile");
+    B.release();
+    B.release();
+    eq(B.held, null);
+});
+
+test("blind: the wand in the hand turns the slats by as much as the pointer goes sideways, and they stay as they are let go", () => {
+    const M = w.Monitor3D, B = w.Blind, u = blind();
+    const stage = w.document.getElementById("stage3d");
+    const sun = M.parts.room.userData.sun.uniforms;
+    stage.setPointerCapture = stage.releasePointerCapture = () => {};
+    M.setView("blind");
+    const start = pose(), open = u.slats[0].rotation.z, gap = sun.uGap.value, ys = slatHeights();
+    const W = M.WAND_DRAG;
+    ok(W > 60 && W < 400, "a hand's width of the window: " + W);
+
+    const from = whole(wandPoint());
+    eq(M.cast(from.x, from.y).object.userData.grip, "wand", "the wand is what is drawn there, to be taken");
+    pointerAt("pointermove", from);
+    ok(stage.classList.contains("is-over-wand") && !stage.classList.contains("is-over-blind") && !stage.classList.contains("is-over-cord"), "the pointer is over the wand");
+    eq(w.getComputedStyle(w.document.elementFromPoint(from.x, from.y)).cursor, "ew-resize", "from side to side");
+    pointerAt("pointermove", whole(slatPoint(8)));
+    ok(stage.classList.contains("is-over-blind") && !stage.classList.contains("is-over-wand"), "(a slat is only clicked)");
+
+    pointerAt("pointerdown", from);
+    heldMove({ x: from.x - 3, y: from.y });
+    eq([B.held, B.turned()], [null, 0], "a press that hardly moves takes nothing");
+    const x0 = from.x - 10;
+    heldMove({ x: x0, y: from.y });
+    eq([B.held, B.turned()], ["wand", 0], "moved: in the hand, the slats as they were");
+    ok(stage.classList.contains("is-holding-wand"));
+    // to the left, they shut: by as much as the pointer went
+    heldMove({ x: x0 - W / 2, y: from.y });
+    near(B.turned(), 0.5, 1e-9, "half the way: half shut");
+    const half = u.slats[0].rotation.z;
+    ok(half > open + 0.2, "the slats have turned: " + half);
+    u.slats.forEach((slat) => near(slat.rotation.z, half, 1e-9, "all alike"));
+    near(sun.uGap.value, gap / 2, 1e-9, "half the sunlight between them");
+    near(B.light(), B.GAPS / 2, 1e-9);
+    near(M.level, 1 - M.LIGHT.day * B.GAPS / 2, 1e-9, "the room that much darker");
+    eq([B.isShut, B.moving()], [false, false], "(they are not turning by themselves)");
+    heldMove({ x: x0 - W * 0.75, y: from.y + 90 });
+    near(B.turned(), 0.75, 1e-9, "further left, further shut (up and down makes no difference)");
+    // back to the right, they open again
+    heldMove({ x: x0 - W * 0.25, y: from.y });
+    near(B.turned(), 0.25, 1e-9, "to the right: more light");
+    ok(u.slats[0].rotation.z < half);
+    // and no further than shut, or open
+    heldMove({ x: x0 - 3 * W, y: from.y });
+    eq([B.turned(), B.shut, B.light()], [1, 1, 0], "shut, and no further");
+    eq(sun.uGap.value, 0);
+    heldMove({ x: x0 + 3 * W, y: from.y });
+    eq([B.turned(), B.shut], [0, 0], "open, and no further");
+    near(u.slats[0].rotation.z, open, 1e-9);
+    eq(slatHeights(), ys, "the blind itself stays where it hangs");
+
+    heldMove({ x: x0 - W * 0.7, y: from.y });
+    near(B.turned(), 0.7, 1e-9);
+    const there = u.slats[0].rotation.z;
+    pointerAt("pointerup", { x: x0 - W * 0.7, y: from.y });
+    eq(B.held, null, "let go");
+    ok(!stage.classList.contains("is-holding-wand"));
+    eq([B.moving(), B.isShut], [false, true], "they stay, more shut than open");
+    B.pass(5000);
+    eq(u.slats[0].rotation.z, there, "and go on staying");
+    near(B.light(), B.GAPS * 0.3, 1e-9, "a little light still gets between them");
+    for (let i = 0; i < 300; i++) M.controls.update();
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().phi, start.phi, 1e-9);
+    eq(M.view, "blind");
+
+    // a click on the wand still turns them all the way: open, as they were more shut than open
+    tapAt(wandPoint());
+    eq([B.isShut, B.moving()], [false, true], "a click: opening");
+    B.pass(B.TURN);
+    eq([B.turned(), B.moving()], [0, false]);
+    // and with the blind half up, the wand turns the slats that still hang
+    B.take("cord");
+    B.moveTo(0.5);
+    B.release();
+    B.take("wand");
+    B.turn();
+    eq(B.isShut, false, "no click on a wand that is in the hand");
+    B.moveTo(1);
+    B.release();
+    const hanging = u.slats.filter((slat) => slat.userData.blind === "turn" && slat.rotation.z > 1.3);
+    ok(hanging.length > 5 && hanging.length < u.slats.length - 5, "those that hang are shut, the bundle lies flat: " + hanging.length);
+    near(B.light(), 0.5, 1e-9, "light gets in under the blind only");
+});
+
+test("lamp: its switch is found in the dark: it glows, and a small light in its rocker is on while the lamp is off", () => {
+    const M = w.Monitor3D, L = w.Lamp, B = w.Blind, d = door();
+    const walls = roomWalls();
+    M.setView("door");
+    const plastic = d.plate.material, halo = d.pilot.children[0];
+    ok(d.rocker.material === plastic, "plate and rocker are of one plastic");
+    ok(d.pilot.parent === d.rocker && d.pilot.userData.switch === true, "a small light in the rocker, part of the switch");
+    // (the light itself, without the glow around it)
+    d.pilot.geometry.computeBoundingBox();
+    const pilot = d.pilot.geometry.boundingBox.clone().applyMatrix4(d.pilot.matrixWorld);
+    const rocker = boxOf(d.rocker), plate = boxOf(d.plate);
+    ok(pilot.max.y - pilot.min.y < 1.5 * TT_CM && pilot.max.x - pilot.min.x < 3 * TT_CM, "small");
+    eq([plastic.emissiveIntensity, halo.visible], [0, false], "with the lamp on in a light room: no glow, and its light is off");
+    // (a spot of the plate over the rocker, the light in the rocker, and the bare wall beside the switch)
+    const onPlate = vec((plate.min.x + plate.max.x) / 2, plate.max.y - 0.8 * TT_CM, plate.min.z);
+    const onPilot = d.pilot.getWorldPosition(vec());
+    const wall = vec(plate.min.x - 25 * TT_CM, onPlate.y, walls.front);
+    ok(M.cast(M.toScreen(onPlate).x, M.toScreen(onPlate).y).object === d.plate, "(the plate)");
+    eq(M.hitAt(M.toScreen(wall).x, M.toScreen(wall).y), { part: "room", code: null }, "(the wall)");
+
+    // the lamp off: the light in the rocker comes on
+    L.toggle();
+    ok(halo.visible, "its light is on");
+    const lit = d.pilot.material.color.clone();
+    ok(lit.r > 0.8 && lit.r > 2 * lit.b, "orange: " + lit.getHexString());
+    ok(plastic.emissiveIntensity < 0.25, "by day the plastic hardly glows: " + plastic.emissiveIntensity);
+    const byDay = plastic.emissiveIntensity;
+    // and in the dark the whole switch glows
+    B.turn();
+    B.pass(B.TURN);
+    near(M.level, 0, 1e-12);
+    ok(plastic.emissiveIntensity > 0.25 && plastic.emissiveIntensity > 2 * byDay, "it glows: " + plastic.emissiveIntensity);
+    ok(plastic.emissive.g > plastic.emissive.r && plastic.emissive.g > plastic.emissive.b, "green, like what glows in the dark");
+    const dark = drawn();
+    ok(dark.at(wall) < 10, "the wall around it is dark: " + dark.at(wall));
+    ok(dark.at(onPlate) > 80 && dark.at(onPlate) > 10 * dark.at(wall), "the switch is seen: " + dark.at(onPlate));
+    ok(dark.at(onPilot) > 120, "and its light: " + dark.at(onPilot));
+    const pt = switchPoint();
+    ok(M.switchAt(pt.x, pt.y), "to be found and pressed");
+    pressAt(pt);
+    eq(L.isOn, true, "the lamp is on again");
+    eq(halo.visible, false, "and the switch's light off");
+    ok(d.pilot.material.color.r < lit.r / 2, "dark");
+    ok(plastic.emissiveIntensity < 0.05, "in the lamp's light it no longer glows: " + plastic.emissiveIntensity);
+    B.turn();
+    B.pass(B.TURN);
+    eq(plastic.emissiveIntensity, 0, "nor in the room as it starts");
+    // a press on the light itself works the switch too
+    const onLight = M.toScreen(onPilot.clone().setZ(pilot.min.z));
+    ok(M.cast(onLight.x, onLight.y).object === d.pilot && M.switchAt(onLight.x, onLight.y), "the light in the rocker");
+    pressAt(onLight);
+    eq(L.isOn, false);
+    ok(rocker.containsBox(pilot) || plate.containsBox(pilot), "(it sits in the rocker)");
 });

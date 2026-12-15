@@ -864,8 +864,8 @@ body.is-3d .stage3d.is-dragging {
 /* CD-ROM drive (Monitor3D.driveAt), or over a string of the guitar                   */
 /* (Monitor3D.stringAt) and while the pointer goes over them, button down, or over a  */
 /* drawer of the desk, which a click opens (Monitor3D.drawerAt), over the switch of   */
-/* the ceiling lamp (Monitor3D.switchAt), or over what else a click works: the record */
-/* player's dust cover and the window's blind (Monitor3D.tapAt)                       */
+/* the ceiling lamp (Monitor3D.switchAt), or over what else a click works: the       */
+/* window's blind (Monitor3D.tapAt)                                                   */
 body.is-3d .stage3d.is-over-key,
 body.is-3d .stage3d.is-over-key *,
 body.is-3d .stage3d.is-over-knob,
@@ -880,24 +880,41 @@ body.is-3d .stage3d.is-over-drawer,
 body.is-3d .stage3d.is-over-drawer *,
 body.is-3d .stage3d.is-over-switch,
 body.is-3d .stage3d.is-over-switch *,
-body.is-3d .stage3d.is-over-lid,
-body.is-3d .stage3d.is-over-lid *,
 body.is-3d .stage3d.is-over-blind,
 body.is-3d .stage3d.is-over-blind * {
     cursor: pointer;
 }
 
 /* Over the 3D mouse, which is dragged about its pad (Monitor3D.mouseAt), or over the */
-/* record player's arm, which is dragged to the record, or over the medal on the     */
-/* wall, which is pulled aside (Monitor3D: `hangs`), and while holding any of them    */
+/* record player's arm, which is dragged to the record, or over its dust cover,      */
+/* which is pulled shut (Monitor3D.lidAt), or over the medal on the wall, which is    */
+/* pulled aside (Monitor3D: `hangs`), and while holding any of them                   */
 /* (or a drawer of the desk, from the press that may become a pull)                   */
 body.is-3d .stage3d.is-over-mouse,
 body.is-3d .stage3d.is-over-mouse *,
 body.is-3d .stage3d.is-over-arm,
 body.is-3d .stage3d.is-over-arm *,
 body.is-3d .stage3d.is-over-medal,
-body.is-3d .stage3d.is-over-medal * {
+body.is-3d .stage3d.is-over-medal *,
+body.is-3d .stage3d.is-over-lid,
+body.is-3d .stage3d.is-over-lid * {
     cursor: move;
+}
+
+/* Over the cord of the window's blind, which is pulled down and let up, and over its */
+/* wand, which is taken from side to side (Monitor3D: `grip`), and while holding them  */
+body.is-3d .stage3d.is-over-cord,
+body.is-3d .stage3d.is-over-cord *,
+body.is-3d .stage3d.is-holding-cord,
+body.is-3d .stage3d.is-holding-cord * {
+    cursor: ns-resize;
+}
+
+body.is-3d .stage3d.is-over-wand,
+body.is-3d .stage3d.is-over-wand *,
+body.is-3d .stage3d.is-holding-wand,
+body.is-3d .stage3d.is-holding-wand * {
+    cursor: ew-resize;
 }
 
 body.is-3d .stage3d.is-holding-mouse,
@@ -907,7 +924,9 @@ body.is-3d .stage3d.is-holding-arm *,
 body.is-3d .stage3d.is-holding-medal,
 body.is-3d .stage3d.is-holding-medal *,
 body.is-3d .stage3d.is-holding-drawer,
-body.is-3d .stage3d.is-holding-drawer * {
+body.is-3d .stage3d.is-holding-drawer *,
+body.is-3d .stage3d.is-holding-lid,
+body.is-3d .stage3d.is-holding-lid * {
     cursor: grabbing;
 }
 
