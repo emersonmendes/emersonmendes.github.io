@@ -253,6 +253,9 @@ function reset() {
     w.Medal.reset(); // the medal hanging straight and still
     w.Drive.reset(); // the tray of the tower's CD-ROM drive shut, the drive idle
     w.Drawers.reset(); // the desk's drawers shut
+    w.Lid.reset(); // the record player's dust cover open
+    w.Blind.reset(); // the window's blind down, its slats open
+    w.Lamp.reset(); // the ceiling lamp on
     if (w.Monitor3D.foliage) w.Monitor3D.calm(); // and every leaf where it grew
     // and its loudspeaker as it was before it ever sounded, with nothing real behind it
     const heard = sound = { made: [], asked: [], get: sound ? sound.get : w.Speaker.get };

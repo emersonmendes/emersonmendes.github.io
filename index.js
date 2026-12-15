@@ -2189,6 +2189,179 @@ var Drawers = {
 };
 
 /**
+ * The dust cover of the record player of the 3D scene (see monitor3d.js): the clear
+ * lid hinged at its back. A click shuts it, another opens it: it swings all the way
+ * by itself (`toggle`; one that was swinging turns back where it is). The page
+ * starts with it open. Shut, it covers the record and the arm, which is all it
+ * does: the record plays on under it. Nothing is drawn here: `onChange` tells
+ * whoever draws it. It makes no sound.
+ */
+var Lid = {
+    /** Whether it is open, or on its way there. */
+    isOpen: true,
+    /** How much of its way up the hand has taken it: 0 = shut, 1 = open. */
+    up: 1,
+    /** How long the whole way takes (ms). */
+    SWING: 700,
+    /** Called after anything of the above changed. */
+    onChange: null,
+
+    changed: function () {
+        if (Lid.onChange) Lid.onChange();
+    },
+
+    /** A click on it: down if it was up, up if it was down. Not while the arm is in the hand. Returns whether it took it. */
+    toggle: function () {
+        if (Turntable.held) return false;
+        Lid.isOpen = !Lid.isOpen;
+        Lid.changed();
+        return true;
+    },
+
+    /** It is on its way. */
+    moving: function () {
+        return Lid.up !== (Lid.isOpen ? 1 : 0);
+    },
+
+    /** Where it is, as a share of its way up (0 to 1): it sets off and arrives gently. */
+    place: function () {
+        return Lid.up * Lid.up * (3 - 2 * Lid.up);
+    },
+
+    /** Time goes by (ms): the lid gets on with its way. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Lid.moving()) return;
+        var to = Lid.isOpen ? 1 : 0;
+        var step = ms / Lid.SWING;
+        Lid.up = Math.abs(to - Lid.up) <= step ? to : Lid.up + (to ? step : -step);
+        Lid.changed();
+    },
+
+    /** Open, at once: as the page starts. */
+    reset: function () {
+        Lid.isOpen = true;
+        Lid.up = 1;
+        Lid.changed();
+    }
+};
+
+/**
+ * The venetian blind in the window of the 3D scene (see monitor3d.js). Two things
+ * can be done to it, each by itself: its cord pulls it up or lets it down (`pull`),
+ * and its wand turns the slats shut or open (`turn`); either goes all the way by
+ * itself, and one that was under way turns back where it is. The page starts with
+ * it down and its slats open. `light()` is how much of the daylight gets into the
+ * room past it. Nothing is drawn here: `onChange` tells whoever draws it. It makes
+ * no sound.
+ */
+var Blind = {
+    /** Whether it is down (or on its way down), and whether its slats are shut (or being turned shut). */
+    isDown: true,
+    isShut: false,
+    /** How much of its way down the cord has let it (0 = pulled all the way up, 1 = down), and of their way shut the wand has turned the slats (0 = open, 1 = shut). */
+    down: 1,
+    shut: 0,
+    /** How long the whole way down or up takes, and turning the slats (ms). */
+    DRAW: 1800,
+    TURN: 600,
+    /** How much of the daylight gets through between its slats when they are open. */
+    GAPS: 0.4,
+    /** Called after anything of the above changed. */
+    onChange: null,
+
+    changed: function () {
+        if (Blind.onChange) Blind.onChange();
+    },
+
+    /** The cord: up if it was down, down if it was up. */
+    pull: function () {
+        Blind.isDown = !Blind.isDown;
+        Blind.changed();
+    },
+
+    /** The wand: the slats shut if they were open, open if they were shut. */
+    turn: function () {
+        Blind.isShut = !Blind.isShut;
+        Blind.changed();
+    },
+
+    /** It is going up or down, or its slats are being turned. */
+    moving: function () {
+        return Blind.down !== (Blind.isDown ? 1 : 0) || Blind.shut !== (Blind.isShut ? 1 : 0);
+    },
+
+    /** How far down it hangs (0 to 1), and how far shut its slats are (0 to 1): both set off and arrive gently. */
+    lowered: function () {
+        return Blind.down * Blind.down * (3 - 2 * Blind.down);
+    },
+
+    turned: function () {
+        return Blind.shut * Blind.shut * (3 - 2 * Blind.shut);
+    },
+
+    /**
+     * How much of the daylight gets into the room (0 to 1): all of it through the
+     * part of the window the blind has left, and through the rest what gets between
+     * the slats, which is nothing once they are shut.
+     */
+    light: function () {
+        var covered = Blind.lowered();
+        return 1 - covered + covered * Blind.GAPS * (1 - Blind.turned());
+    },
+
+    /** Time goes by (ms): the blind and its slats get on with what they were doing. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Blind.moving()) return;
+        var on = function (at, to, whole) {
+            var step = ms / whole;
+            return Math.abs(to - at) <= step ? to : at + (to > at ? step : -step);
+        };
+        Blind.down = on(Blind.down, Blind.isDown ? 1 : 0, Blind.DRAW);
+        Blind.shut = on(Blind.shut, Blind.isShut ? 1 : 0, Blind.TURN);
+        Blind.changed();
+    },
+
+    /** Down, with its slats open, at once: as the page starts. */
+    reset: function () {
+        Blind.isDown = true;
+        Blind.isShut = false;
+        Blind.down = 1;
+        Blind.shut = 0;
+        Blind.changed();
+    }
+};
+
+/**
+ * The lamp that hangs from the ceiling of the room of the 3D scene (see
+ * monitor3d.js), and the switch for it on the wall by the door: `toggle` is a
+ * press on the switch. The page starts with it on. With it off the room has the
+ * daylight the blind lets in (see Blind), and without that only the small lamps
+ * that are always on. Nothing is drawn here: `onChange` tells whoever draws it.
+ * It makes no sound.
+ */
+var Lamp = {
+    isOn: true,
+    /** Called after it was switched. */
+    onChange: null,
+
+    changed: function () {
+        if (Lamp.onChange) Lamp.onChange();
+    },
+
+    /** The switch: off if it was on, on if it was off. */
+    toggle: function () {
+        Lamp.isOn = !Lamp.isOn;
+        Lamp.changed();
+    },
+
+    /** On: as the page starts. */
+    reset: function () {
+        Lamp.isOn = true;
+        Lamp.changed();
+    }
+};
+
+/**
  * The PC's keyboard (the 3D scene draws it on the desk, see monitor3d.js): a
  * 101-key layout and the state of every key. It works both ways:
  * - a key of the model pressed with the mouse (`press` / `release`) sends the

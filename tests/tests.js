@@ -1460,10 +1460,11 @@ test("scenery: the desk stands in a room, against the back wall; from outside, t
             b.min.y > walls.floor - 1 && b.max.y < walls.ceiling, "the " + name + " is inside the room");
     }
     // in the views the page offers, the room is all there is behind the desk
-    // (over the monitor: the tower reaches the top of the window, in its corner)
+    // (over the monitor: the tower reaches the top of the window, in its corner; and a
+    // little aside: in the room's view the ceiling lamp hangs into the middle of the top)
     for (const view of ["free", "front", "room"]) {
         M.setView(view);
-        eq(M.hitAt(stage.clientWidth / 2, 3), { part: "room", code: null }, view + ": a wall at the top of the window");
+        eq(M.hitAt(stage.clientWidth / 2 + 200, 3), { part: "room", code: null }, view + ": a wall at the top of the window");
     }
 
     // every surface faces inwards only: looking in from outside, the first one met is the far one
@@ -1492,7 +1493,7 @@ test("scenery: the desk stands in a room, against the back wall; from outside, t
     for (let z = walls.back + 100; z < walls.front; z += 150) {
         for (let y = walls.floor + 3000; y < walls.floor + 5800; y += 37) {
             ray.set(new V(walls.spot.x, y, z), new V(1, 0, 0));
-            hits.push(ray.intersectObject(M.parts.room, true)[0].point.x);
+            hits.push(ray.intersectObjects([M.parts.room, M.parts.blind], true)[0].point.x);
         }
     }
     const open = hits.filter((x) => Math.abs(x - walls.right) > 1);
@@ -5289,4 +5290,823 @@ test("guitar: each string's tone is its own note, bright at first and dying away
     G.pluck(6);
     G.pluck(-1);
     eq(G.swing, [0, 0, 0, 0, 0, 0]);
+});
+
+// ------------------------------------------------- dust cover, blind, lamp, door
+
+/**
+ * A click at a page point, on something that leaves a drag to the camera: the
+ * pointer's button pressed and let go there, the camera controls getting both (a
+ * scripted pointer cannot be captured, so that is taken out of their way).
+ */
+const tapAt = (pt) => {
+    const stage = w.Monitor3D.stage();
+    stage.setPointerCapture = stage.releasePointerCapture = () => {};
+    pressAt(pt);
+};
+/** The right button pressed and let go at a page point. */
+const rightPressAt = (pt) => {
+    const stage = w.Monitor3D.stage();
+    stage.setPointerCapture = stage.releasePointerCapture = () => {};
+    w.document.elementFromPoint(pt.x, pt.y).dispatchEvent(new w.PointerEvent("pointerdown", {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 2, buttons: 2, clientX: pt.x, clientY: pt.y,
+    }));
+    pointerAt("pointerup", pt);
+    for (let i = 0; i < 300; i++) w.Monitor3D.controls.update();
+};
+/** A page point on the record player's dust cover: the middle of its top. */
+const lidPoint = () => w.Monitor3D.toScreen(player().lid.localToWorld(vec(0, 5.2, 16)));
+
+test("lid: the record player's dust cover starts open; a click shuts it over the record and the arm, and another opens it", () => {
+    const M = w.Monitor3D, L = w.Lid, T = w.Turntable, u = player();
+    const shadows = M.webgl.shadowMap;
+    M.setView("turntable");
+    eq([L.isOpen, L.up, L.place(), L.moving()], [true, 1, 1, false], "the page starts with it open");
+    const open = u.lid.rotation.x;
+    ok(open < -1.2, "standing on its hinges: " + open);
+    const record = boxOf(u.record), stood = boxOf(u.lid);
+    ok(stood.max.y > record.max.y + 20 * TT_CM, "high over the record");
+    ok(u.lid.userData.lid === true && u.lid.material.transparent, "the clear cover takes the click");
+
+    // a click on it: it comes down, gently
+    let pt = lidPoint();
+    eq(M.tapAt(pt.x, pt.y), "lid", "the dust cover is what is drawn there");
+    M.render();
+    tapAt(pt);
+    eq([L.isOpen, L.up, L.moving()], [false, 1, true], "on its way down");
+    eq(M.view, "turntable", "the camera stayed");
+    L.pass(L.SWING / 4);
+    near(L.up, 0.75, 1e-9);
+    ok(L.place() > 0.75, "it sets off gently: " + L.place());
+    near(u.lid.rotation.x, open * L.place(), 1e-9, "the model follows");
+    ok(!shadows.needsUpdate, "(it casts no shadow)");
+    L.pass(L.SWING / 4);
+    near(L.up, 0.5, 1e-9);
+    near(u.lid.rotation.x, open / 2, 1e-9, "half way down");
+    L.pass(L.SWING / 4);
+    ok(L.place() < 0.25, "and arrives gently: " + L.place());
+    L.pass(L.SWING);
+    eq([L.up, L.moving()], [0, false], "shut");
+    near(u.lid.rotation.x, 0, 1e-9, "lying on the player");
+    L.pass(1000);
+    eq(L.up, 0, "and it stays");
+
+    // shut, it is over the record and the arm, close above them
+    const shut = boxOf(u.lid), arm = boxOf(u.arm);
+    ok(shut.containsBox(record), "over the whole record");
+    ok(shut.containsBox(arm), "and over the arm: " + JSON.stringify([shut, arm]));
+    ok(shut.max.y < arm.max.y + 3 * TT_CM && shut.max.y < stood.max.y - 20 * TT_CM, "lying low");
+    const deck = boxOf(u.deck);
+    ok(shut.min.x >= deck.min.x && shut.max.x <= deck.max.x && shut.min.z >= deck.min.z && shut.max.z <= deck.max.z, "on the player, not past its edges");
+    // so the arm is out of reach, but the knob, on the front, is not
+    const armPt = M.toScreen(armSpot());
+    eq(M.turntableAt(armPt.x, armPt.y), null, "the arm is under it");
+    eq(M.tapAt(armPt.x, armPt.y), "lid");
+    eq(M.turntableAt(knobPoint().x, knobPoint().y).control, "knob", "the knob is still at hand");
+    // and a record plays on under it
+    pressAt(knobPoint());
+    needleTo(0.7);
+    ok(T.isOn && T.playing(), "playing with the lid shut");
+    const angle = T.angle;
+    T.turn(500);
+    ok(T.angle > angle, "the record turns");
+
+    // another click opens it; one on its way turns it round where it is
+    pt = lidPoint();
+    eq(M.tapAt(pt.x, pt.y), "lid");
+    tapAt(pt);
+    eq([L.isOpen, L.moving()], [true, true], "on its way up");
+    L.pass(L.SWING * 0.3);
+    near(L.up, 0.3, 1e-9);
+    const there = u.lid.rotation.x;
+    pt = lidPoint();
+    eq(M.tapAt(pt.x, pt.y), "lid", "the lid, where it is by now");
+    tapAt(pt);
+    eq(L.isOpen, false, "it turns round");
+    eq(u.lid.rotation.x, there, "(not jumping anywhere)");
+    L.pass(L.SWING * 0.1);
+    near(L.up, 0.2, 1e-9, "and goes back down from there");
+    tapAt(lidPoint());
+    L.pass(L.SWING);
+    eq([L.isOpen, L.up, L.moving()], [true, 1, false], "open again");
+    near(u.lid.rotation.x, open, 1e-9);
+    const armNow = M.toScreen(armSpot()); // (it lies on the record by now)
+    eq(M.turntableAt(armNow.x, armNow.y).control, "arm", "and the arm is at hand again");
+    ok(T.playing(), "the record played on all the while");
+
+    // with the arm in the hand the lid is left alone
+    T.take();
+    eq(L.toggle(), false, "not with the arm in the hand");
+    eq([L.isOpen, L.moving()], [true, false]);
+    T.release();
+    eq(L.toggle(), true);
+    eq(L.isOpen, false);
+    L.reset();
+    eq([L.isOpen, L.up, u.lid.rotation.x], [true, 1, open], "reset: open at once");
+});
+
+test("lid: a drag that starts on the dust cover turns the camera; a double click is two clicks, or from afar a way in; it stays as it is without the 3D scene", async () => {
+    const M = w.Monitor3D, L = w.Lid, u = player();
+    const stage = w.document.getElementById("stage3d");
+    M.setView("turntable");
+    const start = pose(), open = u.lid.rotation.x;
+
+    drag(stage, 160, 40, lidPoint());
+    for (let i = 0; i < 300; i++) M.controls.update();
+    ok(Math.abs(pose().theta - start.theta) > 0.05, "the camera turned");
+    eq(M.view, "custom");
+    eq([L.isOpen, L.moving()], [true, false], "and the lid was left alone");
+    // a press that goes no further than a click's slack is a click
+    M.setView("turntable");
+    const pt = lidPoint();
+    stage.setPointerCapture = stage.releasePointerCapture = () => {};
+    pointerAt("pointerdown", pt);
+    pointerAt("pointerup", { x: pt.x + M.TAP_SLACK - 2, y: pt.y });
+    eq(L.isOpen, false, "let go a pixel or two away: still a click");
+    for (let i = 0; i < 300; i++) M.controls.update();
+    L.reset();
+    // the right button is the camera's
+    M.setView("turntable");
+    rightPressAt(lidPoint());
+    eq([L.isOpen, L.moving()], [true, false], "the right button does not work it");
+
+    // from as near as its view, a double click is two clicks and the camera stays
+    M.setView("turntable");
+    const near1 = lidPoint();
+    tapAt(near1);
+    tapAt(near1);
+    dblclickAt(near1);
+    eq(M.view, "turntable", "the camera stays where it is");
+    eq([L.isOpen, L.up, L.moving()], [true, 1, false], "down and up again: as it was");
+    // from the middle of the room it is also the way to the player
+    const deck = boxOf(u.deck);
+    M.applyPose({ target: deck.getCenter(vec()), theta: 1.2, phi: 1.2, radius: 5000 });
+    M.markView("custom");
+    M.render();
+    const far = lidPoint();
+    eq(M.tapAt(far.x, far.y), "lid", "the dust cover, seen from afar");
+    tapAt(far);
+    tapAt(far);
+    dblclickAt(far);
+    eq(M.view, "turntable", "a double click from afar zooms in on the player");
+    eq([L.isOpen, L.up], [true, 1]);
+
+    // the CSS monitor has no record player: the lid is left as it is, and is the same when the scene is back
+    L.toggle();
+    L.pass(L.SWING * 0.4);
+    try {
+        await setViewport(600);
+        ok(!M.enabled);
+        near(L.up, 0.6, 1e-9, "as it was");
+        eq([L.isOpen, L.moving()], [false, true]);
+    } finally {
+        await setViewport(1000);
+    }
+    ok(M.enabled);
+    near(u.lid.rotation.x, open * L.place(), 1e-9, "and drawn so again");
+    M.hinge(1000);
+    M.hinge(1000 + 3 * L.SWING); // (too long a frame)
+    ok(L.moving(), "a frame that took too long counts for a tenth of a second");
+    for (let now = 5000; L.moving() && now < 9000; now += 16) M.hinge(now);
+    eq([L.up, L.moving()], [0, false], "it gets there once frames come again");
+    near(u.lid.rotation.x, 0, 1e-9);
+});
+
+const blind = () => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.parts.blind.userData;
+};
+/** Page points on the blind's wand, on the tassel of its cord, on the room's side of a slat (0 = the top one) and on its bottom rail. */
+const wandPoint = () => w.Monitor3D.toScreen(blind().wand.getWorldPosition(vec()).add(vec(0, -800, 0)));
+const cordPoint = () => w.Monitor3D.toScreen(blind().tassel.getWorldPosition(vec()).add(vec(0, -40, 0)));
+const slatPoint = (i) => w.Monitor3D.toScreen(blind().slats[i].getWorldPosition(vec()).add(vec(-80, 0, -900)));
+const railPoint = () => w.Monitor3D.toScreen(blind().rail.getWorldPosition(vec()).add(vec(-30, 0, -900)));
+const slatHeights = () => blind().slats.map((slat) => slat.position.y);
+/**
+ * How much of the window is seen through from inside the room: the share of the lines
+ * of sight, straight out through it between the top slat's place and the bottom rail's
+ * with the blind down, that get to the garden.
+ */
+let windowSpan = null;
+const seenThrough = () => {
+    const M = w.Monitor3D, u = blind();
+    const slat = boxOf(u.slats[0]);
+    if (!windowSpan) windowSpan = { top: u.slats[0].position.y, bottom: u.rail.position.y };
+    const ray = new M.THREE.Raycaster();
+    let all = 0, out = 0;
+    for (let z = slat.min.z + 150; z < slat.max.z - 150; z += 173) {
+        for (let y = windowSpan.bottom + 40; y < windowSpan.top; y += 31) {
+            ray.set(vec(slat.min.x - 3000, y, z), vec(1, 0, 0));
+            const hit = ray.intersectObjects([M.parts.room, M.parts.blind], true).filter((h) => h.object.visible)[0];
+            all++;
+            if (hit.point.x > slat.max.x + 100) out++;
+        }
+    }
+    return out / all;
+};
+
+test("blind: a venetian blind hangs in the window, down, with its slats open; a wand and a cord hang at its end", () => {
+    const M = w.Monitor3D, B = w.Blind, u = blind();
+    const walls = roomWalls();
+    eq([B.isDown, B.down, B.lowered(), B.isShut, B.shut, B.turned(), B.moving()], [true, 1, 1, false, 0, 0, false], "the page starts with it down, its slats open");
+    near(B.light(), B.GAPS, 1e-12, "what gets in is what gets between the slats");
+    ok(B.GAPS > 0.2 && B.GAPS < 0.6);
+
+    const box = boxOf(M.parts.blind);
+    ok(box.max.x < walls.right && box.min.x > walls.right - 400, "it hangs on the right wall");
+    ok(box.min.z > walls.back && box.max.z < walls.back + 200 * TT_CM, "in the window, near the back wall");
+    ok(u.slats.length > 15, "slats: " + u.slats.length);
+    const ys = slatHeights(), pitch = ys[0] - ys[1], tilt = u.slats[0].rotation.z;
+    const width = u.slats[0].geometry.parameters.width;
+    ok(tilt > 0.3 && tilt < 0.7, "tilted, the outer edge up: " + tilt);
+    u.slats.forEach((slat, i) => {
+        if (i) near(ys[i - 1] - ys[i], pitch, 1e-6, "evenly spaced");
+        eq(slat.rotation.z, tilt, "all tilted alike");
+        eq(slat.userData.blind, "turn", "a click on a slat that hangs turns them");
+        ok(!slat.castShadow, "no shadow, like the room");
+    });
+    ok(width * Math.sin(tilt) < pitch, "open: one sees out between them");
+    ok(width > pitch, "wide enough to shut");
+    ok(u.rail.position.y < ys[ys.length - 1] && u.rail.position.y > ys[ys.length - 1] - pitch, "the bottom rail hangs under the last one");
+    eq(u.rail.userData.blind, "pull", "a click on the bottom rail pulls the blind");
+    M.parts.blind.traverse((o) => { if (o.isMesh) ok(!o.castShadow, "nothing of it casts a shadow"); });
+
+    // the wand and the cord: in front of the slats, at the end nearer to the room
+    const slats = boxOf(u.slats[0]), wand = boxOf(u.wand), tassel = boxOf(u.tassel);
+    const middle = (slats.min.z + slats.max.z) / 2;
+    for (const [name, thing] of [["wand", wand], ["tassel", tassel]]) {
+        ok(thing.max.x < u.slats[0].position.x - width * Math.cos(tilt) / 2, "the " + name + " hangs in front of the slats");
+        ok(thing.min.z > middle && thing.max.z < slats.max.z, "the " + name + " is at the end of the blind towards the room");
+        ok(thing.max.y < ys[0] + 200 && thing.min.y > u.rail.position.y, "the " + name + " hangs beside the slats");
+    }
+    ok(wand.max.y - wand.min.y > 50 * TT_CM, "a long wand");
+    ok(Math.abs((wand.min.z + wand.max.z) / 2 - (tassel.min.z + tassel.max.z) / 2) > 150, "wand and cord are well apart");
+    eq([u.wand.userData.blind, u.tassel.userData.blind], ["turn", "pull"]);
+    // too thin to be hit: each has room around it that is not drawn
+    ok(!u.zones.turn.visible && !u.zones.pull.visible, "the room around them is not drawn");
+    ok(boxOf(u.zones.turn).containsBox(wand), "around the wand");
+    ok(boxOf(u.zones.pull).containsBox(tassel), "around the cord and its tassel");
+    eq([u.zones.turn.userData.blind, u.zones.pull.userData.blind], ["turn", "pull"]);
+    M.setView("blind");
+    const beside = M.toScreen(u.wand.getWorldPosition(vec()).add(vec(0, -800, 60)));
+    ok(M.cast(beside.x, beside.y).object === u.zones.turn, "beside the wand, the pointer still has it");
+    const by = M.toScreen(u.tassel.getWorldPosition(vec()).add(vec(0, 300, 55)));
+    ok(M.cast(by.x, by.y).object === u.zones.pull, "and beside the cord, the cord");
+
+    // one sees out between the slats, and the sun gets in between them
+    const through = seenThrough();
+    ok(through > 0.2 && through < 0.7, "the garden shows between the slats: " + through);
+    const sun = M.parts.room.userData.sun.uniforms;
+    ok(sun.uGap.value > 0.3 && sun.uGap.value < 0.7, "strips of sunlight: " + sun.uGap.value);
+    near(sun.uRail.value, boxOf(u.rail).min.y, 1e-6, "down to the bottom rail");
+    near(M.light(), 1, 1e-12, "the room is as light as it starts");
+});
+
+test("blind: the wand turns its slats shut, and open again; shut, they let no daylight in", () => {
+    const M = w.Monitor3D, B = w.Blind, u = blind();
+    const sun = M.parts.room.userData.sun.uniforms;
+    M.setView("blind");
+    const ys = slatHeights(), pitch = ys[0] - ys[1], width = u.slats[0].geometry.parameters.width;
+    const open = u.slats[0].rotation.z, gap = sun.uGap.value, through = seenThrough();
+
+    let pt = wandPoint();
+    eq(M.tapAt(pt.x, pt.y), "turn", "the wand is what is drawn there");
+    tapAt(pt);
+    eq([B.isShut, B.shut, B.moving()], [true, 0, true], "the slats start turning");
+    eq(M.view, "blind", "the camera stayed");
+    B.pass(B.TURN / 2);
+    near(B.shut, 0.5, 1e-9);
+    const half = u.slats[0].rotation.z;
+    ok(half > open + 0.2, "the slats turn: " + half);
+    u.slats.forEach((slat) => near(slat.rotation.z, half, 1e-9, "all alike"));
+    ok(u.wand.rotation.y !== 0, "the wand turns around itself");
+    near(sun.uGap.value, gap / 2, 1e-9, "the strips of sunlight get thinner");
+    ok(M.level < 1 && M.level > 1 - M.LIGHT.day * B.GAPS, "and the room darker: " + M.level);
+    B.pass(B.TURN);
+    eq([B.shut, B.turned(), B.moving()], [1, 1, false], "shut");
+    const shut = u.slats[0].rotation.z;
+    ok(width * Math.sin(shut) > pitch + 5, "each slat reaches over the next");
+    ok(shut < Math.PI / 2, "(none turned over)");
+    eq(slatHeights(), ys, "they hang where they hung");
+    eq(seenThrough(), 0, "nothing of the garden is seen");
+    eq(sun.uGap.value, 0, "and no sunlight gets in");
+    eq(B.light(), 0);
+    near(M.level, 1 - M.LIGHT.day * B.GAPS, 1e-9, "the room has the lamp's light alone");
+    near(M.lights.key.intensity, M.LIGHT.key * M.level, 1e-9);
+    near(M.lights.fill.intensity, M.LIGHT.fill * M.level, 1e-9);
+    B.pass(5000);
+    eq(B.shut, 1, "and they stay shut");
+
+    // a click on a slat does what the wand does; one while they turn turns them back
+    pt = slatPoint(8);
+    eq(M.tapAt(pt.x, pt.y), "turn", "a slat");
+    tapAt(pt);
+    eq([B.isShut, B.moving()], [false, true], "opening");
+    B.pass(B.TURN * 0.3);
+    near(B.shut, 0.7, 1e-9);
+    const there = u.slats[0].rotation.z;
+    tapAt(wandPoint());
+    eq(B.isShut, true, "they turn back");
+    eq(u.slats[0].rotation.z, there, "(not jumping anywhere)");
+    B.pass(B.TURN * 0.1);
+    near(B.shut, 0.8, 1e-9);
+    tapAt(wandPoint());
+    B.pass(B.TURN);
+    eq([B.isShut, B.shut, B.moving()], [false, 0, false], "open again");
+    near(u.slats[0].rotation.z, open, 1e-9);
+    near(seenThrough(), through, 1e-9, "the garden is back");
+    near(sun.uGap.value, gap, 1e-9);
+    near(M.level, 1, 1e-9, "and the room as light as before");
+    eq(B.isDown, true, "the wand does not pull the blind");
+});
+
+test("blind: the cord pulls it up, the slats gathering on the bottom rail, and lets it down again", () => {
+    const M = w.Monitor3D, B = w.Blind, u = blind();
+    const sun = M.parts.room.userData.sun.uniforms;
+    M.setView("blind");
+    const ys = slatHeights(), tilt = u.slats[0].rotation.z, pitch = ys[0] - ys[1];
+    const rail = u.rail.position.y, tassel = u.tassel.position.y, through = seenThrough(), under = sun.uRail.value;
+
+    let pt = cordPoint();
+    eq(M.tapAt(pt.x, pt.y), "pull", "the cord's tassel is what is drawn there");
+    tapAt(pt);
+    eq([B.isDown, B.down, B.moving()], [false, 1, true], "the blind starts going up");
+    eq(M.view, "blind", "the camera stayed");
+    B.pass(B.DRAW / 2);
+    near(B.down, 0.5, 1e-9);
+    near(B.lowered(), 0.5, 1e-9);
+
+    // half way: the slats the rail has got to lie on it, flat; the others hang as they did
+    const now = slatHeights();
+    ok(u.rail.position.y > rail + 5 * pitch, "the bottom rail is on its way up: " + (u.rail.position.y - rail));
+    const hanging = u.slats.filter((slat, i) => now[i] === ys[i]), gathered = u.slats.filter((slat, i) => now[i] > ys[i]);
+    ok(hanging.length > 5 && gathered.length > 5, "some hang, some are gathered: " + hanging.length + " + " + gathered.length);
+    ok(u.slats.indexOf(gathered[0]) > u.slats.indexOf(hanging[hanging.length - 1]), "the lower ones are the gathered ones");
+    ok(hanging.filter((slat) => slat.rotation.z === tilt && slat.userData.blind === "turn").length >= hanging.length - 1, "those that hang are tilted as before");
+    gathered.forEach((slat, i) => {
+        eq(slat.rotation.z, 0, "a gathered slat lies flat");
+        eq(slat.userData.blind, "pull", "and a click on it pulls the blind");
+        ok(slat.position.y > u.rail.position.y, "on the rail");
+        if (i) ok(gathered[i - 1].position.y - slat.position.y > 5 && gathered[i - 1].position.y - slat.position.y < 15, "one on the other");
+    });
+    ok(gathered[0].position.y - u.rail.position.y < pitch + gathered.length * 15, "a thin bundle");
+    near(sun.uRail.value, boxOf(u.rail).min.y, 1e-6, "the sun gets in under the blind");
+    ok(sun.uRail.value > under + 5 * pitch);
+    ok(sun.uStack.value >= gathered[0].position.y && sun.uStack.value < gathered[0].position.y + pitch, "not through the bundle");
+    ok(B.light() > B.GAPS && B.light() < 1, "more daylight: " + B.light());
+    ok(M.level > 1, "the room gets brighter than it starts: " + M.level);
+    ok(seenThrough() > through + 0.15, "more of the garden is seen: " + seenThrough());
+    ok(u.tassel.position.y < tassel - 10 * TT_CM, "the cord has come out: its tassel hangs lower");
+    pt = M.toScreen(gathered[2].getWorldPosition(vec()).add(vec(-86, 0, -900)));
+    eq(M.tapAt(pt.x, pt.y), "pull", "the bundle is the blind's to pull");
+
+    B.pass(B.DRAW);
+    eq([B.down, B.lowered(), B.moving()], [0, 0, false], "all the way up");
+    const up = slatHeights();
+    eq(up[0], ys[0], "the top slat is where it was");
+    ok(up[0] - up[up.length - 1] < 2 * pitch, "all the slats in a bundle under the head rail: " + (up[0] - up[up.length - 1]));
+    u.slats.forEach((slat) => eq(slat.rotation.z, 0, "flat"));
+    ok(u.rail.position.y < up[up.length - 1] && u.rail.position.y > up[0] - 2 * pitch, "on the bottom rail");
+    eq(B.light(), 1, "all the daylight");
+    near(M.level, 1 + M.LIGHT.day * (1 - B.GAPS), 1e-9, "the room at its brightest");
+    near(M.lights.key.intensity, M.LIGHT.key * M.level, 1e-9);
+    ok(seenThrough() > 0.8, "the window is clear: " + seenThrough());
+    near(sun.uGap.value > 0 ? 1 : 0, 1, 0, "(the slats are still open)");
+    B.pass(5000);
+    eq(B.down, 0, "and it stays up");
+    // the wand still turns them, in the bundle: seen once the blind is down again
+    tapAt(wandPoint());
+    B.pass(B.TURN);
+    eq(B.isShut, true);
+    u.slats.forEach((slat) => eq(slat.rotation.z, 0, "still flat in the bundle"));
+    eq(B.light(), 1, "which shuts nothing while the blind is up");
+    tapAt(wandPoint());
+    B.pass(B.TURN);
+
+    // a click on the bundle or the rail lets it down; one on the way turns it round
+    pt = railPoint();
+    eq(M.tapAt(pt.x, pt.y), "pull", "the bottom rail");
+    tapAt(pt);
+    eq([B.isDown, B.moving()], [true, true], "coming down");
+    B.pass(B.DRAW * 0.25);
+    near(B.down, 0.25, 1e-9);
+    const there = u.rail.position.y;
+    tapAt(cordPoint());
+    eq(B.isDown, false, "it turns round");
+    eq(u.rail.position.y, there, "(not jumping anywhere)");
+    B.pass(B.DRAW * 0.1);
+    near(B.down, 0.15, 1e-9);
+    ok(u.rail.position.y > there, "and goes back up from there");
+    tapAt(cordPoint());
+    B.pass(B.DRAW);
+    eq([B.isDown, B.down, B.moving()], [true, 1, false], "down again");
+    slatHeights().forEach((y, i) => near(y, ys[i], 1e-9, "every slat where it hung"));
+    u.slats.forEach((slat) => near(slat.rotation.z, tilt, 1e-9, "tilted as before"));
+    near(u.rail.position.y, rail, 1e-9);
+    near(u.tassel.position.y, tassel, 1e-9, "the cord back up");
+    near(seenThrough(), through, 1e-9);
+    near(M.level, 1, 1e-9, "and the room as light as it started");
+    eq(B.isShut, false, "the cord does not turn the slats");
+});
+
+test("blind: a drag that starts on it turns the camera; a double click from afar zooms in on the window, with the wand and the cord at hand", async () => {
+    const M = w.Monitor3D, B = w.Blind, u = blind();
+    const stage = w.document.getElementById("stage3d");
+    ok(!w.document.getElementById("view-blind"), "no button of the menu for it");
+    M.setView("blind");
+    eq(pressed(), [], "none of the menu's views");
+    const view = M.poseOf("blind");
+    const box = boxOf(M.parts.blind), centre = box.getCenter(vec());
+    const r = drawnBox(boxCorners(box.min, box.max));
+    ok(r.left > 0 && r.right < stage.clientWidth && r.top > 0 && r.bottom < stage.clientHeight, "all of it is in the window: " + JSON.stringify(r));
+    ok(Math.max(r.right - r.left, r.bottom - r.top) > 0.5 * Math.min(stage.clientWidth, stage.clientHeight), "filling it");
+    ok(M.camera.position.x < box.min.x - 1000, "seen from inside the room");
+    ok(M.camera.position.z > centre.z, "and from the side its wand and cord hang at");
+    ok(box.containsPoint(pose().target), "the camera turns around it");
+    for (const [name, pt] of [["wand", wandPoint()], ["cord", cordPoint()]]) {
+        ok(inWindow(pt) && M.stage().contains(w.document.elementFromPoint(pt.x, pt.y)), "the " + name + " is in the window, clear of the menu");
+    }
+    eq([M.tapAt(wandPoint().x, wandPoint().y), M.tapAt(cordPoint().x, cordPoint().y)], ["turn", "pull"], "both at hand");
+    eq(M.controls.minDistance, view.min, "the view sets how close the camera may orbit");
+    ok(view.min < view.radius, "room to come closer");
+
+    // a drag from a slat turns the camera, and the blind is left alone
+    const start = pose();
+    drag(stage, 160, 40, slatPoint(8));
+    for (let i = 0; i < 300; i++) M.controls.update();
+    ok(Math.abs(pose().theta - start.theta) > 0.05, "the camera turned");
+    eq(M.view, "custom");
+    eq([B.isShut, B.isDown, B.moving()], [false, true, false], "and the blind was left alone");
+    M.setView("blind");
+    rightPressAt(slatPoint(8));
+    rightPressAt(cordPoint());
+    eq([B.isShut, B.isDown, B.moving()], [false, true, false], "the right button does not work it");
+
+    // from as near as its view, a double click is two clicks and the camera stays
+    M.setView("blind");
+    for (const pt of [slatPoint(8), cordPoint(), wandPoint()]) {
+        tapAt(pt);
+        tapAt(pt);
+        dblclickAt(pt);
+        eq(M.view, "blind", "the camera stays where it is");
+        eq([B.isShut, B.isDown, B.moving()], [false, true, false], "twice: as it was");
+    }
+    // from across the room it is also the way to the window
+    M.applyPose({ target: centre, theta: -1, phi: 1.35, radius: 10000 });
+    M.markView("custom");
+    M.render();
+    const far = slatPoint(4);
+    ok(M.camera.position.distanceTo(view.target) > view.radius * 1.2, "(further away than its view)");
+    eq(M.hitAt(far.x, far.y), { part: "blind", code: null }, "the blind, seen from afar");
+    tapAt(far);
+    tapAt(far);
+    dblclickAt(far);
+    eq(M.view, "blind", "a double click from afar zooms in on the window");
+    near(pose().radius, view.radius, 1e-3);
+    eq([B.isShut, B.isDown], [false, true]);
+
+    // the CSS monitor has no window: the blind is left as it is, and is the same when the scene is back
+    B.pull();
+    B.turn();
+    B.pass(B.TURN / 2);
+    const state = [B.isDown, B.down, B.isShut, B.shut];
+    try {
+        await setViewport(600);
+        ok(!M.enabled);
+        eq([B.isDown, B.down, B.isShut, B.shut], state, "as it was");
+    } finally {
+        await setViewport(1000);
+    }
+    ok(M.enabled);
+    const rail = u.rail.position.y;
+    M.haul(1000);
+    M.haul(1000 + 3 * B.DRAW); // (too long a frame)
+    ok(B.moving(), "a frame that took too long counts for a tenth of a second");
+    ok(u.rail.position.y > rail, "it goes on once frames come again");
+    for (let now = 9000; B.moving() && now < 14000; now += 16) M.haul(now);
+    eq([B.down, B.shut, B.moving()], [0, 1, false], "up, its slats turned");
+    B.reset();
+    eq([B.isDown, B.down, B.isShut, B.shut], [true, 1, false, 0], "reset: down and open at once");
+});
+
+const ceilingLamp = () => w.Monitor3D.parts.lamp.userData;
+const door = () => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.parts.door.userData;
+};
+/** Page point of the rocker of the lamp's switch. */
+const switchPoint = () => w.Monitor3D.toScreen(door().rocker.getWorldPosition(vec()));
+/** How the ceiling lamp looks: [the bulb shines, the inside of its shade shines, its glow, the pool of light under it]. */
+const lampLooks = () => {
+    const u = ceilingLamp();
+    return [u.bulb.material.emissiveIntensity > 0, u.inside.material.emissiveIntensity > 0, u.halo.visible, u.pool.visible];
+};
+/**
+ * Draws a frame and tells how bright it came out: `all` = the mean of every pixel
+ * (0 to 255), and `at(point)` = that of the pixels around a point of the scene.
+ */
+const drawn = () => {
+    const M = w.Monitor3D;
+    const gl = M.webgl.getContext(), canvas = M.webgl.domElement;
+    const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+    M.render();
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels); // (in the same task as the frame: it is still there)
+    const mean = (x0, y0, x1, y1) => {
+        let sum = 0, n = 0;
+        for (let y = Math.max(y0, 0); y < Math.min(y1, canvas.height); y++) {
+            for (let x = Math.max(x0, 0); x < Math.min(x1, canvas.width); x++) {
+                const i = (y * canvas.width + x) * 4;
+                sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
+                n++;
+            }
+        }
+        return sum / (3 * n);
+    };
+    const scale = canvas.width / M.stage().clientWidth;
+    return {
+        all: mean(0, 0, canvas.width, canvas.height),
+        at: (point) => {
+            const pt = M.toScreen(point);
+            const x = Math.round(pt.x * scale), y = Math.round(canvas.height - pt.y * scale);
+            return mean(x - 4, y - 4, x + 5, y + 5);
+        },
+    };
+};
+
+test("lamp: a lamp hangs from the middle of the ceiling, lit, and its switch is on the wall by the door", () => {
+    const M = w.Monitor3D, L = w.Lamp, u = ceilingLamp(), d = door();
+    const walls = roomWalls();
+    M.scene.updateMatrixWorld();
+    eq(L.isOn, true, "the page starts with it on");
+    const shade = boxOf(u.shade), bulb = boxOf(u.bulb);
+    near((shade.min.x + shade.max.x) / 2, (walls.left + walls.right) / 2, 5, "in the middle of the room, from side to side");
+    near((shade.min.z + shade.max.z) / 2, (walls.back + walls.front) / 2, 5, "and from back to front");
+    ok(shade.max.y < walls.ceiling - 20 * TT_CM, "hanging down from the ceiling");
+    ok(shade.min.y > walls.floor + 195 * TT_CM, "over head height: " + (shade.min.y - walls.floor) / TT_CM);
+    let top = -Infinity;
+    M.parts.lamp.traverse((o) => {
+        if (!o.isMesh) return;
+        ok(!o.castShadow, "it casts no shadow");
+        if (o !== u.pool) top = Math.max(top, boxOf(o).max.y);
+    });
+    near(top, walls.ceiling, 3, "by a cord from a rose on the ceiling");
+    ok(shade.containsBox(bulb), "the bulb is inside the shade");
+    eq(lampLooks(), [true, true, true, true], "lit: bulb, shade, glow and the pool of light under it");
+    const pool = boxOf(u.pool);
+    ok(pool.min.y > walls.floor && pool.max.y < walls.floor + 30, "the pool lies on the floor");
+    near((pool.min.x + pool.max.x) / 2, (shade.min.x + shade.max.x) / 2, 1, "right under the lamp");
+    ok(pool.max.x - pool.min.x > 2 * (shade.max.x - shade.min.x), "wider than the shade");
+
+    // the switch: a plate with a rocker, on the front wall beside the door's handle, at the height of a hand
+    const plate = boxOf(d.plate), rocker = boxOf(d.rocker), leaf = boxOf(d.leaf), handle = boxOf(d.handle);
+    near(plate.max.z, walls.front, 2, "on the front wall");
+    const high = ((plate.min.y + plate.max.y) / 2 - walls.floor) / TT_CM;
+    ok(high > 95 && high < 125, "at the height of a hand: " + high);
+    ok(plate.max.x < leaf.min.x, "beside the door");
+    ok(leaf.min.x - plate.max.x < 30 * TT_CM, "within reach of it: " + (leaf.min.x - plate.max.x) / TT_CM);
+    ok((handle.min.x + handle.max.x) / 2 < (leaf.min.x + leaf.max.x) / 2, "on the side of its handle");
+    ok(plate.min.x < rocker.min.x && plate.max.x > rocker.max.x && plate.min.y < rocker.min.y && plate.max.y > rocker.max.y, "the rocker is in the middle of the plate");
+    ok(rocker.min.z < plate.min.z, "standing out of it");
+    ok(d.plate.userData.switch === true && d.rocker.userData.switch === true, "both are the switch");
+    ok(d.rocker.rotation.x < 0, "tipped to on");
+
+    // the room's lights, as the page starts
+    near(M.light(), 1, 1e-12, "as light as it starts");
+    eq(M.level, M.light());
+    near(M.lights.key.intensity, M.LIGHT.key, 1e-12);
+    near(M.lights.fill.intensity, M.LIGHT.fill, 1e-12);
+    near(M.scene.environmentIntensity, M.LIGHT.around, 1e-12);
+    eq(M.lights.dusk.intensity, 0, "no need of the light of the dark");
+    ok(M.LIGHT.day > 0.5 && M.LIGHT.day * w.Blind.GAPS < 0.5, "the lamp gives most of it, the blinded window the rest");
+
+    // a double click on it: the whole room
+    M.applyPose({ target: vec((shade.min.x + shade.max.x) / 2, shade.min.y, (shade.min.z + shade.max.z) / 2), theta: 0.4, phi: 1.5, radius: 3000 });
+    M.markView("custom");
+    M.render();
+    const pt = M.toScreen(vec((shade.min.x + shade.max.x) / 2, (shade.min.y + shade.max.y) / 2, (shade.min.z + shade.max.z) / 2));
+    eq(M.hitAt(pt.x, pt.y), { part: "lamp", code: null }, "the lamp is in sight");
+    dblclickAt(pt);
+    eq(M.view, "room", "a double click on the lamp shows the room");
+});
+
+test("lamp: a press on its switch turns it off, and another on again", () => {
+    const M = w.Monitor3D, L = w.Lamp, B = w.Blind, d = door();
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    M.setView("door");
+    M.render();
+    let pt = switchPoint();
+    ok(inWindow(pt), "the switch is in the door's view");
+    ok(M.switchAt(pt.x, pt.y), "the switch is what is drawn there");
+    eq(M.hitAt(pt.x, pt.y), { part: "door", code: null });
+    const on = d.rocker.rotation.x;
+
+    pressAt(pt);
+    eq(L.isOn, false, "off");
+    eq(lampLooks(), [false, false, false, false], "the lamp is dark: bulb, shade, glow, and no pool of light");
+    ok(d.rocker.rotation.x > 0 && d.rocker.rotation.x === -on, "the rocker tipped over");
+    near(M.light(), M.LIGHT.day * B.GAPS, 1e-12, "the room has the daylight that gets through the blind");
+    eq(M.level, M.light());
+    near(M.lights.key.intensity, M.LIGHT.key * M.level, 1e-12);
+    near(M.lights.fill.intensity, M.LIGHT.fill * M.level, 1e-12);
+    near(M.scene.environmentIntensity, M.LIGHT.around * M.level, 1e-12);
+    ok(M.lights.dusk.intensity > 0, "and a little of the light of the dark");
+    ok(!shadows.needsUpdate, "the shadows stay as they are");
+    eq(M.view, "door", "the camera stayed");
+
+    pt = switchPoint();
+    ok(M.switchAt(pt.x, pt.y), "the rocker, tipped, is still there");
+    pressAt(pt);
+    eq(L.isOn, true, "on again");
+    eq(lampLooks(), [true, true, true, true]);
+    eq(d.rocker.rotation.x, on);
+    near(M.level, 1, 1e-12, "the room as light as it started");
+    // the plate around the rocker is the switch too
+    const plate = boxOf(d.plate);
+    const edge = M.toScreen(vec((plate.min.x + plate.max.x) / 2, plate.max.y - 0.7 * TT_CM, plate.min.z));
+    ok(M.switchAt(edge.x, edge.y) && M.cast(edge.x, edge.y).object === d.plate, "the plate");
+    pressAt(edge);
+    eq(L.isOn, false, "a press on the plate works it as well");
+    pressAt(edge);
+
+    // a press that drags on turns no camera, and counts once
+    const start = pose();
+    drag(stage, 160, 40, switchPoint());
+    for (let i = 0; i < 300; i++) M.controls.update();
+    near(pose().theta, start.theta, 1e-9, "the camera did not turn");
+    near(pose().phi, start.phi, 1e-9);
+    eq(M.view, "door");
+    eq(L.isOn, false, "one press: off");
+    // the right button is the camera's
+    M.setView("door");
+    rightPressAt(switchPoint());
+    eq(L.isOn, false, "the right button does not work it");
+    // two presses are two presses: off and on, no change of view
+    M.setView("door");
+    M.zoomAt(switchPoint().x, switchPoint().y, 0.5);
+    M.render();
+    eq(M.view, "custom");
+    const near1 = switchPoint();
+    ok(M.switchAt(near1.x, near1.y));
+    pressAt(near1);
+    pressAt(near1);
+    dblclickAt(near1);
+    eq(M.view, "custom", "a double click on the switch leaves the camera where it is");
+    eq(L.isOn, false, "on and off again");
+    const leaf = boxOf(d.leaf);
+    const onLeaf = M.toScreen(vec(leaf.min.x + 5 * TT_CM, (plate.min.y + plate.max.y) / 2, leaf.min.z));
+    eq(M.hitAt(onLeaf.x, onLeaf.y), { part: "door", code: null });
+    dblclickAt(onLeaf);
+    eq(M.view, "door", "on the door beside it, it zooms in on the door");
+    L.reset();
+    eq([L.isOn, d.rocker.rotation.x], [true, on], "reset: on");
+});
+
+test("room light: the lamp off and the blind shut leave the room dark, but for the poster's lamp and the lamp on the shelves", () => {
+    const M = w.Monitor3D, L = w.Lamp, B = w.Blind, K = M.LIGHT;
+    const V = M.THREE.Vector3;
+    M.setView("room");
+    const spot = M.parts.poster.userData.lamp, cage = M.parts.shelf.userData.lamp;
+    const print = M.parts.poster.userData.print.getWorldPosition(new V());
+    const guitar = boxOf(M.parts.guitar), shelf = boxOf(M.parts.shelf);
+    // (a bare stretch of the back wall, right of the guitar and above the plant)
+    const wall = new V(guitar.max.x + 500, guitar.max.y, boxOf(M.parts.poster).min.z);
+    eq(M.hitAt(M.toScreen(wall).x, M.toScreen(wall).y), { part: "room", code: null }, "(a bare stretch of wall)");
+    const lit = drawn();
+    ok(lit.all > 40, "a light room: " + lit.all);
+
+    // the lamp off: the room has the daylight that gets between the slats
+    L.toggle();
+    near(M.level, K.day * B.GAPS, 1e-12);
+    const dim = drawn();
+    ok(dim.all < lit.all * 0.8 && dim.all > lit.all * 0.15, "dimmer: " + dim.all + " of " + lit.all);
+    // and the blind shut: dark
+    B.turn();
+    B.pass(B.TURN);
+    near(M.level, 0, 1e-12, "no light from the lamp or the window");
+    eq([M.lights.key.intensity, M.lights.fill.intensity, M.scene.environmentIntensity], [0, 0, 0], "the room's lights are out, and nothing glints");
+    eq(M.lights.dusk.intensity, K.dark, "only the faint light of the dark");
+    ok(K.dark > 0 && K.dark < 0.3);
+    const dark = drawn();
+    ok(dark.all < lit.all * 0.2, "the room is dark: " + dark.all + " of " + lit.all);
+    ok(dark.at(wall) < 12 && dark.at(wall) < lit.at(wall) * 0.25, "the wall is dark: " + dark.at(wall) + " of " + lit.at(wall));
+
+    // what is left: the poster under its lamp, and the shelves by theirs
+    ok(spot.isSpotLight && spot.visible && spot.intensity > 0, "the poster's lamp is on");
+    ok(cage.isPointLight && cage.visible && cage.intensity > 0, "the lamp on the shelves gives light");
+    const cageAt = cage.getWorldPosition(new V());
+    ok(shelf.containsPoint(cageAt), "from where it stands on them");
+    ok(cageAt.distanceTo(print) > cage.distance * 0.9 || cage.decay > 0, "a small light: it fades with the distance");
+    ok(dark.at(print) > 60, "the poster is lit: " + dark.at(print));
+    ok(dark.at(print) > 5 * dark.at(wall), "far brighter than the wall beside it");
+    const board = cageAt.clone().add(new V(-380, -200, 60)); // (the board the lamp stands on, beside it)
+    eq(M.hitAt(M.toScreen(board).x, M.toScreen(board).y), { part: "shelf", code: null }, "(the board by the lamp)");
+    ok(dark.at(board) > 40 && dark.at(board) > 4 * dark.at(wall), "the shelves are lit by their lamp: " + dark.at(board));
+    ok(M.leds.pc.userData.halo.visible, "and the computer's light is still on");
+    // what is drawn without lights goes dark with them
+    eq(M.screenMesh.material.uniforms.uRoom.value, 0, "nothing shines in the screen's glass");
+    ok(M.parts.mug.userData.steam.material.uniforms.uColor.value.r < 0.15, "the steam is not seen in the dark");
+    eq(M.parts.turntable.userData.shine.material.opacity, 0, "nor a shine on the record");
+    eq(M.parts.room.userData.sun.uniforms.uGap.value, 0, "nor sunlight on the wall");
+
+    // the blind up with the lamp off: daylight; and with it on: the brightest
+    B.turn();
+    B.pull();
+    B.pass(B.DRAW);
+    near(M.level, K.day, 1e-12, "daylight alone");
+    eq(M.lights.dusk.intensity, K.dark * (1 - K.day));
+    const day = drawn();
+    ok(day.all > dim.all && day.all > 3 * dark.all, "the window lights the room: " + day.all);
+    L.toggle();
+    near(M.level, 1 + K.day * (1 - B.GAPS), 1e-12, "lamp and daylight");
+    eq(M.screenMesh.material.uniforms.uRoom.value, 1, "(the glare on the glass is at its most by then)");
+    const bright = drawn();
+    ok(bright.all > lit.all, "brighter than the page starts: " + bright.all + " over " + lit.all);
+    ok(bright.all < 200, "but not washed out");
+
+    // and back as the page starts
+    B.pull();
+    B.pass(B.DRAW);
+    near(M.level, 1, 1e-12);
+    const again = drawn();
+    near(again.all, lit.all, 0.5, "as light as before");
+    near(M.parts.mug.userData.steam.material.uniforms.uColor.value.r, new M.THREE.Color(0xf1f1f4).r, 1e-6, "the steam as white as before");
+    eq(M.parts.turntable.userData.shine.material.opacity, 1);
+});
+
+test("door: a door stands shut in the wall opposite the desk; from behind that wall it is not there", () => {
+    const M = w.Monitor3D, d = door();
+    const stage = w.document.getElementById("stage3d");
+    const walls = roomWalls();
+    ok(!w.document.getElementById("view-door"), "no button of the menu for it");
+    const leaf = boxOf(d.leaf), casing = boxOf(d.casing), handle = boxOf(d.handle), hinges = boxOf(d.hinges), desk = boxOf(M.parts.desk);
+    near(casing.max.z, walls.front, 2, "in the front wall");
+    ok(walls.front - desk.max.z > 200 * TT_CM, "across the room from the desk");
+    ok(leaf.min.y > walls.floor && leaf.min.y < walls.floor + 2 * TT_CM, "down to the floor");
+    near((leaf.max.y - leaf.min.y) / TT_CM, 202, 3, "as high as a door");
+    near((leaf.max.x - leaf.min.x) / TT_CM, 81, 3, "and as wide");
+    ok(casing.min.x < leaf.min.x && casing.max.x > leaf.max.x && casing.max.y > leaf.max.y, "in its casing");
+    ok(casing.min.x > walls.left + 100 * TT_CM && casing.max.x < walls.right - 30 * TT_CM, "clear of the corners");
+    ok(leaf.min.z < casing.min.z + 2 * TT_CM && leaf.max.z <= casing.max.z, "shut: the leaf is in the casing");
+    // a handle at the height of a hand, on the side away from the hinges
+    const middle = (leaf.min.x + leaf.max.x) / 2;
+    const high = ((handle.min.y + handle.max.y) / 2 - walls.floor) / TT_CM;
+    ok(high > 85 && high < 110, "the handle at the height of a hand: " + high);
+    ok(handle.min.x > leaf.min.x && handle.max.x < middle, "on one side of the leaf");
+    ok(hinges.min.x > middle && hinges.max.y - hinges.min.y > 150 * TT_CM, "the hinges down the other");
+    ok(handle.min.z < leaf.min.z, "standing out of it");
+    M.parts.door.traverse((o) => { if (o.isMesh) ok(!o.castShadow, "it casts no shadow, like the room"); });
+    // the skirting board stops at it
+    const ray = new M.THREE.Raycaster();
+    ray.set(vec(middle, walls.floor + 4 * TT_CM, walls.front - 2000), vec(0, 0, 1));
+    ok(ray.intersectObjects([M.parts.room, M.parts.door], true)[0].object === d.leaf, "no skirting board across the door");
+    ray.set(vec(casing.max.x + 300, walls.floor + 4 * TT_CM, walls.front - 2000), vec(0, 0, 1));
+    ok(ray.intersectObjects([M.parts.room, M.parts.door], true)[0].point.z < walls.front - 10, "but beside it");
+
+    // a double click on it: its view, straight on from the back wall, with the switch
+    M.applyPose({ target: vec(middle, walls.floor + 110 * TT_CM, walls.front), theta: Math.PI - 0.5, phi: 1.35, radius: 6000 });
+    M.markView("custom");
+    M.render();
+    const onLeaf = M.toScreen(vec(middle + 300, walls.floor + 150 * TT_CM, leaf.min.z));
+    eq(M.hitAt(onLeaf.x, onLeaf.y), { part: "door", code: null }, "the door is in sight");
+    dblclickAt(onLeaf);
+    eq(M.view, "door", "double click on the door");
+    eq(pressed(), [], "none of the menu's views");
+    const view = M.poseOf("door");
+    near(pose().radius, view.radius, 1e-3, "at its view's distance");
+    near(Math.abs(pose().theta), Math.PI, 1e-6, "from right in front");
+    ok(M.camera.position.z > walls.back + 10 * TT_CM, "from inside the room: " + (M.camera.position.z - walls.back) / TT_CM);
+    const all = boxOf(M.parts.door);
+    const r = drawnBox(boxCorners(all.min, all.max));
+    ok(r.left > 0 && r.right < stage.clientWidth, "door and switch are in the window, side to side: " + JSON.stringify(r));
+    ok(r.top > -0.03 * stage.clientHeight && r.bottom < 1.03 * stage.clientHeight, "and all but all of its height: " + JSON.stringify(r));
+    ok(r.bottom - r.top > 0.9 * stage.clientHeight, "filling the window");
+    ok(inWindow(switchPoint()) && M.switchAt(switchPoint().x, switchPoint().y), "the switch is at hand");
+    // nothing stands between the camera and that wall
+    for (let i = 1; i < 8; i++) {
+        for (let j = 1; j < 8; j++) {
+            const pt = { x: Math.round(stage.clientWidth * i / 8), y: Math.round(stage.clientHeight * j / 8) };
+            const hit = M.hitAt(pt.x, pt.y);
+            ok(hit && ["door", "room"].includes(hit.part), "only the door and the wall are seen: " + JSON.stringify([pt, hit]));
+        }
+    }
+    eq(M.controls.minDistance, view.min, "the view sets how close the camera may orbit");
+    ok(view.min < view.radius, "room to come closer");
+
+    // from behind its wall the door is not there: the room is seen through the wall, as through the others
+    ok(M.parts.door.visible, "there, seen from the room");
+    const inside = vec((walls.left + walls.right) / 2, walls.floor + 110 * TT_CM, (walls.back + walls.front) / 2);
+    M.applyPose({ target: inside, theta: 0.35, phi: 1.4, radius: (walls.front - inside.z) * 2 });
+    M.markView("custom");
+    M.render();
+    ok(M.camera.position.z > walls.front, "the camera is behind the front wall");
+    ok(!M.parts.door.visible, "the door is not drawn");
+    const through = M.toScreen(vec(middle, walls.floor + 110 * TT_CM, leaf.min.z));
+    ok(inWindow(through), "(where it would be)");
+    const seen = M.hitAt(through.x, through.y);
+    ok(seen && seen.part !== "door", "and what is in the room is seen through its place: " + JSON.stringify(seen));
+    ok(!M.switchAt(M.toScreen(d.rocker.getWorldPosition(vec())).x, M.toScreen(d.rocker.getWorldPosition(vec())).y), "nor is the switch worked from out there");
+    M.setView("free");
+    M.render();
+    ok(M.parts.door.visible, "back in the room, it is there again");
 });

@@ -175,9 +175,34 @@ var SKIRTING = { h: 8 * CM, d: 1.2 * CM };
 var RUG = { x0: -2700, x1: 3300, z0: DESK_Z1 + 250, z1: DESK_Z1 + 250 + 150 * CM, h: 16 };
 // Window in the right wall, behind a venetian blind. SUN is the way its light comes in:
 // what gets through the blind lands on the back wall and on the floor before it
-var WINDOW = { z0: ROOM_Z0 + 22 * CM, z1: ROOM_Z0 + 162 * CM, y0: FLOOR_Y + 90 * CM, y1: FLOOR_Y + 225 * CM };
-var BLIND = { pitch: 150, slat: 170, tilt: 0.45, off: 120 }; // slats: how far apart, how wide, how tilted; off the wall
+var WINDOW = { z0: ROOM_Z0 + 22 * CM, z1: ROOM_Z0 + 162 * CM, y0: FLOOR_Y + 90 * CM, y1: FLOOR_Y + 225 * CM, frame: 70 }; // frame: width of its members
+// slats: how far apart, how wide, how tilted when open and when shut, how thick one is
+// in the bundle that the blind pulled up makes of them; off the wall. gap = how much of
+// the way from one open slat to the next lets the sun through. Where it is and how its
+// slats are turned comes from Blind in index.js: see buildBlind()
+var BLIND = { pitch: 150, slat: 170, tilt: 0.45, shut: 1.38, stack: 8, off: 120, gap: 0.48 };
 var SUN = [-0.5, -0.9, -0.6];
+// The lamp that hangs from the middle of the ceiling (cm: how far its cord lets it down,
+// how wide and how high its shade is), switched by Lamp in index.js
+var LAMP = { x: (ROOM_X0 + ROOM_X1) / 2, z: ROOM_Z0 + 180 * CM, cord: 38, r: 17, h: 15 };
+// The door in the front wall (the one opposite the desk), right of the room's middle,
+// where nothing stands between it and the back wall: its middle, and the leaf's size
+// (cm). The lamp's switch is on the wall beside its handle: how far from the door's
+// middle, and how high (cm)
+var DOOR = { x: 2500, w: 82, h: 203, casing: 6 };
+var SWITCH = { x: 66, y: 108, w: 8, h: 12 };
+/**
+ * How light the room is. As the page starts (lamp on, blind down with its slats
+ * open) the lights are at `key`, `fill` and `around` (the reflections of a bright
+ * room in whatever shines). `day` is the share of that which the window gives with
+ * the blind out of the way; the ceiling lamp gives what the blind as it starts leaves
+ * to be given (see Monitor3D.light). So pulling the blind up makes the room brighter
+ * than it starts, and with the lamp off and the blind shut none of the three is left:
+ * only the small lamps, and `dark`, a faint light from nowhere by which shapes can
+ * still be made out (no reflections: those of a bright room would glint in the dark).
+ */
+var LIGHT = { key: 1.7, fill: 0.5, around: 0.5, day: 0.7, dark: 0.16 };
+var TAP_SLACK = 5;                      // how many px the pointer may go between a press and its release for that to be a click
 // Against the back wall, from left to right: the shelves, the poster over the desk, the
 // medal and the guitar; the plant stands in the corner under the window
 var SHELF_X = -3750;
@@ -213,6 +238,7 @@ var SHELF_SET = {
     name: "box", x: 0.27, h: 17.8, d: 10.4, color: 0x0e0e10,
     books: [["thrones", 3.7, 0xaf8f4a], ["kings", 3.1, 0x8e938c], ["swords1", 3.1, 0x8c9fa7], ["swords2", 3.2, 0x968797], ["crows", 3, 0x783727]]
 };
+var SHELF_LAMP = { light: 1.3, near: 22, reach: 240 }; // the cage lamp on them: how bright it makes what is `near` cm from it (further away, less), and how far its light gets at all (cm)
 var POSTER_X = 300;
 var POSTER_Y = GROUND_Y + 2460;         // its centre: the tower must not cover it seen from the front
 var POSTER_W = 60 * CM;                 // the print; the moulding goes around it
@@ -244,7 +270,7 @@ var TT_COVER = "cover.jpg";             // the cover of the one record under it 
 var TT_GROOVES = { first: 14.6, last: 6 }; // the needle plays between these radii
 var TT_SPINDLE = { x: -5.5, z: 0.3 };   // middle of the platter, from the middle of the case
 var TT_PIVOT = { x: 15.5, z: -11 };     // where the arm turns
-var TT_LID_OPEN = 1.43;                 // the dust cover stands open (rad)
+var TT_LID_OPEN = 1.43;                 // the dust cover stands open (rad); Lid in index.js says whether it does
 var TT_KNOB = { off: 0.9, on: -0.6 };   // where the knob's mark points (rad, from straight up)
 var COLOR_WALL = 0x3a3a41;
 
@@ -266,15 +292,15 @@ var MIN_DISTANCE = 700;  // closest the camera gets to the monitor's centre
 var MAX_DISTANCE = 12000; // farthest: enough to stand back from the whole room (outside it, its walls are seen through)
 var ZOOM_CLEAR = 240;    // closest the wheel brings it to what is under the pointer
 // The orbit centre (dragged with the right button, moved by zooming at the pointer)
-// stays in this ball, which takes in the room's back half and all that stands in it:
-// the scene cannot get lost
-var ROAM_CENTRE = [(ROOM_X0 + ROOM_X1) / 2, FLOOR_Y + 105 * CM, ROOM_Z0 + 100 * CM];
-var ROAM_RADIUS = 5400;
+// stays in this ball, which takes in the room from wall to wall (the window in one, the
+// door and the lamp's switch in another): the scene cannot get lost
+var ROAM_CENTRE = [(ROOM_X0 + ROOM_X1) / 2, FLOOR_Y + 105 * CM, ROOM_Z0 + 180 * CM];
+var ROAM_RADIUS = 8000;
 /** Double-click on a model → the view that zooms in on it (on a wall or the floor: the whole room). */
 var PART_VIEW = {
     monitor: "front", keyboard: "keyboard", mouse: "mouse", tower: "tower", frame: "frame", mug: "mug",
     shelf: "shelf", poster: "poster", medal: "medal", guitar: "guitar", plant: "plant", turntable: "turntable",
-    room: "room"
+    blind: "blind", door: "door", lamp: "room", room: "room"
 };
 /** The scenery's views: from which side (theta, phi) each item is looked at, and how much air around it. */
 var SCENERY_VIEW = {
@@ -670,7 +696,8 @@ function buildScreen() {
         uniforms: {
             uHalf: { value: new THREE.Vector2(SCREEN_W / 2, SCREEN_H / 2) },
             uMap: { value: null },    // picture of the terminal (see ScreenTexture)…
-            uUseMap: { value: 0 }     // …drawn instead of letting the DOM show through
+            uUseMap: { value: 0 },    // …drawn instead of letting the DOM show through
+            uRoom: { value: 1 }       // how light the room is (0 to 1): what there is to shine in the glass
         },
         vertexShader: [
             "varying vec3 vWorld;",
@@ -686,6 +713,7 @@ function buildScreen() {
             "uniform vec2 uHalf;",
             "uniform sampler2D uMap;",
             "uniform float uUseMap;",
+            "uniform float uRoom;",
             "varying vec3 vWorld;",
             "varying vec2 vXY;",
             "float blob(vec2 p, vec2 center, vec2 size) {",
@@ -701,7 +729,7 @@ function buildScreen() {
             "    vec2 p = R.xy / max(R.z, 0.05);",
             "    float lights = 0.07 * blob(p, vec2(0.58, 0.42), vec2(0.24, 0.32))",
             "                 + 0.035 * blob(p, vec2(-0.7, 0.45), vec2(0.2, 0.28));",
-            "    float glare = lights * step(0.0, R.z) + 0.55 * fresnel + 0.01;",
+            "    float glare = (lights * step(0.0, R.z) + 0.55 * fresnel) * uRoom + 0.01;",
             "    float edge = pow(pow(abs(q.x), 5.0) + pow(abs(q.y), 5.0), 0.2);",
             "    float shade = 0.4 * smoothstep(0.7, 1.02, edge);",
             "    vec4 glass = vec4(vec3(0.82, 0.9, 1.0) * glare, clamp(shade + glare * 0.6, 0.0, 1.0));",
@@ -2294,11 +2322,96 @@ function gardenView() {
     });
 }
 
+/** The blind's measures, which follow from the window's: where it hangs, its slats (how long, the top one's height, how many) and its bottom rail (how high, and its middle with the blind down: on the window's frame). */
+function blindSize() {
+    var T = WINDOW.frame;
+    var top = WINDOW.y1 - T - 110, bottom = WINDOW.y0 + T + 60;
+    return {
+        x: ROOM_X1 - BLIND.off, z: (WINDOW.z0 + WINDOW.z1) / 2, len: WINDOW.z1 - WINDOW.z0 - 2 * T + 60, // (a little wider than the panes)
+        top: top, count: Math.ceil((top - bottom) / BLIND.pitch),
+        rail: { h: 34, down: WINDOW.y0 + T + 17 }
+    };
+}
+
+/**
+ * The sunlight that gets into the room past the blind, as it lands on the back wall
+ * and on the floor before it: a material for lightDecal()-like planes that works out,
+ * for every point of them, where the light that falls there (along SUN) came through
+ * the blind's plane, and whether anything was in its way: only a pane of the window
+ * lets it in, the part of it under the blind all of it, the slats that hang a strip
+ * between every two (`uGap` of the way from one to the next), the bundle of slats
+ * on the bottom rail none. `uRail` = the bottom of the blind, `uStack` = the top of
+ * that bundle. So the stripes follow the blind as it is pulled up and as its slats
+ * are turned, with nothing redrawn.
+ */
+function sunlight(patch) {
+    var T = WINDOW.frame, B = blindSize();
+    var mat = new THREE.ShaderMaterial({
+        uniforms: {
+            uSun: { value: new THREE.Vector3().fromArray(SUN).normalize() },
+            uBlind: { value: B.x },
+            uSashes: { value: new THREE.Vector4(WINDOW.z0 + T, B.z - T / 2, B.z + T / 2, WINDOW.z1 - T) },
+            uGlass: { value: WINDOW.y0 + T },
+            uSlats: { value: new THREE.Vector2(B.top, BLIND.pitch) },
+            uRail: { value: WINDOW.y0 + T },
+            uStack: { value: WINDOW.y0 + T },
+            uGap: { value: BLIND.gap },
+            uFade: { value: new THREE.Vector2(ROOM_X1 - patch, patch) }, // weaker the further it lands from the window
+            uColor: { value: new THREE.Color(0xffba70) },
+            uAlpha: { value: 0.24 }
+        },
+        vertexShader: [
+            "varying vec3 vWorld;",
+            "void main() {",
+            "    vec4 world = modelMatrix * vec4(position, 1.0);",
+            "    vWorld = world.xyz;",
+            "    gl_Position = projectionMatrix * viewMatrix * world;",
+            "}"
+        ].join("\n"),
+        fragmentShader: [
+            "uniform vec3 uSun;",
+            "uniform float uBlind;",
+            "uniform vec4 uSashes;",
+            "uniform float uGlass;",
+            "uniform vec2 uSlats;",
+            "uniform float uRail;",
+            "uniform float uStack;",
+            "uniform float uGap;",
+            "uniform vec2 uFade;",
+            "uniform vec3 uColor;",
+            "uniform float uAlpha;",
+            "varying vec3 vWorld;",
+            "float within(float v, float lo, float hi, float soft) {",
+            "    return smoothstep(lo - soft, lo + soft, v) * (1.0 - smoothstep(hi - soft, hi + soft, v)) * clamp((hi - lo) / (2.0 * soft), 0.0, 1.0);",
+            "}",
+            "void main() {",
+            "    float t = (vWorld.x - uBlind) / uSun.x;", // how far the light has come from the blind,
+            "    vec3 from = vWorld - uSun * t;",          // and where it went through its plane
+            "    float soft = 9.0 + 0.004 * t;",           // (the further, the softer its edges)
+            "    float pane = within(from.z, uSashes.x, uSashes.y, soft) + within(from.z, uSashes.z, uSashes.w, soft);",
+            "    float under = within(from.y, uGlass, uRail, soft);",
+            "    float edge = soft / uSlats.y;",
+            "    float strip = within(fract((uSlats.x - from.y) / uSlats.y), 0.5 - 0.5 * uGap, 0.5 + 0.5 * uGap, edge);",
+            "    float hung = within(from.y, uStack, uSlats.x, soft);",
+            "    float far = clamp((vWorld.x - uFade.x) / uFade.y, 0.0, 1.0);",
+            "    gl_FragColor = vec4(uColor, uAlpha * mix(0.25, 1.0, far) * pane * max(under, strip * hung) * step(0.0, t));",
+            "    #include <tonemapping_fragment>",
+            "    #include <colorspace_fragment>",
+            "}"
+        ].join("\n"),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+    });
+    return mat;
+}
+
 /**
  * The room: floor, rug, four walls (dark, like the reference picture), ceiling and the
- * window with its blind. Every surface faces inwards only, so a camera that backs out
- * through a wall sees the room through it. Nothing here casts a shadow; the sunlight
- * that falls through the blind is painted on (see `sunlight`).
+ * window (its blind is a part of its own: buildBlind). Every surface faces inwards
+ * only, so a camera that backs out through a wall sees the room through it. Nothing
+ * here casts a shadow; the sunlight that falls through the blind is painted on (see
+ * sunlight(); `userData.sun` is its material, which the two patches share).
  */
 function buildRoom() {
     var group = new THREE.Group();
@@ -2349,15 +2462,18 @@ function buildRoom() {
 
     var dark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
     var SKIRT = 0x1b1b1f, FRAME = 0x141416;
+    var doorX0 = DOOR.x - (DOOR.w / 2 + DOOR.casing) * CM, doorX1 = DOOR.x + (DOOR.w / 2 + DOOR.casing) * CM;
     var trim = [
         boxAt(w, SKIRTING.h, SKIRTING.d, cx, FLOOR_Y + SKIRTING.h / 2, ROOM_Z0 + SKIRTING.d / 2, SKIRT),
-        boxAt(w, SKIRTING.h, SKIRTING.d, cx, FLOOR_Y + SKIRTING.h / 2, ROOM_Z1 - SKIRTING.d / 2, SKIRT),
+        // (the front wall's stops at either side of the door)
+        boxAt(doorX0 - ROOM_X0, SKIRTING.h, SKIRTING.d, (ROOM_X0 + doorX0) / 2, FLOOR_Y + SKIRTING.h / 2, ROOM_Z1 - SKIRTING.d / 2, SKIRT),
+        boxAt(ROOM_X1 - doorX1, SKIRTING.h, SKIRTING.d, (doorX1 + ROOM_X1) / 2, FLOOR_Y + SKIRTING.h / 2, ROOM_Z1 - SKIRTING.d / 2, SKIRT),
         boxAt(SKIRTING.d, SKIRTING.h, d, ROOM_X0 + SKIRTING.d / 2, FLOOR_Y + SKIRTING.h / 2, cz, SKIRT),
         boxAt(SKIRTING.d, SKIRTING.h, d, ROOM_X1 - SKIRTING.d / 2, FLOOR_Y + SKIRTING.h / 2, cz, SKIRT)
     ];
 
     // window: a frame with two sashes in the opening, a sill, and the garden beyond
-    var T = 70;                        // width of the frame's members
+    var T = WINDOW.frame;
     var wz = (WINDOW.z0 + WINDOW.z1) / 2, wy = (WINDOW.y0 + WINDOW.y1) / 2;
     var wl = WINDOW.z1 - WINDOW.z0, wh = WINDOW.y1 - WINDOW.y0;
     var fx = ROOM_X1 + 40;             // the frame sits in the wall, mostly outside
@@ -2376,68 +2492,302 @@ function buildRoom() {
     garden.rotation.y = -Math.PI / 2;
     garden.receiveShadow = false;
 
-    // venetian blind: head rail, slats (tilted, the outer edge up), bottom rail and cords
-    var bx = ROOM_X1 - BLIND.off;
-    var slatLen = wl - 2 * T - 20;
-    var slatTop = WINDOW.y1 - T - 110, slatBottom = WINDOW.y0 + T + 60;
-    trim.push(boxAt(90, 80, slatLen + 30, bx, WINDOW.y1 - T - 40, wz, FRAME));
-    for (var sy = slatTop; sy > slatBottom; sy -= BLIND.pitch) {
-        trim.push(tint(new THREE.BoxGeometry(BLIND.slat, 6, slatLen).rotateZ(BLIND.tilt).translate(bx, sy, wz), 0x1d1d20));
-    }
-    trim.push(boxAt(56, 34, slatLen, bx, slatBottom - 20, wz, FRAME));
-    [-0.36, 0, 0.36].forEach(function (k) {
-        trim.push(boxAt(5, slatTop - slatBottom + 60, 5, bx + 30, (slatTop + slatBottom) / 2, wz + k * slatLen, 0x2a2a2e));
-    });
     var trimMesh = fuse(trim, dark);
     trimMesh.castShadow = false;
     group.add(trimMesh);
 
-    // sunlight: each gap between two slats lets a strip of light through, which lands
-    // on the back wall or, lower down, on the floor first; both are drawn from where
-    // the gaps' corners fall along SUN, so the stripes agree with the blind
-    var sun = new THREE.Vector3().fromArray(SUN).normalize();
-    var sashes = [[WINDOW.z0 + T, wz - T / 2], [wz + T / 2, WINDOW.z1 - T]];
+    // sunlight: what gets past the blind lands on the back wall or, lower down, on the
+    // floor first (just above the rug, which it crosses)
     var PATCH_W = 150 * CM, PATCH_H = 215 * CM, PATCH_D = 110 * CM; // how far the light reaches: along the wall, up it, across the floor
-    var onWall = function (y, z) {
-        var t = (ROOM_Z0 - z) / sun.z;
-        return [bx + sun.x * t - (ROOM_X1 - PATCH_W), FLOOR_Y + PATCH_H - (y + sun.y * t)];
+    var sun = sunlight(PATCH_W);
+    var patch = function (h) {
+        var mesh = new THREE.Mesh(new THREE.PlaneGeometry(PATCH_W, h), sun);
+        mesh.raycast = function () {};
+        return mesh;
     };
-    var onFloor = function (y, z) {
-        var t = (FLOOR_Y - y) / sun.y;
-        return [bx + sun.x * t - (ROOM_X1 - PATCH_W), z + sun.z * t - ROOM_Z0];
+    add(patch(PATCH_H), ROOM_X1 - PATCH_W / 2, FLOOR_Y + PATCH_H / 2, ROOM_Z0 + 2);
+    add(patch(PATCH_D), ROOM_X1 - PATCH_W / 2, FLOOR_Y + RUG.h + 1, ROOM_Z0 + PATCH_D / 2).rotation.x = -Math.PI / 2;
+    group.userData.sun = sun;
+
+    return group;
+}
+
+// --------------------------------------------------------------------- blind
+
+/**
+ * The venetian blind in the window: a head rail, the slats hanging under it (tilted,
+ * the outer edge up), the bottom rail, the cords they hang by, and at the end of it
+ * that is nearer to the room its two controls: the wand that turns the slats and the
+ * cord, with a wooden tassel, that pulls the blind up. Blind (index.js) keeps how far
+ * down it is and how its slats are turned, and `userData.set(lowered, turned)` puts
+ * it so: pulled up, the bottom rail gathers the slats into a bundle, where they lie
+ * flat. Every slat is a mesh of its own (`userData.slats`, from the top). What a click
+ * works is said by `userData.blind` of the mesh: "turn" (a slat that hangs, the wand)
+ * or "pull" (the cord, the bottom rail, a slat in the bundle); the wand and the cord,
+ * too thin to be hit, each have a box around them that is not drawn (`userData.zones`).
+ * `userData.cover` = { rail, stack }: the bottom of the blind and the top of the bundle,
+ * which is what the sunlight goes by. It casts no shadow, like the room.
+ */
+function buildBlind() {
+    var group = new THREE.Group();
+    group.name = "blind";
+    var S = blindSize(), n = S.count;
+    var FRAME = 0x141416, SLAT = 0x1d1d20, CORD = 0x2a2a2e, PALE = 0xcfccc2, WOOD = 0xb9824a;
+    var dark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+    var add = function (mesh, x, y, z, does) {
+        mesh.position.set(x, y, z);
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        if (does) mesh.userData.blind = does;
+        group.add(mesh);
+        return mesh;
     };
-    var sunlight = function (wPatch, hPatch, land) {
-        return canvasTexture(wPatch, hPatch, 0.22, function (ctx) {
-            if ("filter" in ctx) ctx.filter = "blur(2px)";
-            ctx.fillStyle = "rgba(255, 186, 112, 0.24)";
-            for (var y = slatTop; y > slatBottom; y -= BLIND.pitch) {
-                sashes.forEach(function (sash) {
-                    var y0 = y - BLIND.pitch * 0.26, y1 = y - BLIND.pitch * 0.74;
-                    var corners = [land(y0, sash[0]), land(y0, sash[1]), land(y1, sash[1]), land(y1, sash[0])];
-                    ctx.beginPath();
-                    corners.forEach(function (c, i) {
-                        if (i) ctx.lineTo(c[0], c[1]);
-                        else ctx.moveTo(c[0], c[1]);
-                    });
-                    ctx.closePath();
-                    ctx.fill();
-                });
-            }
-            // weaker the further it lands from the window
-            if ("filter" in ctx) ctx.filter = "none";
-            var fade = ctx.createLinearGradient(0, 0, wPatch, 0);
-            fade.addColorStop(0, "rgba(0, 0, 0, 0.25)");
-            fade.addColorStop(1, "rgba(0, 0, 0, 1)");
-            ctx.globalCompositeOperation = "destination-in";
-            ctx.fillStyle = fade;
-            ctx.fillRect(0, 0, wPatch, hPatch);
+    var HEAD = { w: 90, h: 80 };
+    var headY = WINDOW.y1 - WINDOW.frame - HEAD.h / 2, under = headY - HEAD.h / 2;
+    var HANG = 100;                    // how far in front of the blind's middle its controls hang
+    var WAND_Z = WINDOW.z1 - WINDOW.frame - 110, CORD_Z = WAND_Z - 230;
+    var WAND = { len: 68 * CM, r: 10, grip: 15 };
+    var PULL = { down: 52 * CM, up: 108 * CM, tassel: 90 }; // how far the cord hangs with the blind down, and pulled up
+    // the head rail, and the two arms its controls hang from
+    add(fuse([
+        boxAt(HEAD.w, HEAD.h, S.len + 30, S.x, headY, S.z, FRAME),
+        boxAt(HANG - HEAD.w / 2 + 14, 12, 16, S.x - (HANG + HEAD.w / 2 + 14) / 2, under + 12, WAND_Z, FRAME),
+        boxAt(HANG - HEAD.w / 2 + 14, 12, 16, S.x - (HANG + HEAD.w / 2 + 14) / 2, under + 12, CORD_Z, FRAME)
+    ], dark), 0, 0, 0);
+
+    var slatGeo = tint(new THREE.BoxGeometry(BLIND.slat, 6, S.len), SLAT);
+    var slats = [];
+    for (var i = 0; i < n; i++) slats.push(add(new THREE.Mesh(slatGeo, dark), S.x, S.top - i * BLIND.pitch, S.z, "turn"));
+    var rail = add(new THREE.Mesh(tint(new THREE.BoxGeometry(56, S.rail.h, S.len), FRAME), dark), S.x, S.rail.down, S.z, "pull");
+    // the cords the slats hang by: built one unit long, from the head rail down
+    var ladders = add(fuse([-0.36, 0, 0.36].map(function (k) {
+        return tint(new THREE.BoxGeometry(5, 1, 5).translate(30, -0.5, k * S.len), CORD);
+    }), dark), S.x, S.top + 30, S.z);
+
+    // the wand: a clear rod with a six-sided grip, which turns around itself
+    var wand = add(fuse([
+        tint(new THREE.CylinderGeometry(WAND.r, WAND.r, WAND.len, 6).translate(0, -WAND.len / 2, 0), PALE),
+        tint(new THREE.CylinderGeometry(WAND.grip, WAND.grip, 0.28 * WAND.len, 6).translate(0, -0.86 * WAND.len, 0), PALE),
+        tint(new THREE.SphereGeometry(WAND.grip, 10, 8).translate(0, -WAND.len, 0), PALE)
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25 })), S.x - HANG, under + 6, WAND_Z, "turn");
+    // the cord: built one unit long, with its tassel at the end
+    var line = add(new THREE.Mesh(tint(new THREE.BoxGeometry(7, 1, 7).translate(0, -0.5, 0), PALE), dark), S.x - HANG, under + 6, CORD_Z, "pull");
+    var tassel = add(fuse([
+        tubAt(20, 9, PULL.tassel * 0.7, 0, -PULL.tassel, 0, WOOD, 16),
+        tubAt(9, 6, PULL.tassel * 0.3, 0, -PULL.tassel * 0.3, 0, WOOD, 16)
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 })), S.x - HANG, 0, CORD_Z, "pull");
+    // and around each, room for the pointer: boxes that are there for it alone
+    var zone = function (z, does) {
+        var box = add(new THREE.Mesh(new THREE.BoxGeometry(70, 1, 190).translate(0, -0.5, 0), dark), S.x - HANG, under + 6, z, does);
+        box.visible = false;
+        return box;
+    };
+    var zones = { turn: zone(WAND_Z, "turn"), pull: zone(CORD_Z, "pull") };
+    zones.turn.scale.y = WAND.len + 2 * WAND.grip;
+
+    var FREE = 30;                     // how far over the bundle a slat hangs before that takes it up
+    var up = S.top - S.rail.h / 2 - 3 - (n - 1) * BLIND.stack; // the rail's middle with the blind all the way up
+    group.userData.slats = slats;
+    group.userData.rail = rail;
+    group.userData.wand = wand;
+    group.userData.tassel = tassel;
+    group.userData.zones = zones;
+    group.userData.cover = { rail: 0, stack: 0 };
+    /** Puts the blind as far down (0 = all the way up, 1 = down) and its slats as far shut (0 = open, 1 = shut) as said. */
+    group.userData.set = function (lowered, turned) {
+        var y = up + (S.rail.down - up) * lowered;
+        var tilt = BLIND.tilt + (BLIND.shut - BLIND.tilt) * turned;
+        var stack = y + S.rail.h / 2;
+        rail.position.y = y;
+        slats.forEach(function (slat, i) {
+            var hangs = S.top - i * BLIND.pitch, lies = y + S.rail.h / 2 + 3 + (n - 1 - i) * BLIND.stack;
+            var free = Math.min(Math.max((hangs - lies) / FREE, 0), 1);
+            slat.position.y = Math.max(hangs, lies);
+            slat.rotation.z = tilt * free;
+            slat.userData.blind = free > 0 ? "turn" : "pull";
+            if (free < 1) stack = Math.max(stack, slat.position.y + 3);
+        });
+        ladders.scale.y = S.top + 30 - y;
+        wand.rotation.y = turned * 3 * Math.PI;
+        var hang = PULL.up + (PULL.down - PULL.up) * lowered;
+        line.scale.y = hang;
+        tassel.position.y = under + 6 - hang;
+        zones.pull.scale.y = hang + PULL.tassel + 20;
+        group.userData.cover.rail = y - S.rail.h / 2;
+        group.userData.cover.stack = stack;
+    };
+    group.userData.set(1, 0);
+    return group;
+}
+
+// ---------------------------------------------------------------------- lamp
+
+/**
+ * The lamp that hangs from the middle of the ceiling: a rose, a cord, and a black
+ * shade over the bulb. Built in centimetres from the ceiling down, the group scaled
+ * by CM. What it lights is the room's own lights (see Monitor3D.syncLight); here are
+ * only the signs of it, which `userData.lit(on)` switches: the bulb and the inside
+ * of the shade shine, a glow stands around them, and a pool of light lies on the
+ * floor under it (`userData.bulb`, `.shade`, `.inside`, `.halo`, `.pool`). It casts no
+ * shadow: the light that does comes from where it hangs.
+ */
+function buildLamp() {
+    var group = new THREE.Group();
+    group.name = "lamp";
+    var L = LAMP, BLACK = 0x121214;
+    var V2 = THREE.Vector2;
+    var add = function (mesh) {
+        mesh.castShadow = mesh.receiveShadow = false;
+        group.add(mesh);
+        return mesh;
+    };
+    var neck = -L.cord;                // where the shade begins
+    add(fuse([
+        tubAt(5.5, 5.5, 2.2, 0, -2.2, 0, BLACK, 28),
+        tubAt(0.28, 0.28, L.cord - 2, 0, neck, 0, 0x1c1c1f, 8),
+        tubAt(2.3, 2.3, 7.5, 0, neck - 5.5, 0, BLACK, 20)
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3 })));
+    var outline = function (grow) {
+        return [[2.2, 0], [3.4, -1.3], [8.2, -5], [13.6, -10.4], [L.r, -L.h]].map(function (p) {
+            return new V2(p[0] * grow, neck + p[1]);
         });
     };
-    add(lightDecal(PATCH_W, PATCH_H, sunlight(PATCH_W, PATCH_H, onWall)), ROOM_X1 - PATCH_W / 2, FLOOR_Y + PATCH_H / 2, ROOM_Z0 + 2);
-    // (just above the rug, which it crosses)
-    add(lightDecal(PATCH_W, PATCH_D, sunlight(PATCH_W, PATCH_D, onFloor)), ROOM_X1 - PATCH_W / 2, FLOOR_Y + RUG.h + 1, ROOM_Z0 + PATCH_D / 2)
-        .rotation.x = -Math.PI / 2;
+    var shade = add(new THREE.Mesh(
+        new THREE.LatheGeometry(outline(1), 48),
+        new THREE.MeshStandardMaterial({ color: BLACK, roughness: 0.5, metalness: 0.1, side: THREE.DoubleSide })
+    ));
+    var inside = add(new THREE.Mesh(
+        new THREE.LatheGeometry(outline(0.985), 48),
+        new THREE.MeshStandardMaterial({ color: 0xd9d4c6, roughness: 0.8, side: THREE.DoubleSide, emissive: 0xffc98a })
+    ));
+    var bulb = add(new THREE.Mesh(
+        new THREE.SphereGeometry(3.2, 24, 16),
+        new THREE.MeshStandardMaterial({ color: 0xe9e6dc, roughness: 0.3, emissive: 0xffdfae })
+    ));
+    bulb.position.y = neck - 8.6;
+    var halo = glow(0xffd9a0, 30);
+    halo.position.y = neck - 11;
+    var pool = lightDecal(330, 330, canvasTexture(128, 128, 1, function (ctx) {
+        var g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+        g.addColorStop(0, "rgba(255, 214, 160, 0.16)");
+        g.addColorStop(0.45, "rgba(255, 206, 150, 0.08)");
+        g.addColorStop(1, "rgba(255, 200, 140, 0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 128, 128);
+    }));
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.y = (FLOOR_Y + RUG.h + 2 - CEILING_Y) / CM; // (just above the rug)
+    group.add(halo, pool);
 
+    group.userData.shade = shade;
+    group.userData.inside = inside;
+    group.userData.bulb = bulb;
+    group.userData.halo = halo;
+    group.userData.pool = pool;
+    group.userData.lit = function (on) {
+        bulb.material.emissiveIntensity = on ? 3 : 0;
+        inside.material.emissiveIntensity = on ? 0.9 : 0;
+        halo.visible = pool.visible = on;
+    };
+    group.userData.lit(true);
+    group.scale.setScalar(CM);
+    group.position.set(L.x, CEILING_Y - 1, L.z);
+    return group;
+}
+
+// ---------------------------------------------------------------------- door
+
+/**
+ * The door in the front wall, shut, and beside it the lamp's switch. Built in
+ * centimetres as seen from inside the room (x to the right, y up from the floor, z
+ * into the room), the group scaled by CM and turned to face the room. A black casing
+ * like the window's frame (`userData.casing`), a wooden leaf with two panels (`.leaf`),
+ * hinges on the left (`.hinges`), a lever handle and a keyhole on the right
+ * (`.handle`); right of it, at the height of a hand, the switch:
+ * a plate (`userData.plate`) and its rocker (`userData.rocker`, tipped by
+ * `userData.flip(on)`: in at the top when the lamp is on), both with
+ * `userData.switch`. Unlike the walls it has sides, which would show from behind the
+ * wall: Monitor3D.hide() takes the whole part away while the camera is out there. It
+ * casts no shadow, like the room.
+ */
+function buildDoor() {
+    var group = new THREE.Group();
+    group.name = "door";
+    var D = DOOR, hw = D.w / 2, C = D.casing;
+    var rand = seeded(29);
+    var WOOD = 0xa87242, FRAME = 0x141416, STEEL = 0xb4b6b9;
+    var CASE = 2.4, LEAF = 1.1, RAISE = 0.8, GAP = 0.35, STILE = 11.5;
+    var board = function () {
+        return new THREE.Color(WOOD).multiplyScalar(0.9 + rand() * 0.2);
+    };
+    var add = function (mesh) {
+        mesh.castShadow = mesh.receiveShadow = false;
+        group.add(mesh);
+        return mesh;
+    };
+    var casing = add(fuse([
+        boxAt(C, D.h + C, CASE, -hw - C / 2, (D.h + C) / 2, CASE / 2, FRAME),
+        boxAt(C, D.h + C, CASE, hw + C / 2, (D.h + C) / 2, CASE / 2, FRAME),
+        boxAt(D.w, C, CASE, 0, D.h + C / 2, CASE / 2, FRAME)
+    ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 })));
+    // the leaf: a slab, and on it the stiles and rails that frame its two panels
+    var lw = D.w - 2 * GAP, lh = D.h - GAP - 0.6;
+    var front = LEAF + RAISE;
+    var onLeaf = function (w, h, x, y) {
+        return boxAt(w, h, RAISE, x, y, LEAF + RAISE / 2, board());
+    };
+    var RAILS = [[0.6, 22], [86, 15], [0.6 + lh - STILE, STILE]]; // each rail: its bottom, its height
+    var wood = [
+        boxAt(lw, lh, LEAF, 0, 0.6 + lh / 2, LEAF / 2, new THREE.Color(WOOD).multiplyScalar(0.82)),
+        onLeaf(STILE, lh, -(lw - STILE) / 2, 0.6 + lh / 2),
+        onLeaf(STILE, lh, (lw - STILE) / 2, 0.6 + lh / 2)
+    ];
+    RAILS.forEach(function (r) {
+        wood.push(onLeaf(lw - 2 * STILE, r[1], 0, r[0] + r[1] / 2));
+    });
+    var leaf = add(fuse(wood, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })));
+    // handle and keyhole on the stile away from the hinges, hinges on the casing's edge
+    var hx = (lw - STILE) / 2, HANDLE_Y = 101;
+    var along = function (geo) {       // (built upright, laid along z)
+        return geo.rotateX(Math.PI / 2);
+    };
+    var metal = [
+        tint(along(new THREE.CylinderGeometry(2.7, 2.7, 0.7, 28)).translate(hx, HANDLE_Y, front + 0.35), STEEL),
+        tint(along(new THREE.CylinderGeometry(0.9, 0.9, 3.6, 14)).translate(hx, HANDLE_Y, front + 1.8), STEEL),
+        tint(new THREE.CylinderGeometry(0.85, 0.85, 12.5, 14).rotateZ(Math.PI / 2).translate(hx - 5.4, HANDLE_Y, front + 3.6), STEEL),
+        tint(along(new THREE.CylinderGeometry(1.7, 1.7, 0.5, 24)).translate(hx, HANDLE_Y - 11, front + 0.25), STEEL),
+        boxAt(0.45, 1.5, 0.2, hx, HANDLE_Y - 11.2, front + 0.5, 0x101012),
+        tint(along(new THREE.CylinderGeometry(0.42, 0.42, 0.2, 10)).translate(hx, HANDLE_Y - 10.5, front + 0.5), 0x101012)
+    ];
+    var steel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.7 });
+    var handle = add(fuse(metal, steel));
+    var hinges = add(fuse([24, 104, 184].map(function (y) {
+        return tubAt(0.75, 0.75, 9, -hw - 0.1, y, CASE + 0.2, 0x77797c, 12);
+    }), steel));
+
+    // the switch
+    var W = SWITCH, PLATE = 0.7;
+    var plastic = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
+    var plate = add(new THREE.Mesh(tint(new THREE.BoxGeometry(W.w, W.h, PLATE), 0xdcd9d0), plastic));
+    plate.position.set(W.x, W.y, PLATE / 2);
+    var rocker = add(new THREE.Mesh(tint(new THREE.BoxGeometry(W.w * 0.46, W.h * 0.52, 1).translate(0, 0, 0.3), 0xf1efe8), plastic));
+    rocker.position.set(W.x, W.y, PLATE);
+    plate.userData.switch = rocker.userData.switch = true;
+
+    group.userData.casing = casing;
+    group.userData.leaf = leaf;
+    group.userData.handle = handle;
+    group.userData.hinges = hinges;
+    group.userData.plate = plate;
+    group.userData.rocker = rocker;
+    /** Tips the rocker: in at the top with the lamp on, in at the bottom with it off. */
+    group.userData.flip = function (on) {
+        rocker.rotation.x = on ? -0.16 : 0.16;
+    };
+    group.userData.flip(true);
+    group.scale.setScalar(CM);
+    group.rotation.y = Math.PI;
+    group.position.set(D.x, FLOOR_Y, ROOM_Z1 - 1);
     return group;
 }
 
@@ -3278,8 +3628,9 @@ function penguinFigure() {
 /**
  * The shelves: black steel posts, wooden boards with a strip of warm light under the
  * upper ones, and on them books (a boxed set on the top board, a row of programming
- * books lower down: SHELF_BOOKS), a trailing plant, a penguin, a cage lamp, a small
- * plant and two storage boxes. Built from the floor up, x centred, z = 0 at the back.
+ * books lower down: SHELF_BOOKS), a trailing plant, a penguin, a cage lamp (which
+ * gives a little light: `userData.lamp`), a small plant and two storage boxes. Built
+ * from the floor up, x centred, z = 0 at the back.
  */
 function buildShelf() {
     var group = new THREE.Group();
@@ -3457,7 +3808,12 @@ function buildShelf() {
     lit.push(tint(new THREE.SphereGeometry(2.5 * CM, 20, 14).scale(1, 1.3, 1).translate(LAMP_X, board(2) + 7.2 * CM, LAMP_Z), 0xffc066));
     var bulbGlow = glow(0xff9d3c, 22 * CM);
     bulbGlow.position.set(LAMP_X, board(2) + 7.2 * CM, LAMP_Z);
-    group.add(bulbGlow);
+    // (and it does light what stands near it: little in a bright room, but it is on
+    // whatever the ceiling lamp and the window do)
+    var lamp = new THREE.PointLight(0xffa04a, SHELF_LAMP.light * SHELF_LAMP.near * CM, SHELF_LAMP.reach * CM, 1);
+    lamp.position.copy(bulbGlow.position);
+    group.add(bulbGlow, lamp);
+    group.userData.lamp = lamp;
 
     // a small plant in a concrete pot
     var POT_X = 0.3 * W, POT_Z = D * 0.5;
@@ -3673,7 +4029,10 @@ function speakerCloth(w, h) {
  * On the platter a record with TT_LABEL in the middle; under the player, the last
  * record of the row leans on the others and shows its cover, TT_COVER. Both the knob and the arm
  * work (meshes with userData.control = "knob" / "arm"; Turntable in index.js keeps
- * the state, and `userData.pose` puts the arm where it says).
+ * the state, and `userData.pose` puts the arm where it says), and the dust cover
+ * shuts (`userData.lid`, a mesh with userData.lid; Lid in index.js keeps how far up
+ * it is, and `userData.lift` puts it there). `userData.shine` is the light painted on
+ * the record, which goes with the room's.
  *
  * Built in centimetres (the group is scaled) as seen from in front of it: origin on
  * the floor under the middle of its back, x to the right, y up, z away from the
@@ -3845,9 +4204,9 @@ function buildTurntable(leds) {
     ));
     spindle.position.y = PLATTER_H + VINYL + 0.5;
     platter.add(disc, record, label, spindle);
-    var shine = recordShine();
+    var shine = recordShine(), light = null;
     if (shine) {
-        var light = lightDecal(TT_RECORD_R * 2, TT_RECORD_R * 2, shine);
+        light = lightDecal(TT_RECORD_R * 2, TT_RECORD_R * 2, shine);
         light.rotation.x = -Math.PI / 2;
         light.position.set(TT_SPINDLE.x, y0 + PLATTER_H + VINYL + 0.03, TT_SPINDLE.z);
         deck.add(light);
@@ -3950,8 +4309,10 @@ function buildTurntable(leds) {
         tubAt(1.5, 1.5, 0.45, 17.3, y0, 12.5, 0x8d8f92, 28)
     );
 
-    // dust cover: clear acrylic, standing open on its hinges. Built shut, from the hinges
-    var COVER = { w: P.w - 0.6, d: P.d - 1.2, h: 5.2, wall: 0.3 };
+    // dust cover: clear acrylic, on its hinges at the back of the case: it stands open,
+    // or lies shut over the record and the arm (see Lid in index.js). Built shut, from
+    // the hinges
+    var COVER = { w: P.w - 0.6, d: P.d - 0.45, h: 5.2, wall: 0.3 };
     var CLEAR = 0xe9f1f5;
     var lid = fuse([
         boxAt(COVER.w, COVER.wall, COVER.d, 0, COVER.h - COVER.wall / 2, COVER.d / 2, CLEAR),
@@ -3961,8 +4322,9 @@ function buildTurntable(leds) {
         boxAt(COVER.wall, COVER.h, COVER.d, (COVER.w - COVER.wall) / 2, COVER.h / 2, COVER.d / 2, CLEAR)
     ], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.06, transparent: true, opacity: 0.2, depthWrite: false }));
     lid.castShadow = lid.receiveShadow = false;
-    lid.position.set(0, top + 0.5, -P.d / 2 + 0.9);
+    lid.position.set(0, top + 0.5, -P.d / 2 + 0.15);
     lid.rotation.x = -TT_LID_OPEN;
+    lid.userData.lid = true;
 
     deck.add(
         box, cloth, knob, led, halo, platter, swing, lid,
@@ -3983,6 +4345,14 @@ function buildTurntable(leds) {
     group.userData.needle = needle;
     group.userData.knob = knob;
     group.userData.lid = lid;
+    group.userData.shine = light || null;
+    /** Puts the dust cover at a share of its way up (0 = shut, 1 = open); tells whether that moved it. */
+    group.userData.lift = function (share) {
+        var turn = -TT_LID_OPEN * share;
+        var moved = lid.rotation.x !== turn;
+        lid.rotation.x = turn;
+        return moved;
+    };
     /** Puts the arm at a share of its travel (see Turntable), lifted or lying; tells whether that moved it. */
     group.userData.pose = function (share, held) {
         var yaw = -angleOf(share);
@@ -4021,8 +4391,8 @@ var Monitor3D = {
      * "front" (the monitor alone, centred and straight: how the page starts), "free" (the
      * three-quarter view of the whole desk), "room" (the room, from its far end), one of
      * the other items up close ("keyboard", "mouse", "tower", "frame", "mug", and of the
-     * scenery "shelf", "poster", "medal", "guitar", "plant", "turntable"), or "custom"
-     * once the user moved the camera.
+     * scenery "shelf", "poster", "medal", "guitar", "plant", "turntable", "blind", "door"),
+     * or "custom" once the user moved the camera.
      */
     view: "front",
     MOVE_MS: 800,
@@ -4031,6 +4401,10 @@ var Monitor3D = {
     /** How far a drawer of the desk comes out, and how many px a press on one may go before it is a pull. */
     DRAWER_TRAVEL: DRAWER_TRAVEL,
     DRAWER_SLACK: DRAWER_SLACK,
+    /** How many px the pointer may go between a press and its release for that to be a click (on the dust cover, on the blind). */
+    TAP_SLACK: TAP_SLACK,
+    /** The room's lights as the page starts, and what of them the window gives (see light()). */
+    LIGHT: LIGHT,
     roamCentre: new THREE.Vector3().fromArray(ROAM_CENTRE),
     THREE: THREE,
     camera: null,
@@ -4043,7 +4417,8 @@ var Monitor3D = {
      * The models, by name: monitor, tower, desk, frame (the picture frame), keyboard,
      * mouse (with its pad), mug (and its steam), and the scenery around them: room
      * (floor, walls, window), shelf, poster, medal, guitar, plant, turntable (the record
-     * player, its table and the records under it).
+     * player, its table and the records under it), blind (the one in the window), lamp
+     * (the one that hangs from the ceiling) and door (with the lamp's switch beside it).
      */
     parts: {},
     /**
@@ -4195,6 +4570,37 @@ var Monitor3D = {
                 phi: 0.98,
                 radius: Monitor3D.fitDistance(72 * CM, 66 * CM),
                 min: Monitor3D.reach(player, target) + CLEAR
+            };
+        }
+        if (view === "blind") {
+            // the window, from inside the room and from the side its wand and its cord
+            // hang at (framed to the window: the blind itself may be pulled up)
+            var wl = WINDOW.z1 - WINDOW.z0, wh = WINDOW.y1 - WINDOW.y0;
+            target = new THREE.Vector3(ROOM_X1 - BLIND.off, (WINDOW.y0 + WINDOW.y1) / 2, (WINDOW.z0 + WINDOW.z1) / 2);
+            return {
+                target: target,
+                theta: -Math.PI / 2 + 0.3,
+                phi: 1.5,
+                radius: Monitor3D.fitDistance(wl * 1.2, wh * 1.2) + wl * 0.15,
+                min: Monitor3D.reach(parts.blind, target) + CLEAR
+            };
+        }
+        if (view === "door") {
+            // the door and the switch beside it, straight on from across the room: from
+            // as far as shows them whole, but no further than the back wall, where the
+            // camera stands between the medal and the guitar (the room is just deep
+            // enough for all of the door's height)
+            Monitor3D.scene.updateMatrixWorld();
+            var doorBox = new THREE.Box3().setFromObject(parts.door);
+            var doorSize = doorBox.getSize(new THREE.Vector3());
+            target = doorBox.getCenter(new THREE.Vector3());
+            target.z = doorBox.max.z;
+            return {
+                target: target,
+                theta: Math.PI,
+                phi: Math.PI / 2,
+                radius: Math.min(Monitor3D.fitDistance(doorSize.x * 1.1, doorSize.y * 1.04), target.z - ROOM_Z0 - 22 * CM),
+                min: Monitor3D.reach(parts.door, target) + CLEAR
             };
         }
         if (SCENERY_VIEW[view]) {
@@ -4378,9 +4784,18 @@ var Monitor3D = {
      */
     cast: function (clientX, clientY) {
         Monitor3D.rayAt(clientX, clientY);
+        Monitor3D.hide();
         var solids = [Monitor3D.screenMesh];
-        for (var name in Monitor3D.parts) solids.push(Monitor3D.parts[name]);
+        for (var name in Monitor3D.parts) if (Monitor3D.parts[name].visible) solids.push(Monitor3D.parts[name]);
         return Monitor3D.raycaster.intersectObjects(solids, true)[0];
+    },
+
+    /**
+     * The door is not there for a camera behind the wall it is in: unlike the wall it
+     * has sides, which would stand in the air before the room seen from out there.
+     */
+    hide: function () {
+        Monitor3D.parts.door.visible = Monitor3D.camera.position.z < ROOM_Z1;
     },
 
     /**
@@ -4440,6 +4855,113 @@ var Monitor3D = {
     driveAt: function (clientX, clientY) {
         var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
         return !!hit && hit.object.userData.drive === true;
+    },
+
+    /** Whether what is drawn at a point of the page is the switch of the ceiling lamp (not where something stands in front of it). */
+    switchAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return !!hit && hit.object.userData.switch === true;
+    },
+
+    /**
+     * What a click on what cast() has just met works, of the things that take a click
+     * and leave a drag to the camera: "lid" (the record player's dust cover), or of
+     * the blind "pull" (its cord, its bottom rail, the slats gathered on that) or
+     * "turn" (its wand, a slat that hangs). Null for anything else.
+     */
+    tapOf: function (hit) {
+        return hit.object.userData.lid ? "lid" : hit.object.userData.blind || null;
+    },
+
+    /** The same, of what is drawn at a point of the page (null also where something stands in front). */
+    tapAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return hit ? Monitor3D.tapOf(hit) : null;
+    },
+
+    /** A click on one of those: the dust cover swings, the blind goes up or down, its slats turn. */
+    tap: function (what) {
+        if (what === "lid") window.Lid.toggle();
+        else if (what === "pull") window.Blind.pull();
+        else if (what === "turn") window.Blind.turn();
+    },
+
+    /** The view in which each of them is at hand: from as near as that, a double click on one is two clicks and no more. */
+    TAP_VIEW: { lid: "turntable", pull: "blind", turn: "blind" },
+
+    /** The dust cover of the model follows Lid (index.js): as far up as that says. It casts no shadow. */
+    syncLid: function () {
+        Monitor3D.parts.turntable.userData.lift(window.Lid.place());
+        Monitor3D.requestRender();
+    },
+
+    /** The dust cover swings on for as long as the last frame took (Lid keeps where it is). */
+    hinge: function (now) {
+        var ms = Monitor3D.hingedAt ? Math.min(now - Monitor3D.hingedAt, 100) : 0;
+        Monitor3D.hingedAt = now;
+        window.Lid.pass(ms);
+    },
+
+    /**
+     * The blind of the model follows Blind (index.js): how far down it is and how its
+     * slats are turned; and so do the sunlight on the wall and on the floor, and how
+     * light the room is. It casts no shadow.
+     */
+    syncBlind: function () {
+        var B = window.Blind, blind = Monitor3D.parts.blind.userData;
+        blind.set(B.lowered(), B.turned());
+        var sun = Monitor3D.parts.room.userData.sun.uniforms;
+        sun.uRail.value = blind.cover.rail;
+        sun.uStack.value = blind.cover.stack;
+        sun.uGap.value = BLIND.gap * (1 - B.turned());
+        Monitor3D.syncLight();
+    },
+
+    /** The blind gets on for as long as the last frame took (Blind keeps where it is). */
+    haul: function (now) {
+        var ms = Monitor3D.hauledAt ? Math.min(now - Monitor3D.hauledAt, 100) : 0;
+        Monitor3D.hauledAt = now;
+        window.Blind.pass(ms);
+    },
+
+    /** The ceiling lamp and its switch follow Lamp (index.js); and so does how light the room is. */
+    syncLamp: function () {
+        Monitor3D.parts.lamp.userData.lit(window.Lamp.isOn);
+        Monitor3D.parts.door.userData.flip(window.Lamp.isOn);
+        Monitor3D.syncLight();
+    },
+
+    /**
+     * How light the room is: 1 as the page starts, with the ceiling lamp on and the
+     * blind down, its slats open. What the window gives goes by how much daylight the
+     * blind lets in (Blind.light()), up to LIGHT.day with the blind out of the way;
+     * the lamp gives the rest of that 1. So 0 = the lamp off and the blind shut.
+     */
+    light: function () {
+        var B = window.Blind;
+        return (window.Lamp.isOn ? 1 - LIGHT.day * B.GAPS : 0) + LIGHT.day * B.light();
+    },
+
+    /**
+     * The room is as light as light() says: its two lights, the reflections in
+     * whatever shines (in their place a faint light comes up as it gets dark, by
+     * which shapes can still be made out), and what is drawn
+     * without them but would not be seen without light either: the glare on the
+     * screen's glass, the steam over the mug and the shine on the record. The poster's
+     * lamp, the lamp and the strips on the shelves and every LED stay as they are.
+     * The shadows stay too: the light comes from where it came.
+     */
+    syncLight: function () {
+        var level = Monitor3D.light(), shine = Math.min(level, 1), parts = Monitor3D.parts;
+        Monitor3D.level = level;
+        Monitor3D.lights.key.intensity = LIGHT.key * level;
+        Monitor3D.lights.fill.intensity = LIGHT.fill * level;
+        Monitor3D.scene.environmentIntensity = LIGHT.around * level;
+        Monitor3D.lights.dusk.intensity = LIGHT.dark * (1 - shine);
+        Monitor3D.screenMesh.material.uniforms.uRoom.value = shine;
+        parts.mug.userData.steam.material.uniforms.uColor.value.setHex(STEAM_COLOR).multiplyScalar(0.08 + 0.92 * shine);
+        if (parts.turntable.userData.shine) parts.turntable.userData.shine.material.opacity = shine;
+        Monitor3D.requestRender();
     },
 
     /** The drive of the model follows Drive (index.js): how far out its tray is, and its light. */
@@ -4722,7 +5244,9 @@ var Monitor3D = {
         key.shadow.blurSamples = 16;
         var fill = new THREE.DirectionalLight(0xc8d8ff, 0.5);
         fill.position.set(-900, 300, 700);
-        scene.add(key, key.target, fill);
+        var dusk = new THREE.HemisphereLight(0x8a96bd, 0x1d1a19, 0); // what is left in the dark
+        scene.add(key, key.target, fill, dusk);
+        Monitor3D.lights = { key: key, fill: fill, dusk: dusk }; // (how bright they are: see syncLight)
 
         var parts = Monitor3D.parts;
         parts.monitor = buildMonitor(Monitor3D.leds, Monitor3D.buttons);
@@ -4747,6 +5271,12 @@ var Monitor3D = {
         parts.guitar = buildGuitar();
         parts.plant = buildPlant();
         parts.turntable = buildTurntable(Monitor3D.leds);
+        parts.blind = buildBlind();
+        parts.lamp = buildLamp();
+        parts.door = buildDoor();
+        window.Lid.onChange = Monitor3D.syncLid;
+        window.Blind.onChange = Monitor3D.syncBlind;
+        window.Lamp.onChange = Monitor3D.syncLamp;
         window.Turntable.onChange = Monitor3D.syncTurntable;
         window.Guitar.onChange = Monitor3D.syncStrings;
         window.Medal.onChange = Monitor3D.syncMedal;
@@ -4892,6 +5422,10 @@ var Monitor3D = {
         // (`taken`), how far out it is less how near the pointer's spot is
         var pull = null;
         var drawerPress = null; // where the last press of a button was, if that was on a drawer
+        // The record player's dust cover and the window's blind take a click, and leave
+        // a drag that starts on them to the camera: the press is only kept, and its
+        // release, if the pointer has not gone anywhere, is the click
+        var tap = null; // pointer id, where the button went down, and what a click there works (see tapOf)
         var across = function (ray) {
             var at = Monitor3D.parts.guitar.userData.cross(ray);
             // (a ray that only grazes their plane meets it far away: that is beside them all)
@@ -4955,6 +5489,11 @@ var Monitor3D = {
                 stage.classList.remove("is-holding-medal");
                 window.Medal.release();
             }
+            if (tap && e.pointerId === tap.id) {
+                var tapped = tap;
+                tap = null;
+                if (e.type === "pointerup" && Math.abs(e.clientX - tapped.x) + Math.abs(e.clientY - tapped.y) < TAP_SLACK) Monitor3D.tap(tapped.what);
+            }
             if (pull && e.pointerId === pull.id) {
                 var pulled = pull;
                 pull = null;
@@ -4975,7 +5514,7 @@ var Monitor3D = {
             if (hint) hint.classList.add("is-hidden");
         };
         stage.addEventListener("pointerdown", function (e) {
-            drawerPress = null;
+            drawerPress = tap = null;
             var hit = e.button === 0 && Monitor3D.enabled ? Monitor3D.cast(e.clientX, e.clientY) : null;
             if (!hit) return;
             var code = hit.object.userData.code;
@@ -4995,6 +5534,10 @@ var Monitor3D = {
                 e.stopPropagation();
                 e.preventDefault();
                 window.Drive.toggle();
+            } else if (hit.object.userData.switch) {
+                e.stopPropagation();
+                e.preventDefault();
+                window.Lamp.toggle();
             } else if (hit.object.userData.control === "arm" && !grip && !swing) {
                 swing = { id: e.pointerId, y: hit.point.y, lead: player().angle(window.Turntable.arm) - player().bearing(hit.point) };
                 take(e, "is-holding-arm");
@@ -5013,6 +5556,8 @@ var Monitor3D = {
                 pull = { id: e.pointerId, drawer: Monitor3D.drawerOf(hit), level: hit.point.y, x: e.clientX, y: e.clientY, moved: false, taken: false, lead: 0 };
                 drawerPress = { x: e.clientX, y: e.clientY };
                 take(e, "is-holding-drawer");
+            } else if (Monitor3D.tapOf(hit) && !grip && !swing && !strum && !hung && !pull) {
+                tap = { id: e.pointerId, x: e.clientX, y: e.clientY, what: Monitor3D.tapOf(hit) }; // (the camera controls get the press too)
             }
         }, true);
         var last = null; // where the pointer was at its last move over the scene
@@ -5031,6 +5576,9 @@ var Monitor3D = {
             stage.classList.toggle("is-over-drive", !!hit && hit.object.userData.drive === true);
             stage.classList.toggle("is-over-medal", !!hit && hit.object.userData.hangs === true);
             stage.classList.toggle("is-over-drawer", !!hit && Monitor3D.drawerOf(hit) !== null);
+            stage.classList.toggle("is-over-switch", !!hit && hit.object.userData.switch === true);
+            stage.classList.toggle("is-over-lid", !!hit && Monitor3D.tapOf(hit) === "lid");
+            stage.classList.toggle("is-over-blind", !!hit && !!hit.object.userData.blind);
             stage.classList.toggle("is-over-string", !!hit && Monitor3D.stringOf(hit) !== null);
         });
         window.addEventListener("pointermove", slide, true);
@@ -5040,20 +5588,25 @@ var Monitor3D = {
         });
 
         // A double click on one of the models zooms in on it. Not on the terminal (it
-        // selects a word there), on a button, on a key, on the record player's knob or
-        // on the tower's CD-ROM drive or on a drawer of the desk: those were two clicks
-        // (and the drawer may have slid away from under the pointer by now, so it is the
-        // press there that tells). Nor on a string of the guitar seen from as near as its
-        // own view: there it is played, and the camera must stay where it is
+        // selects a word there), on a button, on a key, on the record player's knob, on
+        // the tower's CD-ROM drive, on the lamp's switch or on a drawer of the desk: those
+        // were two clicks (and the drawer may have slid away from under the pointer by
+        // now, so it is the press there that tells). Nor on a string of the guitar seen
+        // from as near as its own view: there it is played, and the camera must stay where
+        // it is; and the same goes for the record player's dust cover and for the blind,
+        // which from further away were clicked twice (so they are as they were) and are
+        // zoomed in on
         stage.addEventListener("dblclick", function (e) {
             if (e.target.closest(".crt-screen, button")) return;
             if (drawerPress && Math.abs(e.clientX - drawerPress.x) + Math.abs(e.clientY - drawerPress.y) < DRAWER_SLACK) return;
             var hit = Monitor3D.hitAt(e.clientX, e.clientY);
             var knob = Monitor3D.turntableAt(e.clientX, e.clientY);
             if (knob && knob.control === "knob") return;
-            if (Monitor3D.driveAt(e.clientX, e.clientY)) return;
-            if (Monitor3D.stringAt(e.clientX, e.clientY) !== null) {
-                var near = Monitor3D.poseOf("guitar");
+            if (Monitor3D.driveAt(e.clientX, e.clientY) || Monitor3D.switchAt(e.clientX, e.clientY)) return;
+            var tapView = Monitor3D.TAP_VIEW[Monitor3D.tapAt(e.clientX, e.clientY)];
+            var playView = Monitor3D.stringAt(e.clientX, e.clientY) !== null ? "guitar" : tapView;
+            if (playView) {
+                var near = Monitor3D.poseOf(playView);
                 if (Monitor3D.camera.position.distanceTo(near.target) < near.radius * 1.1) return;
             }
             var view = hit && !hit.code && PART_VIEW[hit.part];
@@ -5152,6 +5705,9 @@ var Monitor3D = {
         Monitor3D.syncStrings();
         Monitor3D.syncDrive();
         Monitor3D.syncDrawers();
+        Monitor3D.syncLid();
+        Monitor3D.syncBlind();
+        Monitor3D.syncLamp();
         Monitor3D.resize();
         if (Monitor3D.view === "custom") Monitor3D.render();
         else Monitor3D.setView(Monitor3D.view, false);
@@ -5272,6 +5828,7 @@ var Monitor3D = {
         Monitor3D.needsRender = false;
         Monitor3D.controls.update();
         Monitor3D.syncScreenMode();
+        Monitor3D.hide();
         Monitor3D.webgl.render(Monitor3D.scene, Monitor3D.camera);
         Monitor3D.css.render(Monitor3D.scene, Monitor3D.camera);
     },
@@ -5279,6 +5836,7 @@ var Monitor3D = {
     loop: function () {
         cancelAnimationFrame(Monitor3D.raf);
         Monitor3D.spunAt = Monitor3D.rangAt = Monitor3D.dangledAt = Monitor3D.rustledAt = Monitor3D.glidAt = Monitor3D.rolledAt = 0;
+        Monitor3D.hingedAt = Monitor3D.hauledAt = 0;
         Monitor3D.waftedAt = -Infinity;
         var frame = function (now) {
             if (!Monitor3D.enabled) return;
@@ -5290,7 +5848,9 @@ var Monitor3D = {
             Monitor3D.dangle(now); // the medal on the wall,
             Monitor3D.rustle(now); // or a leaf that was touched,
             Monitor3D.glide(now); // or the tray of the tower's drive goes out or in,
-            Monitor3D.roll(now); // or a drawer of the desk slides)
+            Monitor3D.roll(now); // or a drawer of the desk slides,
+            Monitor3D.hinge(now); // the record player's dust cover swings,
+            Monitor3D.haul(now); // or the blind goes up or down, or turns its slats)
             Monitor3D.waft(now); // (and so does the steam over the mug, while it is in sight)
             if (Monitor3D.needsRender) Monitor3D.render();
         };
