@@ -1527,12 +1527,6 @@ test("scenery: shelves, a poster, a guitar and a plant along the back wall", asy
     ok(middle > desk.min.x && middle < desk.max.x, "over the desk");
     ok(poster.min.y > tower.max.y, "above the tower: " + poster.min.y + " vs " + tower.max.y);
     const print = M.parts.poster.userData.print, lamp = M.parts.poster.userData.lamp;
-    const picture = print.material.map.image;
-    const pixel = (x, y) => [...picture.getContext("2d").getImageData(Math.round(picture.width * x), Math.round(picture.height * y), 1, 1).data];
-    const belly = pixel(0.5, 0.65), foot = pixel(0.3, 0.88), ground = pixel(0.06, 0.06);
-    ok(belly[0] > 200 && belly[1] > 200 && belly[2] > 180, "the print is a penguin: white belly " + belly);
-    ok(foot[0] > 200 && foot[1] > 140 && foot[2] < 80, "yellow feet " + foot);
-    ok(ground[0] < 60 && ground[1] < 60 && ground[2] < 60, "on a dark ground " + ground);
     ok(lamp.isSpotLight && lamp.visible, "a lamp");
     const lampAt = lamp.getWorldPosition(new V()), aimedAt = lamp.target.getWorldPosition(new V());
     ok(lampAt.y > boxOf(print).max.y && aimedAt.y < lampAt.y - 500, "above the print, pointing down at it");
@@ -1562,6 +1556,108 @@ test("scenery: shelves, a poster, a guitar and a plant along the back wall", asy
             const at = M.toScreen(new V(c[0] * 380, c[1] * 280, 0));
             eq(M.hitAt(at.x, at.y), { part: "monitor", code: null }, view + ": the terminal");
         }
+    }
+});
+
+test("scenery: the picture over the desk is a map of the world, golden but for the countries visited", async () => {
+    const M = w.Monitor3D;
+    const poster = M.parts.poster;
+    await waitFor(() => poster.userData.loaded, 5000, "the map to load");
+    // (the list grows with every country visited: these are the ones it began with)
+    const VISITED = poster.userData.world.visited.slice();
+    for (const code of ["br", "nz", "py", "pt", "de", "ma", "es", "ch", "ie", "fr", "gb-eng", "gb-wls", "be", "nl", "uy", "ar", "cl"]) ok(VISITED.includes(code), code + " is visited");
+    const print = poster.userData.print, canvas = print.material.map.image;
+    const size = print.geometry.parameters;
+    near(size.width / size.height, 650 / 450, 0.02, "as wide for its height as the map");
+    near(canvas.width / canvas.height, 650 / 450, 0.01, "and so is its picture");
+
+    // the countries of the file, each with a name and a place of its own
+    const holder = w.document.createElement("div");
+    holder.innerHTML = await (await w.fetch("world.svg")).text();
+    w.document.body.appendChild(holder);
+    try {
+        const countries = [...holder.querySelectorAll("#countries path")];
+        const codes = countries.map((c) => c.id);
+        eq(new Set(codes).size, codes.length, "no code twice");
+        ok(codes.length > 160, "the countries of the world: " + codes.length);
+        for (const c of countries) ok(c.querySelector("title").textContent, c.id + " has a name");
+        for (const code of VISITED) ok(codes.includes(code), code + " is on the map");
+
+        // England has its name written on it, and Wales, too small for one, a number beside it, and its line in the key
+        const ink = (id, x, y, width, height) => {
+            const shape = new w.Path2D(holder.querySelector(id).getAttribute("d")), pen = canvas.getContext("2d");
+            let inked = 0;
+            pen.save();
+            pen.setTransform(1, 0, 0, 1, 0, 0);
+            for (let i = 0; i < 60; i++) for (let j = 0; j < 30; j++) {
+                if (pen.isPointInPath(shape, x + width * i / 60, y + height * j / 30)) inked++;
+            }
+            pen.restore();
+            return inked / 1800;
+        };
+        ok(ink("#names", 306, 202, 6.6, 1.5) > 0.15, "England's name");
+        ok(ink("#notes", 298.2, 204.3, 2.4, 2) > 0.15, "Wales's number");
+        ok(ink("#notes", 111, 426.3, 14, 2.5) > 0.1, "Wales in the key to the numbers");
+        const fillOf = (code) => countries.find((c) => c.id === code).getAttribute("fill");
+        eq(new Set(["ie", "gb-eng", "gb-wls"].map(fillOf)).size, 3, "Ireland, Wales and England are told apart by their colours");
+
+        // the colours of the print at points all over a country: which share of it is golden, which in its own colour
+        const ctx = canvas.getContext("2d"), scale = canvas.width / 650;
+        const shares = (country, image) => {
+            const box = country.getBBox(), shape = new w.Path2D(country.getAttribute("d"));
+            const own = country.getAttribute("fill").match(/[0-9a-f]{2}/g).map((h) => parseInt(h, 16));
+            let all = 0, gold = 0, colour = 0;
+            const N = 40;
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            for (let i = 0; i < N * N; i++) {
+                const x = box.x + box.width * ((i % N) + 0.5) / N, y = box.y + box.height * (Math.floor(i / N) + 0.5) / N;
+                if (!ctx.isPointInPath(shape, x, y)) continue;
+                const at = 4 * (Math.floor(y * scale) * image.width + Math.floor(x * scale));
+                const [r, g, b] = image.data.slice(at, at + 3);
+                all++;
+                if (r > 180 && g > 125 && b < 115 && r - g > 15 && r - g < 75) gold++;
+                if (Math.abs(r - own[0]) + Math.abs(g - own[1]) + Math.abs(b - own[2]) < 12) colour++;
+            }
+            ctx.restore();
+            return { gold: gold / all, colour: colour / all };
+        };
+        const look = () => ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const check = (visited) => {
+            const image = look();
+            for (const country of countries) {
+                const of = shares(country, image), text = country.id + " " + JSON.stringify(of);
+                if (visited.includes(country.id)) {
+                    ok(of.colour > 0.4 && of.gold < 0.05, "visited, in its colour: " + text);
+                } else {
+                    // (of the smallest ones, borders and numbers leave little)
+                    const box = country.getBBox();
+                    ok(of.colour < 0.05, "not visited, not in its colour: " + text);
+                    if (box.width * box.height > 60) ok(of.gold > 0.4, "not visited, golden: " + text);
+                }
+            }
+            return image;
+        };
+        eq(VISITED.length + poster.userData.world.locked.length, codes.length, "all others locked");
+        const image = check(VISITED);
+
+        // no title: where it stood there is only sea
+        for (let x = 238; x < 414; x += 0.7) {
+            for (let y = 405; y < 432; y += 0.7) {
+                const at = 4 * (Math.floor(y * scale) * image.width + Math.floor(x * scale));
+                const [r, g, b] = image.data.slice(at, at + 3);
+                ok(r > 180 && g > 220 && b > 220, "only sea at " + [x, y] + ": " + [r, g, b]);
+            }
+        }
+
+        // one more country visited: it, and only it, gets its colour
+        const next = ["jp", "in", "au", "ca"].find((code) => !VISITED.includes(code));
+        poster.userData.paint(VISITED.concat(next));
+        ok(poster.userData.world.visited.includes(next) && !poster.userData.world.locked.includes(next), next + " unlocked");
+        check(VISITED.concat(next));
+    } finally {
+        holder.remove();
+        poster.userData.paint(VISITED);
     }
 });
 

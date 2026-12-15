@@ -282,8 +282,36 @@ var ROOSTER = { x: -0.034, z: 23, h: 24, turn: 0.16, text: "Portugal" };
 var SHELF_LAMP = { light: 1.3, near: 22, reach: 240 }; // the cage lamp on them: how bright it makes what is `near` cm from it (further away, less), and how far its light gets at all (cm)
 var POSTER_X = 300;
 var POSTER_Y = GROUND_Y + 2460;         // its centre: the tower must not cover it seen from the front
-var POSTER_W = 60 * CM;                 // the print; the moulding goes around it
-var POSTER_H = 64 * CM;
+var POSTER_W = 90 * CM;                 // the print, a map of the world; the moulding goes around it
+var POSTER_H = POSTER_W * 450 / 650;    // (as wide for its height as WORLD.map)
+// The map of the world in the frame over the desk. Every country of it is golden, as if
+// still locked, but for the ones visited, which have their colours: **to unlock one, add
+// its code to `visited`**. The codes are the ids of the paths in WORLD.map, an SVG of
+// WORLD.w × WORLD.h whose every path has the country's name in its <title>: ISO 3166
+// ones, with the United Kingdom in its four parts (gb-eng, gb-wls, gb-sct, gb-nir)
+var WORLD = {
+    map: "world.svg", w: 650, h: 450,
+    bright: 0.5,                        // of the colours as drawn: the lamp over the frame would bleach them
+    visited: [
+        "br",     // Brazil
+        "nz",     // New Zealand
+        "py",     // Paraguay
+        "pt",     // Portugal
+        "de",     // Germany
+        "ma",     // Morocco
+        "es",     // Spain
+        "ch",     // Switzerland
+        "ie",     // Ireland
+        "fr",     // France
+        "gb-eng", // England
+        "gb-wls", // Wales
+        "be",     // Belgium
+        "nl",     // Netherlands
+        "uy",     // Uruguay
+        "ar",     // Argentina
+        "cl"      // Chile
+    ]
+};
 var GUITAR_X = 3550;
 var GUITAR_Y = FLOOR_Y + 90 * CM;       // bottom of its body
 var GUITAR_SWING = 0.3;                 // how far the middle of a string that was just plucked swings, to each side (cm)
@@ -3169,78 +3197,82 @@ function buildPennants() {
 
 // -------------------------------------------------------------------- poster
 
-/** The poster's print: a penguin sitting on a dark ground. Drawn in a 600 × 640 box, whatever the print's size. */
-function penguinPrint(w, h) {
-    return canvasTexture(w, h, 0.6, function (ctx) {
-        ctx.scale(w / 600, h / 640);
-        var ground = ctx.createRadialGradient(300, 330, 40, 300, 330, 430);
-        ground.addColorStop(0, "#2b2d33");
-        ground.addColorStop(1, "#17181c");
-        ctx.fillStyle = ground;
-        ctx.fillRect(0, 0, 600, 640);
+/** The sea of the map of the world, all over a WORLD.w × WORLD.h box. */
+function worldSea(ctx) {
+    var sea = ctx.createRadialGradient(WORLD.w * 0.5, WORLD.h * 0.42, 40, WORLD.w * 0.5, WORLD.h * 0.42, WORLD.w * 0.62);
+    sea.addColorStop(0, "#e6f6fd");
+    sea.addColorStop(1, "#bfe2e4");
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, 0, WORLD.w, WORLD.h);
+}
 
-        var fill = function (color, d) {
-            ctx.fillStyle = color;
-            ctx.fill(new Path2D(d));
-        };
-        /** Draws something on the left and its mirror image on the right. */
-        var both = function (draw) {
-            draw();
-            ctx.save();
-            ctx.translate(600, 0);
-            ctx.scale(-1, 1);
-            draw();
-            ctx.restore();
-        };
-        var oval = function (color, x, y, rx, ry) {
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-            ctx.fill();
-        };
-        var BLACK = "#0b0b0d", CREAM = "#f3eee2", YELLOW = "#f6b800", OCHRE = "#d99400";
-
-        // body and head, with a faint rim so that it stands out of the ground
-        var body = "M300,96 C352,96 388,138 388,196 C388,246 420,286 452,352 C486,424 478,508 430,540 " +
-            "C390,566 210,566 170,540 C122,508 114,424 148,352 C180,286 212,246 212,196 C212,138 248,96 300,96 Z";
-        var flipper = "M160,338 C120,372 94,440 110,502 C118,524 136,518 144,496 C156,452 176,400 198,366 Z";
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.13)";
-        ctx.lineWidth = 5;
-        ctx.stroke(new Path2D(body));
-        both(function () {
-            ctx.stroke(new Path2D(flipper));
-        });
-        fill(BLACK, body);
-        // belly
-        var belly = ctx.createLinearGradient(190, 0, 420, 0);
-        belly.addColorStop(0, "#fbf8f0");
-        belly.addColorStop(1, "#ddd5c4");
-        fill(belly, "M300,262 C344,262 372,300 394,356 C424,432 416,506 380,528 C346,548 254,548 220,528 " +
-            "C184,506 176,432 206,356 C228,300 256,262 300,262 Z");
-        both(function () {
-            fill(BLACK, flipper);
-            // feet
-            fill(YELLOW, "M200,516 C160,506 116,524 100,554 C90,576 108,594 140,596 C182,600 236,596 256,576 C270,560 254,530 230,520 Z");
-            fill(OCHRE, "M110,574 C126,588 196,592 250,574 C240,592 190,600 140,596 C122,594 112,586 110,574 Z");
-        });
-        // eyes
-        oval(CREAM, 273, 188, 23, 31);
-        oval(CREAM, 327, 188, 25, 33);
-        oval(BLACK, 281, 195, 9, 13);
-        oval(BLACK, 319, 195, 10, 14);
-        oval("#ffffff", 284, 189, 3, 3.5);
-        oval("#ffffff", 322, 189, 3, 3.5);
-        // beak
-        fill(YELLOW, "M244,238 C260,216 282,206 300,206 C318,206 340,216 356,238 C340,252 320,258 300,258 C280,258 260,252 244,238 Z");
-        fill(OCHRE, "M254,244 C276,256 324,256 346,244 C332,262 316,270 300,270 C284,270 268,262 254,244 Z");
-        oval("rgba(255, 236, 150, 0.55)", 300, 224, 26, 6);
+/**
+ * Draws the map of the world (`map`: the document of WORLD.map) in a WORLD.w × WORLD.h
+ * box: the countries whose codes are in `visited` in the colours they have in the file,
+ * all others golden. The gold hides nothing: names and borders show on it. Returns the
+ * codes of both: { visited, locked }.
+ */
+function drawWorld(ctx, map, visited) {
+    var drawn = { visited: [], locked: [] };
+    var golden = new Path2D();
+    var coloured = [];
+    map.querySelectorAll("#countries path").forEach(function (country) {
+        var shape = new Path2D(country.getAttribute("d"));
+        if (visited.indexOf(country.id) >= 0) {
+            drawn.visited.push(country.id);
+            coloured.push({ shape: shape, color: country.getAttribute("fill") });
+        } else {
+            drawn.locked.push(country.id);
+            golden.addPath(shape);
+        }
     });
+
+    worldSea(ctx);
+    ctx.lineJoin = "round";
+    // the gold, with a sheen that runs across the whole map, as on one sheet of it
+    var gold = ctx.createLinearGradient(0, 0, WORLD.w, WORLD.h);
+    ["#c08a1e", "#e9c14d", "#cf9a26", "#f2d36b", "#c9921f", "#ecc653", "#bd861b"].forEach(function (color, i, all) {
+        gold.addColorStop(i / (all.length - 1), color);
+    });
+    ctx.fillStyle = gold;
+    ctx.fill(golden);
+    ctx.strokeStyle = "#7d560f";
+    ctx.lineWidth = 0.35;
+    ctx.stroke(golden);
+    ctx.strokeStyle = "#ffffff";
+    coloured.forEach(function (country) {
+        ctx.fillStyle = country.color;
+        ctx.fill(country.shape);
+        ctx.stroke(country.shape);
+    });
+
+    // what is written on it: white on the colours, and dark on the gold and the sea
+    var names = new Path2D(map.getElementById("names").getAttribute("d"));
+    var notes = new Path2D(map.getElementById("notes").getAttribute("d"));
+    ctx.fillStyle = "#4a3208";
+    ctx.fill(names);
+    ctx.fillStyle = map.getElementById("notes").getAttribute("fill");
+    ctx.fill(notes);
+    var open = new Path2D();
+    coloured.forEach(function (country) {
+        open.addPath(country.shape);
+    });
+    ctx.save();
+    ctx.clip(open);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill(names);
+    ctx.fill(notes);
+    ctx.restore();
+    return drawn;
 }
 
 /**
  * Framed poster on the back wall, over the desk, and the lamp that lights it from
  * above (a real spotlight, without shadows, close to the wall). Built around the
- * print's centre; group.userData.print is the print and .lamp the light.
+ * print's centre; group.userData.print is the print and .lamp the light. The print is
+ * the map of the world: the sea alone until WORLD.map has arrived (userData.loaded);
+ * from then on userData.paint(codes) draws it with those countries visited (done once,
+ * with WORLD.visited) and userData.world = the codes on it, { visited, locked }.
  */
 function buildPoster() {
     var group = new THREE.Group();
@@ -3263,11 +3295,25 @@ function buildPoster() {
     };
     add(new THREE.Mesh(frame(hw + BORDER, hh + BORDER, hw, hh, DEPTH), black), 0, 0, 0);
     add(new THREE.Mesh(frame(hw, hh, hw - FILLET, hh - FILLET, DEPTH * 0.55), gold), 0, 0, 0);
+    var picture = canvasTexture(WORLD.w, WORLD.h, 5, worldSea);
     var print = add(new THREE.Mesh(
         new THREE.PlaneGeometry((hw - FILLET) * 2, (hh - FILLET) * 2),
-        new THREE.MeshStandardMaterial({ map: penguinPrint(POSTER_W, POSTER_H), roughness: 0.8 })
+        new THREE.MeshStandardMaterial({ map: picture, color: new THREE.Color().setScalar(WORLD.bright), roughness: 0.8 })
     ), 0, 0, DEPTH * 0.3);
     print.castShadow = false;
+    new THREE.FileLoader().load(WORLD.map, function (text) {
+        var map = new DOMParser().parseFromString(text, "image/svg+xml");
+        group.userData.paint = function (visited) {
+            group.userData.world = drawWorld(picture.image.getContext("2d"), map, visited);
+            picture.needsUpdate = true;
+            Monitor3D.requestRender();
+        };
+        group.userData.paint(WORLD.visited);
+        WORLD.visited.forEach(function (code) {
+            if (group.userData.world.visited.indexOf(code) < 0) console.warn(WORLD.map + " has no country \"" + code + "\"");
+        });
+        group.userData.loaded = true;
+    });
     // (the board behind it, for whoever looks at the room from behind this wall)
     add(new THREE.Mesh(new THREE.BoxGeometry(hw * 2, hh * 2, 4), new THREE.MeshStandardMaterial({ color: 0x6f5a41, roughness: 0.9 })), 0, 0, 4);
 
@@ -3290,7 +3336,7 @@ function buildPoster() {
     halo.position.set(0, LAMP_Y - 20, LAMP_Z);
     group.add(halo);
 
-    var lamp = new THREE.SpotLight(0xffc88a, 9, 125 * CM, 0.8, 0.85, 0);
+    var lamp = new THREE.SpotLight(0xffc88a, 9, 125 * CM, 1.1, 0.85, 0);
     lamp.position.set(0, LAMP_Y - 10, LAMP_Z);
     lamp.target.position.set(0, -hh * 0.5, 0.5 * CM);
     group.add(lamp, lamp.target);
