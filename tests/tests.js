@@ -1931,6 +1931,76 @@ test("scenery: the shelves' books are a boxed set on the top board and a row of 
     ok(ray.intersectObjects([shelf], true)[0].object === books, "the set's cover is seen on the side of its slipcase");
 });
 
+test("scenery: the Sky Tower of Auckland stands in metal on the top board, left of the boxed set", async () => {
+    const M = w.Monitor3D;
+    const CM = 28; // (model units to the centimetre)
+    const shelf = M.parts.shelf, u = shelf.userData, tower = u.skyTower;
+    ok(tower && tower.parent === shelf, "it is one of the things on the shelves");
+    const { body, frame, plaque, text } = tower.userData;
+    const all = boxOf(tower), foot = boxOf(plaque), shelves = boxOf(shelf), name = boxOf(text);
+
+    // where: on the board the set stands on, between the hanging plant and the set
+    const place = (p) => shelf.localToWorld(p.at.clone());
+    const sides = u.prints.filter((p) => p.name === "box").sort((a, b) => a.at.x - b.at.x);
+    const box = place(sides[0]), boxFloor = box.y - sides[0].h / 2;
+    near(all.min.y, boxFloor, 0.1, "on the same board as the Game of Thrones books");
+    near(foot.min.y, all.min.y, 0.01, "standing on its plaque");
+    ok(all.max.x < box.x - 1 * CM, "left of the books, clear of them: " + (box.x - all.max.x) / CM);
+    ok(all.max.x > box.x - 8 * CM, "right beside them");
+    ok(all.min.z > shelves.min.z + 2 * CM, "clear of the wall");
+    ok(all.max.z <= box.z + sides[0].w / 2 + 0.01, "no further out than the books");
+    const leaves = u.leaves.geometry.attributes.position, vine = vec(0, 0, 0);
+    let right = -Infinity;
+    for (let i = 0; i < leaves.count; i++) {
+        u.leaves.localToWorld(vine.fromBufferAttribute(leaves, i));
+        if (vine.y > boxFloor) right = Math.max(right, vine.x);
+    }
+    ok(right > shelves.min.x && right < all.min.x, "clear of the hanging plant: " + (all.min.x - right) / CM);
+
+    // what it is like: a slender tower, higher than the books, under the top of the shelves
+    near(all.max.y - all.min.y, 29 * CM, 0.1 * CM, "its height");
+    ok(all.max.y > box.y + sides[0].h / 2 + 5 * CM && all.max.y < shelves.max.y - 2 * CM, "higher than the books, under the top rail");
+    near(foot.max.x - foot.min.x, 11.3 * CM, 0.1 * CM, "the plaque's width");
+    const round = boxOf(body);
+    ok(round.max.x - round.min.x < (foot.max.x - foot.min.x) / 2, "the tower is much narrower than its plaque");
+    near(round.max.x + round.min.x, foot.max.x + foot.min.x, 0.1, "and stands in the middle of it");
+    const at = body.geometry.attributes.position;
+    const widest = (y0, y1) => {
+        let r = 0;
+        for (let i = 0; i < at.count; i++) if (at.getY(i) >= y0 && at.getY(i) <= y1) r = Math.max(r, Math.hypot(at.getX(i), at.getZ(i)));
+        return r;
+    };
+    ok(widest(900, 960) > 2 * widest(400, 700), "its decks are far wider than its shaft");
+    ok(widest(1300, 1478) < widest(400, 700) / 3, "and its mast is far thinner");
+    [body, frame, plaque].forEach((mesh) => {
+        ok(mesh.material.metalness > 0.7, "metal");
+        ok(mesh.castShadow, "with a shadow");
+        const pos = mesh.geometry.attributes.position.array, normal = mesh.geometry.attributes.normal.array;
+        ok(pos.every(isFinite) && normal.every(isFinite), "a sound geometry");
+    });
+
+    // its name: on the plaque's front, facing the room
+    ok(name.min.x >= foot.min.x && name.max.x <= foot.max.x && name.min.y > foot.min.y && name.max.y < foot.max.y, "the name is on the plaque");
+    const facing = vec(0, 0, 1).transformDirection(text.matrixWorld);
+    ok(facing.z > 0.95 && facing.y > 0, "facing the room, leaning back a little");
+    const canvas = text.material.map.image, ctx = canvas.getContext("2d");
+    const ink = ctx.getImageData(canvas.width * 0.1, canvas.height * 0.3, canvas.width * 0.8, canvas.height * 0.4).data;
+    let inked = 0;
+    for (let i = 3; i < ink.length; i += 4) if (ink[i] > 128) inked++;
+    ok(inked / (ink.length / 4) > 0.08, "something is written there: " + inked / (ink.length / 4));
+
+    // seen from the room, it is what is there, and it belongs to the shelves
+    const middle = name.getCenter(vec(0, 0, 0));
+    M.applyPose({ target: middle, theta: 0.2, phi: 1.4, radius: 900 });
+    M.markView("custom");
+    M.render();
+    const ray = new M.THREE.Raycaster(M.camera.position, middle.clone().sub(M.camera.position).normalize());
+    const hit = ray.intersectObjects(Object.keys(M.parts).map((part) => M.parts[part]), true)[0];
+    ok(hit.object === text || hit.object === plaque, "the plaque is in sight");
+    const pt = M.toScreen(middle);
+    eq(M.hitAt(pt.x, pt.y), { part: "shelf", code: null }, "part of the shelves");
+});
+
 
 // ---------------------------------------------------------------------- medal
 

@@ -243,6 +243,10 @@ var SHELF_SET = {
     name: "box", x: 0.27, h: 17.8, d: 10.4, color: 0x0e0e10,
     books: [["thrones", 3.7, 0xaf8f4a], ["kings", 3.1, 0x8e938c], ["swords1", 3.1, 0x8c9fa7], ["swords2", 3.2, 0x968797], ["crows", 3, 0x783727]]
 };
+// Left of it on that board, a souvenir: the Sky Tower of Auckland in metal on its plaque,
+// `h` cm high from the board to the tip of its mast, its middle at `x` (a share of SHELF_W)
+// and `z` cm from the back of the shelves
+var SKY_TOWER = { x: 0.105, z: 24, h: 29, text: "Sky Tower - Auckland - New Zealand" };
 var SHELF_LAMP = { light: 1.3, near: 22, reach: 240 }; // the cage lamp on them: how bright it makes what is `near` cm from it (further away, less), and how far its light gets at all (cm)
 var POSTER_X = 300;
 var POSTER_Y = GROUND_Y + 2460;         // its centre: the tower must not cover it seen from the front
@@ -3665,11 +3669,206 @@ function penguinFigure() {
 }
 
 /**
+ * The Sky Tower's outline, from the plaque's top up to the tip of the mast: radius and
+ * height of every corner, in pixels of the picture it was taken from, where the whole
+ * souvenir is SKY_TOWER_H high. What is turned around the axis is all here; what
+ * stands around it (legs, struts, fins, railings) is added in buildSkyTower().
+ */
+var SKY_TOWER_H = 1478;
+var SKY_TOWER_LINE = [
+    [0, 102], [108, 102], [108, 122], [105, 125], [41, 125], [41, 250],                 // the round foot, and the shaft between the legs
+    [64, 250], [64, 256], [61, 256], [59, 301], [60, 301], [60, 305], [54, 305], [54, 299], [36, 299], // the collar the legs carry
+    [36, 412], [33.5, 697], [33.5, 773], [49, 773], [49, 778], [46.5, 778], [50, 884],  // the shaft, and the pod on it
+    [58, 884], [58, 888], [47, 888], [47, 901], [61, 901], [61, 906], [68, 916], [72, 924], // the decks, wider and wider
+    [81, 924], [81, 928], [74, 928], [81, 954], [95, 956], [95, 960], [51, 960],
+    [51, 976], [48, 976], [48, 981], [51, 981], [51, 992], [37, 992], [37, 1006],
+    [50, 1006], [50, 1010], [36, 1055], [37, 1055], [37, 1062], [49, 1063], [49, 1067], // the cone over them
+    [40, 1067], [50, 1086], [66, 1087], [66, 1091], [34, 1091], [22, 1140], [33, 1141], [33, 1145], // and the upper one
+    [10.5, 1145], [10.5, 1163], [9, 1163], [9, 1189], [8, 1189], [7, 1291], [11.5, 1291], [11.5, 1295], // the mast
+    [6.5, 1295], [6, 1365], [8, 1365], [8, 1368], [4.6, 1368], [4.2, 1470], [2.6, 1478], [0, 1478]
+];
+
+/**
+ * What the tower's metal is like all the way round (across) and up (its height, as in
+ * SKY_TOWER_LINE): the seams between its plates, the dark bands of windows of the decks
+ * and the column of windows up the shaft.
+ */
+function skyTowerSkin() {
+    var ROUND = 720;
+    var tex = canvasTexture(ROUND, SKY_TOWER_H, 1.4, function (ctx) {
+        ctx.translate(0, SKY_TOWER_H);
+        ctx.scale(1, -1);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, ROUND, SKY_TOWER_H);
+        var band = function (y0, y1, color) {
+            ctx.fillStyle = color;
+            ctx.fillRect(0, y0, ROUND, y1 - y0);
+        };
+        /** Plates from y0 to y1: so many around, so many rows (no seam at either end: what lies flat there would be all seam). */
+        var plates = function (y0, y1, around, rows, color) {
+            ctx.fillStyle = color || "#57534d";
+            for (var i = 0; i < around; i++) ctx.fillRect(i * ROUND / around - 1, y0 + 2, 2, y1 - y0 - 4);
+            for (var j = 1; j < rows; j++) ctx.fillRect(0, y0 + (y1 - y0) * j / rows - 0.8, ROUND, 1.6);
+        };
+        var GLASS = "#22211f";
+        plates(125, 250, 16, 5);
+        plates(256, 301, 56, 1, "#8a857d");
+        plates(305, 773, 16, 15);
+        plates(778, 884, 16, 6);
+        band(888, 901, GLASS);
+        band(916, 924, GLASS);
+        band(928, 933, GLASS);
+        plates(906, 924, 32, 1);
+        plates(928, 954, 32, 1);
+        band(976, 981, GLASS);
+        plates(960, 992, 24, 2);
+        band(992, 1006, "#4a4742");
+        plates(1010, 1055, 40, 1, "#8a857d");
+        band(1067, 1076, GLASS);
+        plates(1067, 1086, 24, 1);
+        plates(1091, 1140, 24, 1, "#8a857d");
+        // the windows up the shaft, right of its middle seen from the front
+        // (the skin's edge is at the front: across = 0 there, more to the right)
+        for (var y = 432; y < 770; y += 31.5) {
+            ctx.fillStyle = "#e8e4dc";
+            ctx.fillRect(21, y - 2, 34, 25);
+            ctx.fillStyle = GLASS;
+            ctx.fillRect(25, y, 26, 21);
+        }
+    });
+    tex.wrapS = THREE.RepeatWrapping;
+    return tex;
+}
+
+/**
+ * The souvenir on the top board: the Sky Tower of Auckland, all of brushed metal, on a
+ * plaque with its name. Built in the units of SKY_TOWER_LINE from the board up, x and z
+ * centred, its front to +z, and scaled to SKY_TOWER.h. `userData.body` is what is turned,
+ * `.frame` what stands around it, `.plaque` what it stands on and `.text` the name on
+ * the front of that.
+ */
+function buildSkyTower() {
+    var group = new THREE.Group();
+    var V = THREE.Vector3;
+    var METAL = 0xcfcac2;
+
+    // (every corner twice: the two sides of it then keep their own normals, and it is sharp)
+    var line = [];
+    SKY_TOWER_LINE.forEach(function (p, i, all) {
+        line.push(new THREE.Vector2(p[0], p[1]));
+        if (i && i < all.length - 1) line.push(new THREE.Vector2(p[0], p[1]));
+    });
+    var turned = new THREE.LatheGeometry(line, 64);
+    var uv = turned.attributes.uv, at = turned.attributes.position;
+    for (var i = 0; i < uv.count; i++) uv.setY(i, at.getY(i) / SKY_TOWER_H);
+    var body = new THREE.Mesh(turned, new THREE.MeshStandardMaterial({ color: METAL, map: skyTowerSkin(), roughness: 0.3, metalness: 0.85 }));
+    body.castShadow = body.receiveShadow = true;
+
+    var metal = [];
+    /** `n` pieces around the axis, the first at the front: make(dir) gets the way out from it. */
+    var around = function (n, make) {
+        for (var k = 0; k < n; k++) {
+            var a = k / n * Math.PI * 2;
+            make(new V(Math.sin(a), 0, Math.cos(a)), a);
+        }
+    };
+    /** Rods around the axis, each from radius r0 at height y0 to r1 at y1. */
+    var rods = function (n, r0, y0, r1, y1, thick) {
+        around(n, function (dir) {
+            metal.push(rodAt(dir.clone().multiplyScalar(r0).setY(y0), dir.clone().multiplyScalar(r1).setY(y1), thick, METAL));
+        });
+    };
+    var hoop = function (r, y, thick) {
+        metal.push(tint(new THREE.TorusGeometry(r, thick, 6, 48).rotateX(Math.PI / 2).translate(0, y, 0), METAL));
+    };
+    rods(8, 68, 123, 58, 252, 4.6);    // the legs, the hoops that tie them...
+    hoop(64.5, 182, 2);
+    hoop(63, 200, 2);
+    rods(8, 47, 300, 37, 394, 3.8);    // ...and the struts over the collar
+    around(8, function (dir, a) {      // fins under the pod
+        var fin = new THREE.Shape([new THREE.Vector2(32, 704), new THREE.Vector2(35, 704), new THREE.Vector2(48, 773), new THREE.Vector2(32, 773)]);
+        metal.push(tint(new THREE.ExtrudeGeometry(fin, { depth: 3, bevelEnabled: false }).translate(0, 0, -1.5).rotateY(a - Math.PI / 2), METAL));
+    });
+    rods(16, 55, 887, 58, 902, 1.4);   // posts of the open decks
+    rods(12, 44, 991, 44, 1007, 1.6);
+    rods(12, 77, 959, 77, 973, 1.1);   // the railing
+    hoop(77, 973, 1.3);
+    rods(6, 52, 1090, 52, 1097, 1.3);
+    rods(4, 20, 1144, 20, 1151, 1.3);
+
+    // the plaque: its sides lean in towards the top, with the edges taken off
+    var LAYERS = [[288, 160, 0], [288, 160, 11], [285, 157, 14], [272, 143, 98], [268, 139, 102]]; // half width, half depth, height
+    var corners = LAYERS.map(function (l) {
+        return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(function (c) {
+            return [c[0] * l[0], l[2], c[1] * l[1]];
+        });
+    });
+    var faces = [];
+    var quad = function (a, b, c, d) {
+        faces.push.apply(faces, [].concat(a, b, c, a, c, d));
+    };
+    for (var j = 1; j < corners.length; j++) {
+        for (var k = 0; k < 4; k++) quad(corners[j - 1][k], corners[j - 1][(k + 1) % 4], corners[j][(k + 1) % 4], corners[j][k]);
+    }
+    var lid = corners[corners.length - 1];
+    quad(lid[0], lid[1], lid[2], lid[3]);
+    var plaque = new THREE.BufferGeometry();
+    plaque.setAttribute("position", new THREE.Float32BufferAttribute(faces, 3));
+    plaque.computeVertexNormals();
+    // (brushed from side to side: streaks that run along x, on the top as on the sides)
+    var streaks = [];
+    for (var f = 0; f < faces.length; f += 3) streaks.push(faces[f] / 600 + 0.5, (faces[f + 1] - faces[f + 2]) / 256);
+    plaque.setAttribute("uv", new THREE.Float32BufferAttribute(streaks, 2));
+    var brushed = canvasTexture(256, 256, 1, function (ctx) {
+        var rand = seeded(7);
+        ctx.fillStyle = "#b0aeab";
+        ctx.fillRect(0, 0, 256, 256);
+        for (var n = 0; n < 1500; n++) {
+            ctx.fillStyle = rand() < 0.5 ? "rgba(255, 255, 255, 0.06)" : "rgba(28, 28, 30, 0.055)";
+            ctx.fillRect(rand() * 320 - 64, Math.floor(rand() * 256), 30 + rand() * 160, 1);
+        }
+    });
+    brushed.wrapS = brushed.wrapT = THREE.RepeatWrapping;
+    var plate = new THREE.Mesh(plaque, new THREE.MeshStandardMaterial({ color: METAL, map: brushed, roughness: 0.4, metalness: 0.85 }));
+    plate.castShadow = plate.receiveShadow = true;
+    var frame = fuse(metal, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.8 }));
+
+    // its name, in a thin line that goes along the edges of the front
+    var low = LAYERS[2], high = LAYERS[3];
+    var W = 2 * low[0], H = Math.hypot(high[2] - low[2], low[1] - high[1]);
+    var text = decal(W, H, function (ctx) {
+        var IN = 9, lean = low[0] - high[0];
+        ctx.strokeStyle = ctx.fillStyle = "#12110f";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(lean + IN, IN - 2);
+        ctx.lineTo(W - lean - IN, IN - 2);
+        ctx.lineTo(W - IN - 2, H - IN + 2);
+        ctx.lineTo(IN + 2, H - IN + 2);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.font = "600 33px 'Open Sans', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(SKY_TOWER.text, W / 2, H / 2 + 1, W - 2 * lean - 60);
+    });
+    text.position.set(0, (low[2] + high[2]) / 2, (low[1] + high[1]) / 2 + 0.4);
+    text.rotation.x = -Math.atan2(low[1] - high[1], high[2] - low[2]);
+    text.receiveShadow = true;
+
+    group.add(body, frame, plate, text);
+    group.userData = { body: body, frame: frame, plaque: plate, text: text };
+    group.scale.setScalar(SKY_TOWER.h * CM / SKY_TOWER_H);
+    return group;
+}
+
+/**
  * The shelves: black steel posts, wooden boards with a strip of warm light under the
  * upper ones, and on them books (a boxed set on the top board, a row of programming
- * books lower down: SHELF_BOOKS), a trailing plant, a penguin, a cage lamp (which
- * gives a little light: `userData.lamp`), a small plant and two storage boxes. Built
- * from the floor up, x centred, z = 0 at the back.
+ * books lower down: SHELF_BOOKS), a souvenir of Auckland (`userData.skyTower`: see
+ * buildSkyTower), a trailing plant, a penguin, a cage lamp (which gives a little light:
+ * `userData.lamp`), a small plant and two storage boxes. Built from the floor up, x
+ * centred, z = 0 at the back.
  */
 function buildShelf() {
     var group = new THREE.Group();
@@ -3793,6 +3992,12 @@ function buildShelf() {
         book(b[0], x, sy + WALL, t - 1, sh, sd, FRONT - 0.3 * CM, b[2]);
         x += t;
     });
+
+    // left of the set, the Sky Tower
+    var skyTower = buildSkyTower();
+    skyTower.position.set(SKY_TOWER.x * W, board(3), SKY_TOWER.z * CM);
+    group.add(skyTower);
+    group.userData.skyTower = skyTower;
 
     var bookMaterial = new THREE.MeshStandardMaterial({ color: 0x77736b, roughness: 0.62 });
     var uvs = new Float32Array(prints.length * 12), places = new Float32Array(prints.length * 18), normals = new Float32Array(prints.length * 18);
