@@ -2081,6 +2081,114 @@ var Medal = {
 };
 
 /**
+ * The two drawers of the desk of the 3D scene (see monitor3d.js): 0 = the upper
+ * one, 1 = the lower one. A click opens one, or shuts it: it slides all the way
+ * by itself (`toggle`). It can also be taken by the hand and pulled or pushed as
+ * far as wanted (`take` / `moveTo` / `release`): let go, it stays where it is.
+ * It never comes out of the desk. Nothing is drawn here: `onChange` tells
+ * whoever draws them. They make no sound.
+ */
+var Drawers = {
+    COUNT: 2,
+    /** How long one takes to slide all the way by itself (ms); a shorter way takes less, but never less than SHORT of it. */
+    SLIDE: 650,
+    SHORT: 0.35,
+    /** How far out each is: 0 = shut, 1 = as far as it comes. */
+    open: [0, 0],
+    /** The slide each is making by itself, if any: { from, to, ms: how long it takes, t: how long it has been at it }. */
+    slides: [null, null],
+    /** Which one is in the hand (-1: none). */
+    held: -1,
+    /** Called after anything of the above changed. */
+    onChange: null,
+
+    changed: function () {
+        if (Drawers.onChange) Drawers.onChange();
+    },
+
+    has: function (drawer) {
+        return drawer === Math.floor(drawer) && drawer >= 0 && drawer < Drawers.COUNT;
+    },
+
+    /** Where a drawer is going by itself (0 or 1), or null if it is not sliding. */
+    goal: function (drawer) {
+        var slide = Drawers.slides[drawer];
+        return slide ? slide.to : null;
+    },
+
+    /** Whether any of them is sliding by itself. */
+    sliding: function () {
+        for (var i = 0; i < Drawers.COUNT; i++) if (Drawers.slides[i]) return true;
+        return false;
+    },
+
+    /**
+     * A click on a drawer: it slides open, or shut if it is more out than in.
+     * One that was already sliding turns back.
+     */
+    toggle: function (drawer) {
+        if (!Drawers.has(drawer) || Drawers.held === drawer) return;
+        var going = Drawers.goal(drawer);
+        var to = going !== null ? 1 - going : Drawers.open[drawer] > 0.5 ? 0 : 1;
+        var from = Drawers.open[drawer];
+        Drawers.slides[drawer] = from === to ? null :
+            { from: from, to: to, ms: Drawers.SLIDE * Math.max(Math.abs(to - from), Drawers.SHORT), t: 0 };
+        Drawers.changed();
+    },
+
+    /** A drawer is taken in the hand, where it is: it no longer slides by itself. */
+    take: function (drawer) {
+        if (!Drawers.has(drawer)) return;
+        Drawers.held = drawer;
+        Drawers.slides[drawer] = null;
+        Drawers.changed();
+    },
+
+    /** The hand pulls or pushes the drawer it holds: as far out as said, between shut and its stop. */
+    moveTo: function (drawer, share) {
+        if (Drawers.held !== drawer || !Drawers.has(drawer) || isNaN(share)) return;
+        Drawers.open[drawer] = Math.min(Math.max(share, 0), 1);
+        Drawers.changed();
+    },
+
+    /** The drawer in the hand is let go: it stays where it is. */
+    release: function () {
+        if (Drawers.held < 0) return;
+        Drawers.held = -1;
+        Drawers.changed();
+    },
+
+    /** Time goes by (ms): the drawers that slide get on with it, gently off and gently to a stop. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Drawers.sliding()) return;
+        for (var i = 0; i < Drawers.COUNT; i++) {
+            var slide = Drawers.slides[i];
+            if (!slide) continue;
+            slide.t += ms;
+            if (slide.t >= slide.ms) {
+                Drawers.open[i] = slide.to;
+                Drawers.slides[i] = null;
+                continue;
+            }
+            var t = slide.t / slide.ms;
+            var k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+            Drawers.open[i] = slide.from + (slide.to - slide.from) * k;
+        }
+        Drawers.changed();
+    },
+
+    /** Both shut and still, in nobody's hand. */
+    reset: function () {
+        for (var i = 0; i < Drawers.COUNT; i++) {
+            Drawers.open[i] = 0;
+            Drawers.slides[i] = null;
+        }
+        Drawers.held = -1;
+        Drawers.changed();
+    }
+};
+
+/**
  * The PC's keyboard (the 3D scene draws it on the desk, see monitor3d.js): a
  * 101-key layout and the state of every key. It works both ways:
  * - a key of the model pressed with the mouse (`press` / `release`) sends the

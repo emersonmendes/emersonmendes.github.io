@@ -862,7 +862,8 @@ body.is-3d .stage3d.is-dragging {
 /* Over a key of the 3D keyboard (it has no element of its own: see Monitor3D.keyAt), */
 /* over the knob of the record player (Monitor3D.turntableAt), over the tower's       */
 /* CD-ROM drive (Monitor3D.driveAt), or over a string of the guitar                   */
-/* (Monitor3D.stringAt) and while the pointer goes over them, button down             */
+/* (Monitor3D.stringAt) and while the pointer goes over them, button down, or over a  */
+/* drawer of the desk, which a click opens (Monitor3D.drawerAt)                       */
 body.is-3d .stage3d.is-over-key,
 body.is-3d .stage3d.is-over-key *,
 body.is-3d .stage3d.is-over-knob,
@@ -872,13 +873,16 @@ body.is-3d .stage3d.is-over-drive *,
 body.is-3d .stage3d.is-over-string,
 body.is-3d .stage3d.is-over-string *,
 body.is-3d .stage3d.is-strumming,
-body.is-3d .stage3d.is-strumming * {
+body.is-3d .stage3d.is-strumming *,
+body.is-3d .stage3d.is-over-drawer,
+body.is-3d .stage3d.is-over-drawer * {
     cursor: pointer;
 }
 
 /* Over the 3D mouse, which is dragged about its pad (Monitor3D.mouseAt), or over the */
 /* record player's arm, which is dragged to the record, or over the medal on the     */
 /* wall, which is pulled aside (Monitor3D: `hangs`), and while holding any of them    */
+/* (or a drawer of the desk, from the press that may become a pull)                   */
 body.is-3d .stage3d.is-over-mouse,
 body.is-3d .stage3d.is-over-mouse *,
 body.is-3d .stage3d.is-over-arm,
@@ -893,7 +897,9 @@ body.is-3d .stage3d.is-holding-mouse *,
 body.is-3d .stage3d.is-holding-arm,
 body.is-3d .stage3d.is-holding-arm *,
 body.is-3d .stage3d.is-holding-medal,
-body.is-3d .stage3d.is-holding-medal * {
+body.is-3d .stage3d.is-holding-medal *,
+body.is-3d .stage3d.is-holding-drawer,
+body.is-3d .stage3d.is-holding-drawer * {
     cursor: grabbing;
 }
 

@@ -2126,6 +2126,468 @@ test("medal: pulled aside it swings from its peg, knocks on the wall at every pa
     }
 });
 
+// -------------------------------------------------------------------- drawers
+
+/** The desk's drawers: the groups that slide (0 = the upper one), each with `userData.front`, `.inside` and `.room`. */
+const drawers = () => w.Monitor3D.parts.desk.userData.drawers;
+/** Looks at the drawers from in front of the desk and from above, near enough to see into an open one. */
+const overDrawers = () => {
+    const M = w.Monitor3D;
+    M.scene.updateMatrixWorld();
+    const front = boxOf(drawers()[0].userData.front), low = boxOf(drawers()[1].userData.front);
+    M.applyPose({ target: vec((front.min.x + front.max.x) / 2, low.min.y, front.max.z + 500), theta: 0.35, phi: 0.75, radius: 2600 });
+    M.render();
+};
+/** A scene point on the face of a drawer's front, beside its handle (`out` = so far in front of where it is now). */
+const drawerSpot = (drawer, out) => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    const b = boxOf(drawers()[drawer].userData.front);
+    return vec(b.max.x - 70, (b.min.y + b.max.y) / 2, b.max.z + (out || 0));
+};
+const drawerPoint = (drawer, out) => w.Monitor3D.toScreen(drawerSpot(drawer, out));
+/** A click on a drawer, where its front is now. */
+const clickDrawer = (drawer) => {
+    const pt = drawerPoint(drawer);
+    eq(w.Monitor3D.drawerAt(pt.x, pt.y), drawer, "drawer " + drawer + " is what is drawn there");
+    pointerAt("pointerdown", pt);
+    pointerAt("pointerup", pt);
+    return pt;
+};
+
+test("drawers: the unit under the desk has two drawers, shut, each a front with its handle and a tray with things in it", () => {
+    const M = w.Monitor3D, D = w.Drawers;
+    M.scene.updateMatrixWorld();
+    const desk = boxOf(M.parts.desk);
+    const two = drawers();
+    eq([two.length, D.COUNT], [2, 2]);
+    eq([D.open, D.held, D.sliding()], [[0, 0], -1, false], "both shut and still");
+    eq(two.map((drawer) => [drawer.userData.index, drawer.position.z]), [[0, 0], [1, 0]]);
+    const fronts = two.map((drawer) => boxOf(drawer.userData.front));
+    const whole = two.map((drawer) => boxOf(drawer));
+    const trays = two.map((drawer) => boxOf(drawer.userData.inside));
+
+    // one over the other, under the right half of the desk top, behind its front edge
+    ok(fronts[0].min.y > fronts[1].max.y, "the upper one is over the lower one");
+    near(fronts[0].min.x, fronts[1].min.x, 1e-6);
+    near(fronts[0].max.x, fronts[1].max.x, 1e-6);
+    ok(fronts[0].max.y < desk.max.y - 60 && fronts[0].max.y > desk.max.y - 120, "right under the desk top");
+    ok(fronts[0].min.x > (desk.min.x + desk.max.x) / 2 && fronts[0].max.x < desk.max.x, "under its right half");
+    two.forEach((drawer, i) => {
+        const front = fronts[i], tray = trays[i], room = drawer.userData.room;
+        ok(whole[i].max.z < desk.max.z, i + ": shut, even its handle is under the desk top");
+        ok(whole[i].max.z > front.max.z + 30, i + ": the handle stands out from the front");
+        // the tray: behind the front, as wide as it nearly, much deeper than high, inside the desk
+        ok(tray.max.z <= front.min.z + 1e-6 && tray.max.z > front.min.z - 5, i + ": the tray starts at the back of the front");
+        ok(tray.min.x > front.min.x && tray.max.x < front.max.x, i + ": and is narrower than it");
+        ok(tray.max.x - tray.min.x > 0.9 * (front.max.x - front.min.x), i + ": a little");
+        ok(tray.max.z - tray.min.z > 1000 && tray.min.z > desk.min.z, i + ": it goes far back under the desk");
+        ok(tray.min.y >= front.min.y && tray.max.y <= front.max.y, i + ": no higher than its front");
+        ok(M.DRAWER_TRAVEL < 0.75 * (tray.max.z - tray.min.z), i + ": it comes out less far than it is deep, so it stays in the desk");
+        ok(room.w > 700 && room.d > 1000 && room.floor > tray.min.y && room.floor < tray.min.y + 20, i + ": the room in it");
+        // every mesh of it says which drawer it is
+        let meshes = 0;
+        drawer.traverse((o) => {
+            if (!o.isMesh) return;
+            meshes++;
+            eq(o.userData.drawer, i, i + ": a mesh of this drawer");
+            ok(o.castShadow, i + ": it casts a shadow");
+        });
+        ok(meshes >= 6, i + ": front, bar, bow, two posts, tray: " + meshes);
+    });
+    ok(trays[1].max.y < trays[0].min.y, "what is in the lower one stays under the upper one's tray");
+    let others = 0;
+    M.parts.desk.traverse((o) => {
+        if (o.isMesh && o.userData.drawer === undefined) others++;
+    });
+    ok(others > 10, "the rest of the desk is no drawer: " + others);
+
+    // things lie in them: looking straight down into each, some of its floor is bare and
+    // on some of it there is something, all of it of the drawer and none higher than its front
+    const ray = new M.THREE.Raycaster();
+    two.forEach((drawer, i) => {
+        const room = drawer.userData.room, front = fronts[i];
+        const x0 = (front.min.x + front.max.x) / 2 - room.w / 2, z1 = front.min.z;
+        let bare = 0, laden = 0, highest = 0;
+        for (let a = 0.5; a < 20; a++) {
+            for (let b = 0.5; b < 20; b++) {
+                ray.set(vec(x0 + room.w * a / 20, front.max.y - 1, z1 - 700 * b / 20), vec(0, -1, 0));
+                const hit = ray.intersectObject(drawer, true)[0];
+                ok(hit && hit.object === drawer.userData.inside, i + ": the tray or a thing in it is under every place of it");
+                const up = hit.point.y - room.floor;
+                ok(up > -1e-6, i + ": nothing under its floor: " + up);
+                highest = Math.max(highest, up);
+                if (up < 0.5) bare++;
+                else laden++;
+            }
+        }
+        ok(laden > 50 && bare > 20, i + ": things lie in it, with room to spare: " + laden + " / " + bare);
+        ok(highest > 30 && room.floor + highest < front.max.y, i + ": the highest of them under the top of its front: " + highest);
+        // of several colours (the tray's own grey is one)
+        const colors = new Set(), color = drawer.userData.inside.geometry.attributes.color;
+        for (let v = 0; v < color.count; v += 3) colors.add([color.getX(v), color.getY(v), color.getZ(v)].map((c) => c.toFixed(3)).join());
+        ok(colors.size >= 6, i + ": of several colours: " + colors.size);
+    });
+});
+
+test("drawers: a click on a drawer slides it open, another one slides it shut", () => {
+    const M = w.Monitor3D, D = w.Drawers;
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    const TRAVEL = M.DRAWER_TRAVEL;
+    overDrawers();
+    const desk = boxOf(M.parts.desk);
+    const [upper, lower] = drawers();
+    const shut = [upper, lower].map((drawer) => ({ front: boxOf(drawer.userData.front), tray: boxOf(drawer.userData.inside) }));
+    /** Both are where Drawers says: so far out of the desk, all of each as one piece. */
+    const follows = (what) => [upper, lower].forEach((drawer, i) => {
+        M.scene.updateMatrixWorld();
+        near(drawer.position.z, TRAVEL * D.open[i], 1e-9, what + ": drawer " + i + " is as far out as Drawers says");
+        near(boxOf(drawer.userData.front).max.z - shut[i].front.max.z, TRAVEL * D.open[i], 1e-6, what + ": its front");
+        near(boxOf(drawer.userData.inside).min.z - shut[i].tray.min.z, TRAVEL * D.open[i], 1e-6, what + ": and its tray with it");
+        eq([drawer.position.x, drawer.position.y], [0, 0], what + ": straight out");
+    });
+
+    // the pointer shows that it can be opened
+    const pt = drawerPoint(0);
+    eq(M.hitAt(pt.x, pt.y), { part: "desk", code: null }, "it is of the desk");
+    eq([M.drawerAt(pt.x, pt.y), M.drawerAt(drawerPoint(1).x, drawerPoint(1).y)], [0, 1]);
+    pointerAt("pointermove", pt);
+    ok(stage.classList.contains("is-over-drawer"), "over the drawer");
+    // (what shows the cursor is whatever of the stage lies under the pointer)
+    const cursor = () => w.getComputedStyle(w.document.elementFromPoint(pt.x, pt.y)).cursor;
+    eq(cursor(), "pointer");
+    const top = M.toScreen(vec(shut[0].front.max.x - 200, desk.max.y, desk.max.z - 60));
+    ok(M.hitAt(top.x, top.y), "(something of the scene is there)");
+    eq(M.drawerAt(top.x, top.y), null, "what is on the desk top is no drawer");
+    pointerAt("pointermove", top);
+    ok(!stage.classList.contains("is-over-drawer"), "not over the desk top");
+    ok(cursor() !== "pointer", "the cursor is the camera's again: " + cursor());
+
+    // a click: the press does nothing yet, letting go sends it out
+    const camera = pose();
+    pointerAt("pointerdown", pt);
+    eq([D.open, D.sliding(), D.held], [[0, 0], false, -1], "pressed: nothing yet");
+    ok(stage.classList.contains("is-holding-drawer"));
+    eq(cursor(), "grabbing");
+    pointerAt("pointerup", pt);
+    ok(!stage.classList.contains("is-holding-drawer"));
+    ok(cursor() !== "grabbing");
+    eq([D.goal(0), D.goal(1), D.sliding(), D.held], [1, null, true, -1], "clicked: the upper one is on its way out");
+    eq(D.open, [0, 0], "which takes time");
+    eq(pose(), camera, "the camera stays where it is");
+
+    // it slides: gently off, fast in the middle, gently to a stop, in SLIDE ms
+    const way = [];
+    for (let ms = 0; ms < D.SLIDE; ms += 10) {
+        shadows.needsUpdate = M.needsRender = false;
+        D.pass(10);
+        ok(D.open[0] > (way.length ? way[way.length - 1] : 0), "further out at every step: " + D.open[0]);
+        ok(M.needsRender && shadows.needsUpdate, "the scene is drawn again, with its shadows");
+        way.push(D.open[0]);
+        if (way.length % 10 === 0) follows("after " + (ms + 10) + " ms");
+    }
+    eq(way.length, D.SLIDE / 10);
+    eq([D.open, D.sliding(), D.goal(0)], [[1, 0], false, null], "all the way out after SLIDE ms, and still");
+    const speeds = way.map((at, i) => at - (i ? way[i - 1] : 0));
+    const fastest = Math.max(...speeds);
+    ok(speeds[0] < 0.1 * fastest && speeds[speeds.length - 1] < 0.1 * fastest, "slow at both ends: " + speeds[0] + ", " + speeds[speeds.length - 1] + " of " + fastest);
+    near(speeds.indexOf(fastest), speeds.length / 2, 2, "fastest half way");
+    near(way[Math.round(way.length / 2) - 1], 0.5, 0.03, "half way out at half time");
+    follows("open");
+    D.pass(5000);
+    eq([D.open, D.sliding()], [[1, 0], false], "it stays open");
+    // out of the desk, and still held by it
+    M.scene.updateMatrixWorld();
+    const out = boxOf(upper.userData.front), tray = boxOf(upper.userData.inside);
+    near(out.max.z - shut[0].front.max.z, TRAVEL, 1e-6, "its front came out by DRAWER_TRAVEL");
+    ok(TRAVEL > 25 * 28, "more than 25 cm");
+    ok(out.min.z > desk.max.z + 400, "well beyond the edge of the desk top: what is in it can be seen from above");
+    ok(tray.min.z < shut[0].front.min.z - 300, "its back end is still deep in the desk");
+    eq(boxOf(lower.userData.front), shut[1].front, "the lower one has not moved");
+
+    // what lies in it is the drawer too: seen from above, and a click on it shuts the drawer
+    const room = upper.userData.room;
+    const inside = M.toScreen(vec((out.min.x + out.max.x) / 2 + room.w / 4, room.floor + 2, out.min.z - 300));
+    eq(M.drawerAt(inside.x, inside.y), 0, "the inside of the open drawer is in sight");
+    pointerAt("pointermove", inside);
+    ok(stage.classList.contains("is-over-drawer"));
+    pointerAt("pointerdown", inside);
+    pointerAt("pointerup", inside);
+    eq([D.goal(0), D.sliding()], [0, true], "clicked again: on its way in");
+    D.pass(D.SLIDE / 2);
+    near(D.open[0], 0.5, 1e-9, "half way in at half time");
+    follows("going in");
+    D.pass(D.SLIDE / 2);
+    eq([D.open, D.sliding()], [[0, 0], false], "shut again");
+    follows("shut");
+    eq(boxOf(upper.userData.front), shut[0].front, "exactly where it was");
+
+    // in one step or in many, it comes to the same
+    clickDrawer(0);
+    D.pass(137);
+    const once = D.open[0];
+    D.reset();
+    clickDrawer(0);
+    for (let i = 0; i < 137; i++) D.pass(1);
+    near(D.open[0], once, 1e-9, "137 ms at once or one by one");
+    ok(once > 0 && once < 0.2, "(just on its way)");
+
+    // a click on one that is sliding sends it back, from where it is, in less time
+    clickDrawer(0);
+    eq(D.goal(0), 0, "it turns back");
+    const from = D.open[0];
+    D.pass(D.SLIDE * D.SHORT - 10);
+    ok(D.sliding() && D.open[0] < from, "on its way back: " + D.open[0]);
+    D.pass(11);
+    eq([D.open, D.sliding()], [[0, 0], false], "shut after SHORT of SLIDE: a short way takes no less");
+    // and one that is more out than in is shut by a click, a little out is opened
+    D.take(0);
+    D.moveTo(0, 0.8);
+    D.release();
+    clickDrawer(0);
+    eq(D.goal(0), 0, "more out than in: shut");
+    D.pass(D.SLIDE * 0.8 - 5);
+    ok(D.sliding(), "the shorter way takes less time, in proportion");
+    D.pass(6);
+    eq([D.open, D.sliding()], [[0, 0], false]);
+    D.take(0);
+    D.moveTo(0, 0.3);
+    D.release();
+    clickDrawer(0);
+    eq(D.goal(0), 1, "more in than out: opened");
+    D.reset();
+
+    // the lower one opens by itself, under the upper one; both can be open
+    clickDrawer(1);
+    eq([D.goal(0), D.goal(1)], [null, 1]);
+    D.pass(D.SLIDE);
+    eq(D.open, [0, 1]);
+    follows("the lower one open");
+    clickDrawer(0);
+    D.pass(D.SLIDE / 2);
+    near(D.open[0], 0.5, 1e-9);
+    eq(D.open[1], 1, "the lower one stays open meanwhile");
+    clickDrawer(1);
+    D.pass(D.SLIDE);
+    eq(D.open, [1, 0], "one out, the other in, at the same time");
+    follows("the upper one open");
+
+    // the right button is the camera's: it opens nothing
+    D.reset();
+    drag(stage, 0, 0, drawerPoint(1), 2);
+    eq([D.open, D.sliding()], [[0, 0], false], "the right button opens nothing");
+    ok(!stage.classList.contains("is-holding-drawer"));
+
+    // the loop is what makes time go by
+    clickDrawer(0);
+    M.roll(7000);
+    eq(D.open[0], 0, "(the first frame only starts the clock)");
+    shadows.needsUpdate = M.needsRender = false;
+    M.roll(7016);
+    ok(D.open[0] > 0 && D.open[0] < 0.01, "a frame later it is on its way: " + D.open[0]);
+    follows("in the loop");
+    ok(M.needsRender && shadows.needsUpdate, "and the scene is drawn again");
+    M.roll(67016);
+    ok(D.sliding() && D.open[0] < 0.1, "a frame that took too long counts as a short one: " + D.open[0]);
+    for (let now = 67032; D.sliding() && now < 70000; now += 16) M.roll(now);
+    eq([D.open, D.sliding()], [[1, 0], false], "and frame by frame it gets there");
+    // once it is still, nothing more is drawn
+    shadows.needsUpdate = M.needsRender = false;
+    M.roll(80000);
+    ok(!M.needsRender && !shadows.needsUpdate, "a still drawer asks for no frame");
+});
+
+test("drawers: a drawer can be pulled out and pushed in by hand, and stays where it is let go", () => {
+    const M = w.Monitor3D, D = w.Drawers;
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    const TRAVEL = M.DRAWER_TRAVEL;
+    overDrawers();
+    const [upper, lower] = drawers();
+    const rest = boxOf(upper.userData.front);
+    const frontAt = () => {
+        M.scene.updateMatrixWorld();
+        return boxOf(upper.userData.front).max.z - rest.max.z;
+    };
+    // it is taken by a spot of its front; `where(out)` = the pointer over the place that spot is at, so far out
+    const spot = drawerSpot(0);
+    const where = (out) => M.toScreen(vec(spot.x, spot.y, spot.z + out));
+    const pt = where(0);
+    const far = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+    ok(far(where(40), pt) > 2 * M.DRAWER_SLACK, "(40 units are well over the slack on the page)");
+
+    // pressed, and the pointer hardly moved: still a click in the making
+    const camera = pose();
+    pointerAt("pointerdown", pt);
+    heldMove({ x: pt.x + 2, y: pt.y + 1 });
+    eq([D.held, D.open], [-1, [0, 0]], "within the slack nothing is pulled");
+    // moved for good: taken where it is, and from then on it goes with the pointer
+    shadows.needsUpdate = M.needsRender = false;
+    heldMove(where(40));
+    eq([D.held, D.open, D.sliding()], [0, [0, 0], false], "taken, where it was");
+    ok(stage.classList.contains("is-holding-drawer"), "held");
+    heldMove(where(40 + 300));
+    near(D.open[0], 300 / TRAVEL, 1e-6, "pulled as far as the pointer went over it");
+    near(frontAt(), 300, 1e-3, "its front came out that far: the spot it was taken by stays under the pointer");
+    near(upper.position.z, 300, 1e-3);
+    ok(M.needsRender && shadows.needsUpdate, "the scene is drawn again, with its shadows");
+    eq(D.open[1], 0, "the other one stays");
+    eq(lower.position.z, 0);
+    heldMove(where(40 + 120));
+    near(D.open[0], 120 / TRAVEL, 1e-6, "pushed back in");
+    heldMove(where(40 + 610));
+    near(frontAt(), 610, 1e-3, "and out again");
+    D.pass(3000);
+    near(D.open[0], 610 / TRAVEL, 1e-6, "in the hand it does not slide");
+    // no further than its stop, and no further in than shut
+    heldMove(where(40 + 2000));
+    eq(D.open[0], 1, "it does not come out of the desk");
+    near(frontAt(), TRAVEL, 1e-6);
+    heldMove(where(40 - 700));
+    eq(D.open[0], 0, "nor go into it further than shut");
+    near(frontAt(), 0, 1e-9);
+    heldMove(where(40 + 500));
+    near(D.open[0], 500 / TRAVEL, 1e-6);
+    eq(pose(), camera, "the camera has stayed where it is all along");
+
+    // let go: it stays where it is, and letting go is no click
+    pointerAt("pointerup", where(40 + 500));
+    eq([D.held, D.sliding()], [-1, false], "let go");
+    ok(!stage.classList.contains("is-holding-drawer"));
+    near(D.open[0], 500 / TRAVEL, 1e-6, "where it was left");
+    D.pass(3000);
+    near(D.open[0], 500 / TRAVEL, 1e-6, "and there it stays");
+    heldMove(where(40));
+    near(D.open[0], 500 / TRAVEL, 1e-6, "the pointer moves it no more");
+
+    // a click on it still does what a click does: more out than in, so it goes in
+    clickDrawer(0);
+    eq(D.goal(0), 0);
+    // and one that is sliding can be caught: it stops in the hand, where it is
+    D.pass(100);
+    const caught = D.open[0];
+    ok(caught > 0.3 && caught < 500 / TRAVEL, "on its way in: " + caught);
+    const at = drawerPoint(0), level = drawerSpot(0);
+    pointerAt("pointerdown", at);
+    D.pass(50);
+    ok(D.sliding() && D.open[0] < caught, "a press alone does not stop it");
+    const then = D.open[0];
+    // (the pointer goes 60 units further out over the level it pressed at)
+    heldMove(M.toScreen(vec(level.x, level.y, level.z + 60)));
+    eq([D.held, D.sliding()], [0, false], "caught");
+    near(D.open[0], then, 1e-9, "where it was by then");
+    heldMove(M.toScreen(vec(level.x, level.y, level.z + 160)));
+    near(D.open[0], then + 100 / TRAVEL, 1e-6, "and from there it goes with the pointer");
+    pointerAt("pointerup", M.toScreen(vec(level.x, level.y, level.z + 160)));
+    eq([D.held, D.sliding()], [-1, false]);
+
+    // a press that moved but was let go out of the page's sight (no button down any more) is no click either
+    D.reset();
+    pointerAt("pointerdown", pt);
+    heldMove(where(40));
+    heldMove(where(200));
+    near(D.open[0], 160 / TRAVEL, 1e-6);
+    w.document.dispatchEvent(new w.PointerEvent("pointermove", {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: -1, buttons: 0, clientX: pt.x, clientY: pt.y,
+    }));
+    eq([D.held, D.sliding()], [-1, false], "let go");
+    near(D.open[0], 160 / TRAVEL, 1e-6, "where it was");
+    ok(!stage.classList.contains("is-holding-drawer"));
+
+    // Drawers by itself: what is no drawer, or not in the hand, is not moved
+    D.reset();
+    D.moveTo(0, 0.5);
+    eq(D.open, [0, 0], "not in the hand: not moved");
+    D.take(1);
+    D.moveTo(0, 0.5);
+    eq(D.open, [0, 0], "nor is the one that is not held");
+    D.moveTo(1, NaN);
+    D.moveTo(1, 0.25);
+    eq(D.open, [0, 0.25]);
+    D.toggle(1);
+    eq(D.sliding(), false, "the one in the hand does not slide");
+    D.release();
+    for (const none of [2, -1, 0.5, undefined]) {
+        D.toggle(none);
+        D.take(none);
+    }
+    eq([D.open, D.held, D.sliding()], [[0, 0.25], -1, false], "there are only two");
+    D.toggle(1);
+    D.reset();
+    eq([D.open, D.held, D.sliding(), D.slides], [[0, 0], -1, false, [null, null]], "reset: both shut and still");
+    eq([upper.position.z, lower.position.z], [0, 0]);
+});
+
+test("drawers: a double click on a drawer is two clicks, not a change of view; and they stay as they are without the 3D scene", async () => {
+    const M = w.Monitor3D, D = w.Drawers;
+    // from the far end of the room, a little nearer than its view, with the lower drawer open:
+    // its front is nearer than when shut, so its lower edge is drawn where, shut, the floor is seen
+    D.take(1);
+    D.moveTo(1, 1);
+    D.release();
+    const room = M.poseOf("room");
+    M.applyPose({ target: room.target, theta: 0, phi: room.phi, radius: room.radius * 0.8 });
+    M.markView("custom");
+    M.render();
+    M.scene.updateMatrixWorld();
+    const front = boxOf(drawers()[1].userData.front);
+    const pt = M.toScreen(vec((front.min.x + front.max.x) / 2, front.min.y + 4, front.max.z));
+    pt.x = Math.round(pt.x);
+    pt.y = Math.round(pt.y) - 1;
+    eq(M.drawerAt(pt.x, pt.y), 1, "the open drawer's front");
+    // two clicks there: in, and out again
+    pointerAt("pointerdown", pt);
+    pointerAt("pointerup", pt);
+    eq(D.goal(1), 0, "the first click sends it in");
+    D.pass(D.SLIDE);
+    eq(D.open, [0, 0]);
+    eq(M.hitAt(pt.x, pt.y), { part: "room", code: null }, "where its front was, the floor is seen now");
+    // (had the drawer still been there at the second click:)
+    D.take(1);
+    D.moveTo(1, 1);
+    D.release();
+    pointerAt("pointerdown", pt);
+    pointerAt("pointerup", pt);
+    D.pass(D.SLIDE);
+    eq(D.open, [0, 0], "the second click on it sent it in");
+    eq(M.hitAt(pt.x, pt.y).part, "room");
+    dblclickAt(pt);
+    eq(M.view, "custom", "the double click that those two clicks make moves no camera, though the room is what is there now");
+    // a double click elsewhere is as before
+    dblclickAt(pointOn("poster"));
+    eq(M.view, "poster");
+    // and so is one where a drawer was clicked, once something else was pressed since
+    M.applyPose({ target: room.target, theta: 0, phi: room.phi, radius: room.radius * 0.8 });
+    M.markView("custom");
+    M.render();
+    eq(M.hitAt(pt.x, pt.y).part, "room");
+    drag(M.stage(), 0, 0, pt); // (a click there: on the floor)
+    dblclickAt(pt);
+    eq(M.view, "room", "a double click on the floor goes to the room's view");
+
+    // the CSS monitor has no desk: drawers are left as they are, and are the same when the scene is back
+    D.take(0);
+    D.moveTo(0, 0.6);
+    D.release();
+    D.toggle(1);
+    D.pass(100);
+    const open = D.open.slice();
+    try {
+        await setViewport(600);
+        ok(!M.enabled);
+        eq([D.open, D.sliding()], [open, true], "as they were");
+    } finally {
+        await setViewport(1000);
+    }
+    ok(M.enabled);
+    eq(drawers().map((drawer) => drawer.position.z), open.map((share) => share * M.DRAWER_TRAVEL), "and drawn so again");
+    M.roll(1000);
+    M.roll(1000 + 2 * D.SLIDE); // (too long a frame)
+    for (let now = 3000; D.sliding() && now < 6000; now += 16) M.roll(now);
+    near(D.open[0], 0.6, 1e-9);
+    eq([D.open[1], D.sliding()], [1, false], "the one that was sliding gets there once frames come again");
+});
+
 // --------------------------------------------------------------------- plants
 
 /**

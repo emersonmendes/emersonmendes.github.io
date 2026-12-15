@@ -76,6 +76,10 @@ var DESK_Z1 = 620;
 var DESK_H = 2060;
 var DESK_TOP = 70;
 var FLOOR_Y = GROUND_Y - DESK_H;
+// Its two drawers: how far one comes out of the desk, and how many px the pointer may
+// go with its button down on one before that is pulling it instead of a click
+var DRAWER_TRAVEL = 800;
+var DRAWER_SLACK = 5;
 
 // Picture frame on the desk, at its right end, beyond the mouse pad and a little behind
 // the monitor's front, turned towards whoever sits at the desk
@@ -1201,7 +1205,81 @@ function buildDrive(tower, leds, plastic) {
 
 // ---------------------------------------------------------------------- desk
 
-/** Office desk: laminate top on two metal legs, a modesty panel and a two-drawer unit. */
+/**
+ * What lies in a drawer of the desk (0 = the upper one, 1 = the lower one): pieces
+ * for fuse(). (x, y, z) is the middle of the front end of the tray's floor: things
+ * lie on it from there back (-z), 400 to either side at most.
+ */
+function drawerStuff(drawer, x, y, z) {
+    var rnd = seeded(drawer ? 1987 : 314);
+    var pieces = [];
+    /** A box lying at `at` ({ x, y, z, yaw }), its middle (lx, lz) from there before it is turned. */
+    var lay = function (w, h, d, lx, lz, at, color) {
+        pieces.push(tint(new THREE.BoxGeometry(w, h, d).translate(lx, h / 2, lz).rotateY(at.yaw).translate(at.x, at.y, at.z), color));
+    };
+    /** A round thing lying from `from` along `dir`: stretches [radius at its start, at its end, length, colour], one after the other. */
+    var stick = function (from, dir, stretches) {
+        var along = 0;
+        stretches.forEach(function (s) {
+            pieces.push(tint(aim(new THREE.CylinderGeometry(s[1], s[0], s[2], 8).translate(0, along + s[2] / 2, 0), from, dir), s[3]));
+            along += s[2];
+        });
+    };
+    var METAL = 0xb9bcc0, PAPER = 0xf1efe8, INK = 0x1c1d20;
+    if (drawer === 0) {
+        // a pile of 3.5" disks: the one on top shows its shutter and its label
+        var DISK = { w: 252, h: 9.3, d: 263 };
+        [0x2b2d31, 0x2f4f8f, 0xc9c2ae, 0x9a3030, 0x2b2d31].forEach(function (color, k, all) {
+            var at = { x: x - 235 + (rnd() - 0.5) * 36, y: y + k * DISK.h, z: z - 200 + (rnd() - 0.5) * 36, yaw: (rnd() - 0.5) * 0.36 };
+            lay(DISK.w, DISK.h, DISK.d, 0, 0, at, color);
+            if (k < all.length - 1) return;
+            at.y += DISK.h;
+            lay(128, 1.5, 70, -14, -DISK.d / 2 + 39, at, METAL);
+            lay(196, 1.2, 150, 0, DISK.d / 2 - 81, at, PAPER);
+        });
+        // sticky notes and a rubber
+        lay(213, 42, 213, 0, 0, { x: x + 55, y: y, z: z - 165, yaw: 0.12 }, 0xf1d54a);
+        lay(120, 34, 56, 0, 0, { x: x + 40, y: y, z: z - 400, yaw: -0.45 }, PAPER);
+        // a pencil and two pens
+        stick(new THREE.Vector3(x + 262, y + 10, z - 55), new THREE.Vector3(0.07, 0, -1), [
+            [2, 10, 34, 0xd8b98c], [10, 10, 420, 0xe3b23c], [10.5, 10.5, 24, METAL], [10, 10, 22, 0xd9788a]
+        ]);
+        stick(new THREE.Vector3(x + 322, y + 11, z - 95), new THREE.Vector3(-0.05, 0, -1), [
+            [3, 11, 30, INK], [11, 11, 300, 0x2c56a8], [11.5, 11.5, 90, 0x1b3c7a]
+        ]);
+        stick(new THREE.Vector3(x + 366, y + 11, z - 50), new THREE.Vector3(0.02, 0, -1), [
+            [3, 11, 30, INK], [11, 11, 300, 0xb23a3a], [11.5, 11.5, 90, 0x7e2323]
+        ]);
+        return pieces;
+    }
+    // folders with their papers, one on the other, each with its tab at the side
+    [0x86ad80, 0x7d9cc0, 0xd7b46a].forEach(function (color, k, all) {
+        var at = { x: x - 85, y: y + k * 24, z: z - 455 + (rnd() - 0.5) * 16, yaw: (rnd() - 0.5) * 0.03 };
+        lay(600, 4, 860, 0, 0, at, color);
+        lay(580, 16, 840, 0, 0, { x: at.x, y: at.y + 4, z: at.z, yaw: at.yaw }, PAPER);
+        at.y += 20;
+        lay(600, 4, 860, 0, 0, at, color);
+        lay(30, 4, 170, 315, -60 - k * 185, at, color);
+        if (k === all.length - 1) lay(230, 1.2, 76, -150, 340, { x: at.x, y: at.y + 4, z: at.z, yaw: at.yaw }, PAPER); // (its label)
+    });
+    // a cable, coiled up, and behind it a box of disks
+    for (var turn = 0; turn < 3; turn++) {
+        pieces.push(tint(new THREE.TorusGeometry(60, 8, 8, 28).rotateX(Math.PI / 2)
+            .translate(x + 326 + (rnd() - 0.5) * 8, y + 8 + turn * 15, z - 120 + (rnd() - 0.5) * 8), INK));
+    }
+    var carton = { x: x + 331, y: y, z: z - 395, yaw: 0 };
+    lay(126, 110, 280, 0, 0, carton, 0x3a5fa8);
+    lay(96, 1.5, 120, 0, 60, { x: carton.x, y: y + 110, z: carton.z, yaw: 0 }, PAPER);
+    return pieces;
+}
+
+/**
+ * Office desk: laminate top on two metal legs, a modesty panel and a two-drawer unit,
+ * whose drawers open: group.userData.drawers are the two (upper, lower), each a group
+ * that slides out along z, with `userData.front` (its front panel), `.inside` (the
+ * tray and what lies in it, one fused mesh) and `.room` (the space in the tray).
+ * Every mesh of a drawer has `userData.drawer`, its number.
+ */
 function buildDesk() {
     var group = new THREE.Group();
     group.name = "desk";
@@ -1209,11 +1287,11 @@ function buildDesk() {
     var steel = new THREE.MeshStandardMaterial({ color: 0x8d9197, roughness: 0.45, metalness: 0.35 });
     var pale = new THREE.MeshStandardMaterial({ color: 0xdfe2e6, roughness: 0.45 });
     var chrome = new THREE.MeshStandardMaterial({ color: 0xd0d2d4, roughness: 0.2, metalness: 0.9 });
-    var add = function (mesh, x, y, z) {
+    var add = function (mesh, x, y, z, to) {
         mesh.position.set(x, y, z);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        group.add(mesh);
+        (to || group).add(mesh);
         return mesh;
     };
     var box = function (w, h, d) {
@@ -1244,26 +1322,65 @@ function buildDesk() {
     });
     add(new THREE.Mesh(box(legXs[1] - legXs[0] - 110, 430, 22), steel), cx, under - 215, cz - 300);
 
-    // drawer unit hanging under the right side
-    var DW = 880, DH = 520, DD = 1250;
+    // drawer unit hanging under the right side: a steel carcass, open at the front,
+    // and in it two drawers that slide out (see Drawers in index.js). Each is a group
+    // of its own, which is what moves: its front with the handle, and behind it the
+    // tray with what lies in it
+    var DW = 880, DH = 520, DD = 1250, WALL = 16;
     var dx = legXs[1] - 75 - DW / 2;
     var dFront = cz + 120 + DD / 2;
-    add(new THREE.Mesh(box(DW, DH, DD), steel), dx, under - DH / 2, dFront - DD / 2);
-    [0, 1].forEach(function (i) {
+    var dMid = dFront - DD / 2;
+    [under - WALL / 2, under - DH + WALL / 2].forEach(function (y) { // top and bottom
+        add(new THREE.Mesh(box(DW, WALL, DD), steel), dx, y, dMid);
+    });
+    [-1, 1].forEach(function (side) {
+        add(new THREE.Mesh(box(WALL, DH - 2 * WALL, DD), steel), dx + side * (DW - WALL) / 2, under - DH / 2, dMid);
+    });
+    add(new THREE.Mesh(box(DW - 2 * WALL, DH - 2 * WALL, WALL), steel), dx, under - DH / 2, dFront - DD + WALL / 2);
+
+    var matt = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 });
+    var TRAY = { w: DW - 2 * WALL - 28, h: 150, d: DD - WALL - 30, sheet: 10, color: 0xb4b8be };
+    group.userData.drawers = [0, 1].map(function (i) {
+        var drawer = new THREE.Group();
+        drawer.name = "drawer";
+        var put = function (mesh, x, y, z) {
+            mesh.userData.drawer = i; // (whatever of it is under the pointer, it is this drawer)
+            return add(mesh, x, y, z, drawer);
+        };
         var y = under - 10 - 120 - i * 250;
-        add(new THREE.Mesh(box(DW - 24, 240, 24), pale), dx, y, dFront + 12);
+        var front = put(new THREE.Mesh(box(DW - 24, 240, 24), pale), dx, y, dFront + 12);
         // handle: a bar with a bow hanging under it
-        var bar = add(new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 300, 12), pale), dx + 60, y + 30, dFront + 52);
+        var bar = put(new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 300, 12), pale), dx + 60, y + 30, dFront + 52);
         bar.rotation.z = Math.PI / 2;
-        var bow = add(new THREE.Mesh(new THREE.TorusGeometry(150, 13, 10, 32, Math.PI), pale), dx + 60, y + 30, dFront + 52);
+        var bow = put(new THREE.Mesh(new THREE.TorusGeometry(150, 13, 10, 32, Math.PI), pale), dx + 60, y + 30, dFront + 52);
         bow.rotation.z = Math.PI;
         bow.scale.y = 0.42;
         [-1, 1].forEach(function (side) {
-            add(new THREE.Mesh(box(26, 26, 30), pale), dx + 60 + side * 150, y + 30, dFront + 38);
+            put(new THREE.Mesh(box(26, 26, 30), pale), dx + 60 + side * 150, y + 30, dFront + 38);
         });
+        if (i === 0) { // the lock is in the upper one
+            var lock = put(new THREE.Mesh(new THREE.CylinderGeometry(17, 17, 12, 20), chrome), dx - 250, under - 110, dFront + 28);
+            lock.rotation.x = Math.PI / 2;
+        }
+        // the tray behind the front: a bottom, two sides with their runners, a back
+        var bottom = y - 108, tz = dFront - TRAY.d / 2;
+        var pieces = [
+            boxAt(TRAY.w, TRAY.sheet, TRAY.d, dx, bottom + TRAY.sheet / 2, tz, TRAY.color),
+            boxAt(TRAY.w, TRAY.h, TRAY.sheet, dx, bottom + TRAY.h / 2, dFront - TRAY.d + TRAY.sheet / 2, TRAY.color)
+        ];
+        [-1, 1].forEach(function (side) {
+            pieces.push(boxAt(TRAY.sheet, TRAY.h, TRAY.d, dx + side * (TRAY.w - TRAY.sheet) / 2, bottom + TRAY.h / 2, tz, TRAY.color));
+            pieces.push(boxAt(6, 36, TRAY.d - 40, dx + side * (TRAY.w / 2 + 3), bottom + 70, tz, 0x8d9197));
+        });
+        var inside = put(fuse(pieces.concat(drawerStuff(i, dx, bottom + TRAY.sheet, dFront)), matt), 0, 0, 0);
+        drawer.userData.index = i;
+        drawer.userData.front = front;
+        drawer.userData.inside = inside;
+        // (how much room there is for things in it: across, and from its front to its back)
+        drawer.userData.room = { w: TRAY.w - 2 * TRAY.sheet, d: TRAY.d - TRAY.sheet, floor: bottom + TRAY.sheet };
+        group.add(drawer);
+        return drawer;
     });
-    var lock = add(new THREE.Mesh(new THREE.CylinderGeometry(17, 17, 12, 20), chrome), dx - 250, under - 110, dFront + 28);
-    lock.rotation.x = Math.PI / 2;
 
     return group;
 }
@@ -3911,6 +4028,9 @@ var Monitor3D = {
     MOVE_MS: 800,
     ZOOM_CLEAR: ZOOM_CLEAR,
     ROAM_RADIUS: ROAM_RADIUS,
+    /** How far a drawer of the desk comes out, and how many px a press on one may go before it is a pull. */
+    DRAWER_TRAVEL: DRAWER_TRAVEL,
+    DRAWER_SLACK: DRAWER_SLACK,
     roamCentre: new THREE.Vector3().fromArray(ROAM_CENTRE),
     THREE: THREE,
     camera: null,
@@ -4372,6 +4492,41 @@ var Monitor3D = {
         window.Guitar.pass(ms);
     },
 
+    /** The drawer of the desk (0 = the upper one, 1 = the lower one) that what cast() has just met is of, or null. */
+    drawerOf: function (hit) {
+        var drawer = hit.object.userData.drawer;
+        return typeof drawer === "number" ? drawer : null;
+    },
+
+    /**
+     * The drawer of the desk that is drawn at a point of the page (its front, its
+     * handle, its tray or anything in it): 0 = the upper one, 1 = the lower one.
+     * Null elsewhere, also where something stands in front of it.
+     */
+    drawerAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return hit ? Monitor3D.drawerOf(hit) : null;
+    },
+
+    /** The desk's drawers follow Drawers (index.js): each is as far out as that says. */
+    syncDrawers: function () {
+        var drawers = Monitor3D.parts.desk.userData.drawers, moved = false;
+        for (var i = 0; i < drawers.length; i++) {
+            var z = DRAWER_TRAVEL * window.Drawers.open[i];
+            if (drawers[i].position.z === z) continue;
+            drawers[i].position.z = z;
+            moved = true;
+        }
+        Monitor3D.requestRender(moved);
+    },
+
+    /** The drawers that slide by themselves roll on for as long as the last frame took (Drawers keeps where they are). */
+    roll: function (now) {
+        var ms = Monitor3D.rolledAt ? Math.min(now - Monitor3D.rolledAt, 100) : 0;
+        Monitor3D.rolledAt = now;
+        window.Drawers.pass(ms);
+    },
+
     /** The medal of the model follows Medal (index.js): it hangs as far aside as that says. */
     syncMedal: function () {
         Monitor3D.parts.medal.userData.hang.rotation.z = window.Medal.angle;
@@ -4596,6 +4751,7 @@ var Monitor3D = {
         window.Guitar.onChange = Monitor3D.syncStrings;
         window.Medal.onChange = Monitor3D.syncMedal;
         window.Drive.onChange = Monitor3D.syncDrive;
+        window.Drawers.onChange = Monitor3D.syncDrawers;
         Monitor3D.foliage = [parts.shelf.userData.leaves, parts.plant.userData.leaves];
         scene.add(Monitor3D.screenMesh);
         for (var name in parts) scene.add(parts[name]);
@@ -4728,6 +4884,14 @@ var Monitor3D = {
         // by as much as the pointer goes around it, along the wall
         var hung = null; // pointer id, how far off the wall it was taken, and its angle less the pointer's bearing from the peg
         var strum = null; // pointer id, and how far across the strings the pointer is (see cross() of the guitar), null off their length
+        // A drawer of the desk: a click on it opens or shuts it. With the button held
+        // down and the pointer moved, it is pulled instead: it then goes with the
+        // pointer, in and out, at the height it was taken at
+        // pointer id, which drawer, that height, where the button went down, whether the
+        // pointer has `moved` since (no click then) and, once the drawer is being pulled
+        // (`taken`), how far out it is less how near the pointer's spot is
+        var pull = null;
+        var drawerPress = null; // where the last press of a button was, if that was on a drawer
         var across = function (ray) {
             var at = Monitor3D.parts.guitar.userData.cross(ray);
             // (a ray that only grazes their plane meets it far away: that is beside them all)
@@ -4743,6 +4907,20 @@ var Monitor3D = {
             }
         };
         var slide = function (e) {
+            if (pull && e.pointerId === pull.id) {
+                if (!e.buttons) return drop(e);
+                if (!pull.moved && Math.abs(e.clientX - pull.x) + Math.abs(e.clientY - pull.y) < DRAWER_SLACK) return;
+                pull.moved = true;
+                var spot = onLevel(e, pull.level);
+                if (!spot) return;
+                if (!pull.taken) { // (taken where it is by now: it may have been sliding)
+                    pull.taken = true;
+                    pull.lead = DRAWER_TRAVEL * window.Drawers.open[pull.drawer] - spot.z;
+                    window.Drawers.take(pull.drawer);
+                }
+                window.Drawers.moveTo(pull.drawer, (spot.z + pull.lead) / DRAWER_TRAVEL);
+                return;
+            }
             if (hung && e.pointerId === hung.id) {
                 if (!e.buttons) return drop(e);
                 var bearing = Monitor3D.hangAt(Monitor3D.rayAt(e.clientX, e.clientY), hung.z);
@@ -4777,6 +4955,13 @@ var Monitor3D = {
                 stage.classList.remove("is-holding-medal");
                 window.Medal.release();
             }
+            if (pull && e.pointerId === pull.id) {
+                var pulled = pull;
+                pull = null;
+                stage.classList.remove("is-holding-drawer");
+                if (pulled.taken) window.Drawers.release();
+                else if (!pulled.moved && e.type === "pointerup") window.Drawers.toggle(pulled.drawer); // (it was a click)
+            }
         };
         /** A thing of the scene is taken with the pointer, which it then follows (also out of the window). */
         var take = function (e, cls) {
@@ -4790,6 +4975,7 @@ var Monitor3D = {
             if (hint) hint.classList.add("is-hidden");
         };
         stage.addEventListener("pointerdown", function (e) {
+            drawerPress = null;
             var hit = e.button === 0 && Monitor3D.enabled ? Monitor3D.cast(e.clientX, e.clientY) : null;
             if (!hit) return;
             var code = hit.object.userData.code;
@@ -4823,11 +5009,15 @@ var Monitor3D = {
                 strum = { id: e.pointerId, at: string === null ? across(Monitor3D.raycaster.ray) : string };
                 take(e, "is-strumming");
                 if (string !== null) window.Guitar.pluck(string);
+            } else if (Monitor3D.drawerOf(hit) !== null && !grip && !swing && !strum && !hung && !pull) {
+                pull = { id: e.pointerId, drawer: Monitor3D.drawerOf(hit), level: hit.point.y, x: e.clientX, y: e.clientY, moved: false, taken: false, lead: 0 };
+                drawerPress = { x: e.clientX, y: e.clientY };
+                take(e, "is-holding-drawer");
             }
         }, true);
         var last = null; // where the pointer was at its last move over the scene
         stage.addEventListener("pointermove", function (e) {
-            var hit = Monitor3D.interacting || grip || swing || strum || hung ? null : Monitor3D.cast(e.clientX, e.clientY);
+            var hit = Monitor3D.interacting || grip || swing || strum || hung || pull ? null : Monitor3D.cast(e.clientX, e.clientY);
             // (a leaf gives way to the pointer that goes over it, whatever else it is doing there)
             if (last && !e.buttons) Monitor3D.brush(hit, e.clientX - last.x, e.clientY - last.y);
             last = { x: e.clientX, y: e.clientY };
@@ -4840,6 +5030,7 @@ var Monitor3D = {
             stage.classList.toggle("is-over-arm", control === "arm");
             stage.classList.toggle("is-over-drive", !!hit && hit.object.userData.drive === true);
             stage.classList.toggle("is-over-medal", !!hit && hit.object.userData.hangs === true);
+            stage.classList.toggle("is-over-drawer", !!hit && Monitor3D.drawerOf(hit) !== null);
             stage.classList.toggle("is-over-string", !!hit && Monitor3D.stringOf(hit) !== null);
         });
         window.addEventListener("pointermove", slide, true);
@@ -4850,11 +5041,13 @@ var Monitor3D = {
 
         // A double click on one of the models zooms in on it. Not on the terminal (it
         // selects a word there), on a button, on a key, on the record player's knob or
-        // on the tower's CD-ROM drive: those were two clicks. Nor on a string of the
-        // guitar seen from as near as its own view: there it is played, and the camera
-        // must stay where it is
+        // on the tower's CD-ROM drive or on a drawer of the desk: those were two clicks
+        // (and the drawer may have slid away from under the pointer by now, so it is the
+        // press there that tells). Nor on a string of the guitar seen from as near as its
+        // own view: there it is played, and the camera must stay where it is
         stage.addEventListener("dblclick", function (e) {
             if (e.target.closest(".crt-screen, button")) return;
+            if (drawerPress && Math.abs(e.clientX - drawerPress.x) + Math.abs(e.clientY - drawerPress.y) < DRAWER_SLACK) return;
             var hit = Monitor3D.hitAt(e.clientX, e.clientY);
             var knob = Monitor3D.turntableAt(e.clientX, e.clientY);
             if (knob && knob.control === "knob") return;
@@ -4958,6 +5151,7 @@ var Monitor3D = {
         Monitor3D.syncTurntable();
         Monitor3D.syncStrings();
         Monitor3D.syncDrive();
+        Monitor3D.syncDrawers();
         Monitor3D.resize();
         if (Monitor3D.view === "custom") Monitor3D.render();
         else Monitor3D.setView(Monitor3D.view, false);
@@ -5084,7 +5278,7 @@ var Monitor3D = {
 
     loop: function () {
         cancelAnimationFrame(Monitor3D.raf);
-        Monitor3D.spunAt = Monitor3D.rangAt = Monitor3D.dangledAt = Monitor3D.rustledAt = Monitor3D.glidAt = 0;
+        Monitor3D.spunAt = Monitor3D.rangAt = Monitor3D.dangledAt = Monitor3D.rustledAt = Monitor3D.glidAt = Monitor3D.rolledAt = 0;
         Monitor3D.waftedAt = -Infinity;
         var frame = function (now) {
             if (!Monitor3D.enabled) return;
@@ -5095,7 +5289,8 @@ var Monitor3D = {
             Monitor3D.ring(now); // (and while a string of the guitar swings,
             Monitor3D.dangle(now); // the medal on the wall,
             Monitor3D.rustle(now); // or a leaf that was touched,
-            Monitor3D.glide(now); // or the tray of the tower's drive goes out or in)
+            Monitor3D.glide(now); // or the tray of the tower's drive goes out or in,
+            Monitor3D.roll(now); // or a drawer of the desk slides)
             Monitor3D.waft(now); // (and so does the steam over the mug, while it is in sight)
             if (Monitor3D.needsRender) Monitor3D.render();
         };
