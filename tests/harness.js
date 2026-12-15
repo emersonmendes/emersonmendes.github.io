@@ -251,6 +251,7 @@ function reset() {
     w.Turntable.reset(); // the record player off, its arm on its rest, the record still
     w.Guitar.reset(); // the guitar's strings still and silent
     w.Medal.reset(); // the medal hanging straight and still
+    w.Pennants.reset(); // and so the pennants on the door
     w.Drive.reset(); // the tray of the tower's CD-ROM drive shut, the drive idle
     w.Drawers.reset(); // the desk's drawers shut
     w.Lid.reset(); // the record player's dust cover open

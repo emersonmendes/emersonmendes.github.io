@@ -6171,7 +6171,7 @@ test("door: a door stands shut in the wall opposite the desk; from behind that w
     M.applyPose({ target: vec(middle, walls.floor + 110 * TT_CM, walls.front), theta: Math.PI - 0.5, phi: 1.35, radius: 6000 });
     M.markView("custom");
     M.render();
-    const onLeaf = M.toScreen(vec(middle + 300, walls.floor + 150 * TT_CM, leaf.min.z));
+    const onLeaf = M.toScreen(vec(middle + 27 * TT_CM, walls.floor + 150 * TT_CM, leaf.min.z));
     eq(M.hitAt(onLeaf.x, onLeaf.y), { part: "door", code: null }, "the door is in sight");
     dblclickAt(onLeaf);
     eq(M.view, "door", "double click on the door");
@@ -6191,7 +6191,7 @@ test("door: a door stands shut in the wall opposite the desk; from behind that w
         for (let j = 1; j < 8; j++) {
             const pt = { x: Math.round(stage.clientWidth * i / 8), y: Math.round(stage.clientHeight * j / 8) };
             const hit = M.hitAt(pt.x, pt.y);
-            ok(hit && ["door", "room"].includes(hit.part), "only the door and the wall are seen: " + JSON.stringify([pt, hit]));
+            ok(hit && ["door", "pennants", "room"].includes(hit.part), "only the door, what hangs on it and the wall are seen: " + JSON.stringify([pt, hit]));
         }
     }
     eq(M.controls.minDistance, view.min, "the view sets how close the camera may orbit");
@@ -6204,15 +6204,236 @@ test("door: a door stands shut in the wall opposite the desk; from behind that w
     M.markView("custom");
     M.render();
     ok(M.camera.position.z > walls.front, "the camera is behind the front wall");
-    ok(!M.parts.door.visible, "the door is not drawn");
+    ok(!M.parts.door.visible && !M.parts.pennants.visible, "the door is not drawn, nor what hangs on it");
     const through = M.toScreen(vec(middle, walls.floor + 110 * TT_CM, leaf.min.z));
     ok(inWindow(through), "(where it would be)");
     const seen = M.hitAt(through.x, through.y);
-    ok(seen && seen.part !== "door", "and what is in the room is seen through its place: " + JSON.stringify(seen));
+    ok(seen && !["door", "pennants"].includes(seen.part), "and what is in the room is seen through its place: " + JSON.stringify(seen));
     ok(!M.switchAt(M.toScreen(d.rocker.getWorldPosition(vec())).x, M.toScreen(d.rocker.getWorldPosition(vec())).y), "nor is the switch worked from out there");
     M.setView("free");
     M.render();
-    ok(M.parts.door.visible, "back in the room, it is there again");
+    ok(M.parts.door.visible && M.parts.pennants.visible, "back in the room, it is there again");
+});
+
+// ------------------------------------------------------------------- pennants
+
+/** The two pennants on the door (0 = Guarani, 1 = Flamengo): their groups, whose origin is where the cord lies on the hook. */
+const pennants = () => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.parts.pennants.userData.each;
+};
+/** Page point of a spot of a pennant's middle line, `down` cm under its hook, with the pennant hanging at an angle (as Pennants.angle). */
+const pennantPoint = (i, down, angle = 0) => w.Monitor3D.toScreen(pennants()[i].localToWorld(vec(down * Math.sin(angle), -down * Math.cos(angle), 1.4)));
+
+test("pennants: Guarani's and Flamengo's hang on the door, one under the other, each by its cord from a hook", async () => {
+    const M = w.Monitor3D, d = door(), each = pennants();
+    const stage = w.document.getElementById("stage3d");
+    await waitFor(() => M.parts.pennants.userData.loaded, 20000, "the prints");
+    eq(each.map((p) => p.userData.name), ["guarani", "flamengo"], "Guarani above, Flamengo below");
+    const leaf = boxOf(d.leaf), handle = boxOf(d.handle), casing = boxOf(d.casing);
+    const middle = (leaf.min.x + leaf.max.x) / 2;
+    const boxes = each.map((p) => ({ cloth: boxOf(p.userData.cloth), trim: boxOf(p.userData.trim), hook: boxOf(p.userData.hook) }));
+    boxes.forEach(({ cloth, trim, hook }, i) => {
+        near((cloth.min.x + cloth.max.x) / 2, middle, 1, "in the middle of the door (" + i + ")");
+        ok(trim.min.x > leaf.min.x && trim.max.x < leaf.max.x && trim.min.y > leaf.min.y && hook.max.y < leaf.max.y, "on its leaf (" + i + ")");
+        near((cloth.max.x - cloth.min.x) / TT_CM, 30, 1.5, "30 cm wide (" + i + ")");
+        ok((cloth.max.y - cloth.min.y) / TT_CM > 38 && (cloth.max.y - cloth.min.y) / TT_CM < 46, "and higher than wide (" + i + ")");
+        // braid, fringe and tassels go around the cloth, at the sides and below; the cord goes up to the hook
+        ok(trim.min.x < cloth.min.x - 2 * TT_CM && trim.max.x > cloth.max.x + 2 * TT_CM, "a fringe at its sides (" + i + ")");
+        ok(trim.min.y < cloth.min.y - 3 * TT_CM && trim.min.y > cloth.min.y - 6 * TT_CM, "and under its tip (" + i + ")");
+        ok(trim.max.y > cloth.max.y + 8 * TT_CM && trim.max.y < hook.max.y && trim.max.y > hook.min.y, "its cord goes up to the hook (" + i + ")");
+        // before the door, behind the lever of its handle: it can swing past under it
+        ok(hook.max.z > leaf.min.z - 1 && hook.min.z < trim.max.z, "the hook stands out of the door (" + i + ")");
+        ok(trim.max.z < leaf.min.z, "it hangs clear of the door (" + i + ")");
+        ok(cloth.min.z > handle.min.z, "nearer to it than the handle's lever (" + i + ")");
+        const pos = each[i].userData.trim.geometry.attributes.position.array, normal = each[i].userData.trim.geometry.attributes.normal.array;
+        ok(pos.every(isFinite) && normal.every(isFinite), "a sound geometry (" + i + ")");
+    });
+    ok(boxes[0].trim.min.y > boxes[1].hook.max.y, "the upper one ends over the hook of the lower one");
+    ok(boxes[1].trim.min.x > handle.max.x, "the lower one is clear of the handle");
+    ok(casing.max.y > boxes[0].hook.max.y, "under the top of the casing");
+    // (the light that casts the room's shadows does not shine on this wall: theirs are painted)
+    M.parts.pennants.traverse((o) => { if (o.isMesh) ok(!o.castShadow, "no shadow to be worked out"); });
+
+    // the prints: one picture, of which each cloth shows its own half the right way up
+    const map = each[0].userData.cloth.material.map;
+    ok(each[1].userData.cloth.material.map === map, "one picture for both");
+    eq([map.image.width, map.image.height], [2180, 1556]);
+    const canvas = w.document.createElement("canvas");
+    canvas.width = map.image.width;
+    canvas.height = map.image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(map.image, 0, 0);
+    /** The colour printed on a pennant at a place of it (cm from the middle of the top edge of its cloth, y up). */
+    const colour = (i, x, y) => {
+        const { cloth } = each[i].userData, pos = cloth.geometry.attributes.position, uv = cloth.geometry.attributes.uv;
+        const top = i ? -13.5 : -14.8;
+        let best = 0, far = Infinity;
+        for (let k = 0; k < pos.count; k++) {
+            const off = Math.hypot(pos.getX(k) - x, pos.getY(k) - top - y);
+            if (off < far) [best, far] = [k, off];
+        }
+        ok(far < 1, "(there is cloth there)");
+        const [r, g, b] = ctx.getImageData(Math.round(uv.getX(best) * canvas.width), Math.round((1 - uv.getY(best)) * canvas.height), 1, 1).data;
+        return r > 150 && g > 150 && b > 150 ? "white" : r > 130 && g < 80 ? "red" : b > 90 && r < 60 ? "blue" : r < 60 && g < 60 && b < 60 ? "black" : [r, g, b].join();
+    };
+    eq([colour(0, 13, -2), colour(0, 0, -32.5), colour(0, 8, -13), colour(0, -10, -13)], ["white", "blue", "blue", "blue"], "Guarani: white cloth, blue shield");
+    eq([colour(1, 13, -6), colour(1, 13, -14), colour(1, 13, -22), colour(1, 13, -28), colour(1, 0, -38)], ["black", "red", "black", "red", "black"], "Flamengo: red and black stripes");
+
+    // each has a view of its own, which a double click on it goes to; from the door's view both are in sight
+    M.setView("door");
+    M.render();
+    for (const i of [0, 1]) {
+        M.setView("door");
+        M.render();
+        const pt = pennantPoint(i, 35);
+        eq(M.hitAt(pt.x, pt.y), { part: "pennants", code: null });
+        eq(M.pennantAt(pt.x, pt.y), i);
+        dblclickAt(pt);
+        const name = each[i].userData.name;
+        eq(M.view, name, "a double click on it zooms in on it");
+        const r = drawnBox(boxCorners(boxes[i].trim.min, boxes[i].hook.max));
+        ok(r.top > 0 && r.bottom < stage.clientHeight && r.left > 0 && r.right < stage.clientWidth, name + " is whole in the window: " + JSON.stringify(r));
+        ok(r.bottom - r.top > 0.75 * stage.clientHeight, "and fills it: " + JSON.stringify(r));
+        ok(M.poseOf(name).min < M.poseOf(name).radius, "room to come closer");
+        const now = pennantPoint(i, 35);
+        eq([M.pennantAt(now.x, now.y), w.Pennants.angle[i]], [i, 0], "and it has not moved");
+    }
+});
+
+test("pennants: either can be pulled aside, and let go it swings until it hangs straight again; the other stays still", async () => {
+    const M = w.Monitor3D, N = w.Pennants, each = pennants();
+    const stage = w.document.getElementById("stage3d");
+    const shadows = M.webgl.shadowMap;
+    stage.setPointerCapture = stage.releasePointerCapture = () => {};
+    for (const i of [0, 1]) {
+        const other = 1 - i, { hang, cloth, hook } = each[i].userData, reach = N.EACH[i].reach;
+        M.setView("door");
+        M.render();
+        const camera = pose(), fixed = boxOf(hook);
+        const middle = () => {
+            M.scene.updateMatrixWorld();
+            return hang.localToWorld(vec(0, -35, 0));
+        };
+        const rest = middle();
+
+        // the pointer shows that it can be taken: the cloth, its fringe, its cord; not the door beside it
+        pointerAt("pointermove", pennantPoint(i, 35));
+        ok(stage.classList.contains("is-over-pennant"), "over its cloth");
+        const size = boxOf(cloth);
+        const onFringe = M.toScreen(each[i].localToWorld(vec((size.max.x - size.min.x) / 2 / TT_CM + 1.8, -30, 1.4)));
+        pointerAt("pointermove", onFringe);
+        ok(stage.classList.contains("is-over-pennant"), "over its fringe");
+        const onCord = M.toScreen(each[i].localToWorld(vec(8, -7, 0)));
+        eq(M.pennantAt(onCord.x, onCord.y), i, "its cord is part of it");
+        const beside = M.toScreen(each[i].localToWorld(vec(-27, -20, 0)));
+        pointerAt("pointermove", beside);
+        ok(!stage.classList.contains("is-over-pennant"), "not over the door beside it");
+        eq(M.hitAt(beside.x, beside.y), { part: "door", code: null });
+
+        // taken, and pulled to the right: further left along the wall's x, as this wall is seen from the room
+        pointerAt("pointerdown", pennantPoint(i, 35));
+        eq([N.held, N.angle[i]], [i, 0], "in the hand, where it hung");
+        ok(stage.classList.contains("is-holding-pennant"), "held");
+        shadows.needsUpdate = M.needsRender = false;
+        const aside = 0.8 * reach;
+        heldMove(pennantPoint(i, 35, aside));
+        near(N.angle[i], aside, 0.01, "as far aside as the pointer went around its hook");
+        near(hang.rotation.z, N.angle[i], 1e-9, "and so the model");
+        ok(M.toScreen(middle()).x > M.toScreen(rest).x + 20 && middle().y > rest.y, "to the right in the window, and a little up");
+        near(middle().z, rest.z, 1e-6, "along the door");
+        near(middle().distanceTo(each[i].getWorldPosition(vec())), 35 * TT_CM, 0.01, "as far from its hook as ever");
+        eq(boxOf(hook), fixed, "the hook stays");
+        ok(M.needsRender && !shadows.needsUpdate, "drawn again, without working out the shadows");
+        heldMove(pennantPoint(i, 35, -aside));
+        near(N.angle[i], -aside, 0.01, "to the left");
+        heldMove(pennantPoint(i, 35, 1.4));
+        eq(N.angle[i], reach, "no further than it may go");
+        N.pass(500);
+        eq([N.angle[i], N.speed[i]], [reach, 0], "in the hand it does not swing");
+        eq([N.angle[other], N.speed[other]], [0, 0], "the other one stays still");
+        eq(pose(), camera, "and so does the camera");
+
+        // let go: to and fro, less and less, until it is still
+        pointerAt("pointerup", pennantPoint(i, 35, reach));
+        eq([N.held, N.swinging(i), N.swinging(other), N.swinging()], [-1, true, false, true], "let go");
+        ok(!stage.classList.contains("is-holding-pennant"));
+        const turns = [], passes = [];
+        let last = N.angle[i], rising = false, ms = 0;
+        for (; ms < 40000 && N.swinging(); ms += 5) {
+            N.pass(5);
+            if (last * N.angle[i] < 0) passes.push(ms);
+            if (N.swinging() && N.angle[i] !== last && (N.angle[i] > last) !== rising) {
+                turns.push(last);
+                rising = !rising;
+            }
+            last = N.angle[i];
+        }
+        ok(turns.length > 8, "to and fro many times: " + turns.length);
+        turns.forEach((turn, k) => {
+            ok(Math.abs(turn) < Math.abs(k ? turns[k - 1] : reach) + 1e-9, "less far each time (" + k + "): " + turn);
+            if (k) ok(turn * turns[k - 1] < 0, "from one side to the other (" + k + ")");
+        });
+        const half = Math.PI * Math.sqrt(N.EACH[i].length / N.GRAVITY) * 1000;
+        near(passes[passes.length - 1] - passes[passes.length - 2], half, 30, "as fast as a pendulum of its length");
+        ok(ms > 4000 && ms < 20000, "it takes some seconds to come to rest: " + ms);
+        eq([N.angle[i], N.speed[i], hang.rotation.z], [0, 0, 0], "hanging straight");
+        near(middle().distanceTo(rest), 0, 1e-6, "where it hung before");
+        eq(N.angle[other], 0);
+    }
+    eq(sound.made.length, 0, "they make no sound");
+
+    // both at once, and the loop is what makes time go by
+    for (const i of [0, 1]) {
+        N.take(i);
+        N.moveTo(i ? -0.3 : 0.5);
+        M.sway(5000);
+        eq(N.angle[i], i ? -0.3 : 0.5, "(in the hand no frame moves it)");
+        N.release();
+        M.sway(5000);
+    }
+    eq(N.angle, [0.5, -0.3], "(no time has gone by)");
+    M.needsRender = false;
+    M.sway(5016);
+    ok(N.angle[0] < 0.5 && N.angle[0] > 0.45 && N.angle[1] > -0.3 && N.angle[1] < -0.25, "both on their way: " + N.angle);
+    ok(M.needsRender, "and the scene is drawn again");
+    M.sway(65016);
+    ok(N.swinging(0) && N.swinging(1), "a frame that took too long counts as a short one");
+    // one caught as it swings stays where it was caught, in the hand
+    const caught = N.angle[0];
+    N.take(0);
+    N.pass(50);
+    eq([N.angle[0], N.swinging(0), N.swinging(1)], [caught, false, true], "caught");
+    N.release();
+
+    // the CSS monitor has no door: they are put to rest
+    try {
+        await setViewport(600);
+        eq([N.angle, N.speed, N.held], [[0, 0], [0, 0], -1], "at rest without the 3D scene");
+    } finally {
+        await setViewport(1000);
+    }
+});
+
+test("pennants: pulled as far aside as it goes, the lower one stays clear of the door's handle", () => {
+    const M = w.Monitor3D, N = w.Pennants, d = door();
+    const handle = boxOf(d.handle), leaf = boxOf(d.leaf);
+    N.take(1);
+    N.moveTo(9);
+    const { trim } = pennants()[1].userData;
+    const at = trim.geometry.attributes.position, p = vec();
+    // (what of the handle stands between the pennant and the door: the shaft of its lever, its rose and the keyhole's)
+    const shaft = { x: (handle.min.x + 2.7 * TT_CM), y: roomWalls().floor + 101 * TT_CM };
+    let nearest = Infinity, deep = Infinity;
+    for (let i = 0; i < at.count; i++) {
+        trim.localToWorld(p.fromBufferAttribute(at, i));
+        nearest = Math.min(nearest, Math.hypot(p.x - shaft.x, p.y - shaft.y), Math.hypot(p.x - shaft.x, p.y - shaft.y + 11 * TT_CM));
+        if (Math.abs(p.y - shaft.y) < 1.5 * TT_CM) deep = Math.min(deep, p.z);
+    }
+    ok(nearest > 2.7 * TT_CM, "clear of its rose and of the keyhole: " + nearest / TT_CM);
+    ok(deep > handle.min.z + 1.7 * TT_CM, "and behind its lever: " + (deep - handle.min.z) / TT_CM);
+    ok(deep < leaf.min.z, "before the door");
+    N.release();
 });
 
 test("blind: the cord in the hand pulls it up as far as the pointer takes the tassel, and it stays where it is let go", () => {

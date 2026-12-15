@@ -191,6 +191,34 @@ var LAMP = { x: (ROOM_X0 + ROOM_X1) / 2, z: ROOM_Z0 + 180 * CM, cord: 38, r: 17,
 // middle, and how high (cm)
 var DOOR = { x: 2500, w: 82, h: 203, casing: 6 };
 var SWITCH = { x: 66, y: 108, w: 8, h: 12 };
+// The two football pennants on the door (which swing: Pennants in index.js has them in
+// the same order). Their prints are one picture, PENNANT_SHEET px. Of each: how high over
+// the floor it hangs from its hook, how far under that the top of its cloth is, how deep
+// the door's face is where the hook is fixed (cm: on a rail, or on a panel) and the
+// colour of its cord and fringe; in the picture, `at` = the middle of the cloth's top
+// edge, `scale` = px to the centimetre, and the outline of the cloth's right half from
+// that point, in px, y down: `edge` from the top corner down to the tip, `crown` its top
+// edge from the middle out
+var PENNANT_PRINTS = "pennants.jpg";
+var PENNANT_SHEET = { w: 2180, h: 1556 };
+var PENNANTS = [
+    {
+        name: "guarani", y: 193.8, drop: 14.8, wall: 1.9, color: 0x1436d8, at: [560, 94], scale: 35.9,
+        edge: [[548, 0], [548, 942], [542, 997], [511, 1052], [461, 1097], [0, 1447]],
+        crown: [[0, -80], [30, -79], [58, -76], [87, -69], [116, -58], [146, -42], [176, -24], [206, -8], [236, 0], [548, 0]]
+    },
+    {
+        name: "flamengo", y: 126.2, drop: 13.5, wall: 1.1, color: 0xe01f1c, at: [1650, 8], scale: 34.6,
+        edge: [[520, 0], [520, 888], [507, 948], [475, 1028], [425, 1098], [357, 1153], [0, 1443]],
+        crown: [[0, 0], [520, 0]]
+    }
+];
+// How far from the door's back they hang (cm): clear of its rails, behind the lever of
+// its handle; and where their shadow is painted, just over the rails
+var PENNANT_Z = { plane: 3, shade: 1.93 };
+// Only what light the room throws back gets to that wall, and the pennants' colours would
+// be dull in it: they take this much more of it than a thing of their colour does
+var PENNANT_BRIGHT = 1.75;
 /**
  * How light the room is. As the page starts (lamp on, blind down with its slats
  * open) the lights are at `key`, `fill` and `around` (the reflections of a bright
@@ -309,7 +337,7 @@ var ROAM_RADIUS = 8000;
 var PART_VIEW = {
     monitor: "front", keyboard: "keyboard", mouse: "mouse", tower: "tower", frame: "frame", mug: "mug",
     shelf: "shelf", poster: "poster", medal: "medal", guitar: "guitar", plant: "plant", turntable: "turntable",
-    blind: "blind", door: "door", lamp: "room", room: "room"
+    blind: "blind", door: "door", pennants: "door", lamp: "room", room: "room"
 };
 /** The scenery's views: from which side (theta, phi) each item is looked at, and how much air around it. */
 var SCENERY_VIEW = {
@@ -2834,6 +2862,307 @@ function buildDoor() {
     return group;
 }
 
+// ------------------------------------------------------------------ pennants
+
+/**
+ * A twisted cord along a line of points (centimetres; it may bend along the door but
+ * must not run straight out of it), `r` thick: three strands that go round once every
+ * `pitch`, lit on their backs (`light`) and dark between them (`dark`). `sides` and
+ * `turns` = how finely it is cut: around, and along each pitch.
+ */
+function cordAlong(points, r, pitch, light, dark, sides, turns) {
+    var line = new THREE.CurvePath();
+    for (var i = 1; i < points.length; i++) line.add(new THREE.LineCurve3(points[i - 1], points[i]));
+    var length = line.getLength(), rings = Math.max(2, Math.ceil(length / pitch * turns));
+    var a = new THREE.Color(dark), b = new THREE.Color(light), mix = new THREE.Color();
+    var out = new THREE.Vector3(0, 0, 1);
+    var pos = [], col = [], idx = [];
+    for (i = 0; i <= rings; i++) {
+        var p = line.getPointAt(i / rings);
+        var t = line.getPointAt(Math.min(1, (i + 0.5) / rings)).sub(line.getPointAt(Math.max(0, (i - 0.5) / rings)));
+        var n = new THREE.Vector3().crossVectors(t, out).normalize();
+        var o = new THREE.Vector3().crossVectors(n, t).normalize();
+        for (var j = 0; j < sides; j++) {
+            var angle = j / sides * Math.PI * 2;
+            var back = Math.abs(Math.cos(1.5 * angle - Math.PI * 3 * (i / rings * length) / pitch));
+            var rr = r * (0.8 + 0.25 * back);
+            pos.push(p.x + (n.x * Math.cos(angle) + o.x * Math.sin(angle)) * rr, p.y + (n.y * Math.cos(angle) + o.y * Math.sin(angle)) * rr, p.z + (n.z * Math.cos(angle) + o.z * Math.sin(angle)) * rr);
+            mix.lerpColors(a, b, back);
+            col.push(mix.r, mix.g, mix.b);
+            if (i === rings) continue;
+            var k = i * sides + j, next = i * sides + (j + 1) % sides;
+            idx.push(k, next, k + sides, next, next + sides, k + sides);
+        }
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/** The height of a line of points [x, y] (x going up) at an x. */
+function heightAt(line, x) {
+    for (var i = 1; i < line.length - 1 && line[i][0] < x; i++);
+    var a = line[i - 1], b = line[i];
+    return a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (x - a[0]) / (b[0] - a[0] || 1)));
+}
+
+/**
+ * One of the pennants on the door (`P` = its entry of PENNANTS, `index` = its number),
+ * from the hook down: origin where its cord lies over the hook, centimetres, z out of
+ * the door. All that hangs is the group `hang`, which turns around the origin.
+ */
+function buildPennant(P, index, picture) {
+    var V = THREE.Vector3;
+    var group = new THREE.Group(), hang = new THREE.Group();
+    var rand = seeded(41 + index);
+    var thread = new THREE.Color(P.color).multiplyScalar(PENNANT_BRIGHT);
+    var px = 1 / P.scale;              // (the outlines are in the picture's pixels, from the middle of the cloth's top edge)
+    var hw = P.edge[0][0] * px, top = -P.drop;
+
+    // its outline, right half, from the top corner down the side and to the tip: the
+    // corner where the side turns in is cut round
+    var edge = P.edge.map(function (p) {
+        return [p[0] * px, top - p[1] * px];
+    });
+    for (var pass = 0; pass < 2; pass++) {
+        var round = [edge[0]];
+        for (var i = 1; i < edge.length - 1; i++) {
+            [[edge[i - 1], 0.25], [edge[i + 1], 0.25]].forEach(function (side) {
+                var far = Math.hypot(side[0][0] - edge[i][0], side[0][1] - edge[i][1]);
+                var share = Math.min(side[1], 2 / far);
+                round.push([edge[i][0] + (side[0][0] - edge[i][0]) * share, edge[i][1] + (side[0][1] - edge[i][1]) * share]);
+            });
+        }
+        edge = round.concat([edge[edge.length - 1]]);
+    }
+    var crown = P.crown.map(function (p) {
+        return [p[0] * px, top - p[1] * px];
+    });
+    var below = edge.slice(1).reverse(); // (from the tip out to the side)
+
+    // the cloth: a sheet of COLS × ROWS pieces between its top and its bottom edge, with a few soft folds
+    var COLS = 44, ROWS = 36;
+    var pos = [], uv = [], idx = [];
+    for (i = 0; i <= COLS; i++) {
+        var x = hw * Math.sin((i / COLS - 0.5) * Math.PI);
+        var y1 = heightAt(crown, Math.abs(x)), y0 = heightAt(below, Math.abs(x));
+        for (var j = 0; j <= ROWS; j++) {
+            var y = y1 + (y0 - y1) * j / ROWS;
+            var free = 1 - Math.pow(Math.abs(x) / hw, 4); // (held flat at the sides by the braid)
+            var fold = Math.sin(x * 0.42 + y * 0.16 + index) * 0.1 + Math.sin(x * 0.2 - y * 0.27 + 2 * index) * 0.12;
+            pos.push(x, y, 0.05 + fold * free);
+            uv.push((P.at[0] + x * P.scale) / PENNANT_SHEET.w, 1 - (P.at[1] + (top - y) * P.scale) / PENNANT_SHEET.h);
+            if (i === COLS || j === ROWS) continue;
+            var k = i * (ROWS + 1) + j;
+            idx.push(k, k + 1, k + ROWS + 1, k + 1, k + ROWS + 2, k + ROWS + 1);
+        }
+    }
+    var sheet = new THREE.BufferGeometry();
+    sheet.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    sheet.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    sheet.setIndex(idx);
+    sheet.computeVertexNormals();
+    var cloth = new THREE.Mesh(sheet, picture);
+
+    // around it, from one top corner over the tip to the other: the braid (two cords
+    // side by side) and the fringe. `rim(off)` = that line, so far outside the cloth
+    var whole = edge.map(function (p) { return [-p[0], p[1]]; }).concat(edge.slice(0, -1).reverse());
+    var rim = function (off) {
+        return whole.map(function (p, i) {
+            var a = whole[Math.max(i - 1, 0)], b = whole[Math.min(i + 1, whole.length - 1)];
+            var d = new THREE.Vector2(b[0] - a[0], b[1] - a[1]).normalize();
+            var out = i === edge.length - 1 ? off / Math.sin(Math.atan2(p[0] - a[0], a[1] - p[1])) : off; // (further at the tip, where two sides meet)
+            return new V(p[0] + d.y * out, p[1] - d.x * out, 0);
+        });
+    };
+    var raise = function (line, z) {
+        return line.map(function (p) { return new V(p.x, p.y, z); });
+    };
+    var trim = [];
+    var cord = function (points, r, pitch, sides, turns, shade) {
+        var light = thread.clone().multiplyScalar(shade || 1);
+        trim.push(cordAlong(points, r, pitch, light, light.clone().multiplyScalar(0.36), sides, turns));
+    };
+    cord(raise(rim(0.22), 0.16), 0.3, 1, 7, 5);
+    cord(raise(rim(0.74), 0.14), 0.3, 1, 7, 5);
+    var root = new THREE.CurvePath(), line = rim(0.95);
+    for (i = 1; i < line.length; i++) root.add(new THREE.LineCurve3(line[i - 1], line[i]));
+    var ends = [];                     // (where the fringe reaches to)
+    var COUNT = Math.round(root.getLength() / 0.4);
+    for (i = 0; i <= COUNT; i++) {
+        var from = root.getPointAt(i / COUNT);
+        var dir = root.getTangentAt(i / COUNT);
+        // out from a side it hangs askew, from the slanting bottom straight down
+        var aside = 0.85 * Math.sign(from.x) * Math.pow(Math.abs(dir.y), 5);
+        var len = 3 + 1.2 * Math.abs(dir.x) + rand() * 0.35;
+        var z = -0.12 + (i % 2) * 0.16 + rand() * 0.06;
+        var lean = (rand() - 0.5) * 0.1;
+        var mid = new V(from.x + (aside + lean) * len * 0.42, from.y - len * 0.42, z);
+        var end = new V(mid.x + (aside * 0.6 + lean) * len * 0.5, mid.y - len * 0.5, z);
+        ends.push(end);
+        cord([new V(from.x, from.y, z), mid, end], 0.17, 0.8, 5, 1.5, (i % 2 ? 1 : 0.72) * (0.9 + rand() * 0.2));
+    }
+
+    // the cord it hangs by, a knot at either corner, and from each a tassel
+    [-1, 1].forEach(function (side) {
+        var knot = new V(side * (hw + 1), top - 0.5, 0.5);
+        cord([new V(side * 0.1, 0.05, 0.1), new V(side * (hw + 0.3), top + 0.15, 0.4)], 0.34, 1.3, 9, 7);
+        [[0, 0, 0.8], [side * 1.05, 0.2, 0.66], [side * 0.45, -0.95, 0.66]].forEach(function (n, i) {
+            var loop = [];
+            for (var k = 0; k <= 14; k++) {
+                var a = k / 14 * Math.PI * 2 + i;
+                loop.push(new V(knot.x + n[0] + Math.cos(a) * n[2], knot.y + n[1] + Math.sin(a) * n[2] * 0.8, knot.z + Math.sin(2 * a + i) * 0.28));
+            }
+            cord(loop, 0.42, 1.3, 7, 5);
+            trim.push(ballAt(0.5, 0.45, 0.4, knot.x + n[0], knot.y + n[1], knot.z, thread.clone().multiplyScalar(0.5)));
+        });
+        var hx = knot.x + side * 1.15, hy = knot.y - 2.4, hz = 0.75;
+        trim.push(ballAt(0.72, 0.7, 0.62, hx, hy, hz, thread));
+        cord([new V(hx - 0.55, hy - 0.62, hz + 0.42), new V(hx + 0.55, hy - 0.62, hz + 0.42)], 0.2, 0.7, 6, 4);
+        for (var s = 0; s < 40; s++) {
+            var a = s * 2.4, r = Math.sqrt((s + 0.5) / 40); // (evenly over a round skirt)
+            var sx = Math.cos(a) * r, sz = Math.sin(a) * r;
+            cord([new V(hx + sx * 0.5, hy - 0.4, hz + sz * 0.35), new V(hx + sx * 1.1, hy - 2.1, hz + sz * 0.55), new V(hx + sx * 1.6, hy - 4.6 - rand() * 0.4, hz + sz * 0.6)],
+                0.17, 0.9, 5, 1.5, 0.75 + 0.35 * (sz + 1) / 2 + rand() * 0.1);
+        }
+    });
+    var trimming = fuse(trim, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }));
+    trimming.raycast = function () {}; // (threads with gaps between them: it is held by the `zone`)
+
+    // what the pointer meets: all of its outline, fringe and tassels included, and a
+    // strip along either cord. Not drawn (a ray still meets it)
+    var outline = new THREE.Shape();
+    var wide = hw + 3.7;
+    outline.moveTo(-wide, top + 0.6);
+    outline.lineTo(-wide, top - 8);
+    ends.forEach(function (p) {
+        if (p.y < top - 8) outline.lineTo(p.x, p.y);
+    });
+    outline.lineTo(wide, top - 8);
+    outline.lineTo(wide, top + 0.6);
+    for (i = 24; i >= -24; i--) outline.lineTo(hw * i / 24, heightAt(crown, hw * Math.abs(i) / 24));
+    outline.closePath();
+    var strips = [-1, 1].map(function (side) {
+        var s = new THREE.Shape();
+        s.moveTo(0, -1);
+        s.lineTo(side * (hw + 1), top - 0.5);
+        s.lineTo(side * (hw + 1), top + 1.2);
+        s.lineTo(0, 1);
+        return s;
+    });
+    var zone = new THREE.Mesh(new THREE.ShapeGeometry([outline].concat(strips)).translate(0, 0, 1.4), new THREE.MeshBasicMaterial());
+    zone.visible = false;
+    zone.userData.pennant = cloth.userData.pennant = index;
+
+    // its shadow on the door, painted (the light that casts shadows does not shine on
+    // this wall): the same outline, blurred, a little lower
+    var SW = 2 * wide + 8, reach = -ends.reduce(function (y, p) { return Math.min(y, p.y); }, 0), SH = reach + 8;
+    var shade = new THREE.Mesh(new THREE.PlaneGeometry(SW, SH), new THREE.MeshBasicMaterial({
+        transparent: true, depthWrite: false, opacity: 0.6,
+        map: canvasTexture(SW, SH, 8, function (ctx) {
+            // (drawn out of the canvas: only its shadow falls on it)
+            ctx.shadowColor = "#000000";
+            ctx.shadowBlur = 8 * 1.6;
+            ctx.shadowOffsetX = SW * 8;
+            ctx.translate(SW / 2 - SW, 4);
+            ctx.scale(1, -1);
+            ctx.lineWidth = 0.8;
+            ctx.beginPath();
+            outline.getPoints().forEach(function (p) { ctx.lineTo(p.x, p.y); });
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(-hw, top);
+            ctx.lineTo(0, 0);
+            ctx.lineTo(hw, top);
+            ctx.stroke();
+        })
+    }));
+    shade.position.set(0.3, 4 - SH / 2 - 1, PENNANT_Z.shade - PENNANT_Z.plane);
+    shade.raycast = function () {};
+    hang.add(shade, cloth, trimming, zone);
+
+    // the hook: a round plate of brushed steel on the door, and from it a bent bar that
+    // the cord lies in
+    var wall = P.wall - PENNANT_Z.plane, HOOK = 3.4, PLATE = 2.65;
+    var STEEL = 0xc9cbce;
+    var steel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.7 });
+    var hook = fuse([
+        tint(new THREE.CylinderGeometry(PLATE - 0.12, PLATE, 0.6, 48).rotateX(Math.PI / 2).translate(0, HOOK, wall + 0.3), 0x8e9093),
+        boxAt(0.8, 0.8, 0.6 - wall, 0, HOOK - 1.2, wall / 2 + 0.3, STEEL),
+        tint(new THREE.CapsuleGeometry(0.5, 2.9, 6, 16).scale(1.05, 1, 0.5).translate(0, 0.85, 0.75), STEEL),
+        tint(new THREE.CapsuleGeometry(0.36, 0.9, 6, 14).rotateX(Math.PI / 2).translate(0, -0.72, 0.2), STEEL)
+    ], steel);
+    var face = new THREE.Mesh(new THREE.CircleGeometry(PLATE - 0.14, 48), new THREE.MeshStandardMaterial({
+        roughness: 0.4, metalness: 0.45,
+        map: canvasTexture(64, 64, 4, function (ctx) {
+            // (turned metal: the light stands on it in wedges)
+            for (var i = 0; i < 180; i++) {
+                var a = i / 180 * Math.PI * 2;
+                var v = Math.round(188 + 46 * Math.cos(4 * a + 0.6) + 14 * Math.cos(6 * a));
+                ctx.fillStyle = "rgb(" + v + "," + v + "," + (v + 2) + ")";
+                ctx.beginPath();
+                ctx.moveTo(32, 32);
+                ctx.arc(32, 32, 46, a, a + 0.05);
+                ctx.fill();
+            }
+            ctx.strokeStyle = "rgba(60, 62, 66, 0.18)";
+            ctx.lineWidth = 0.3;
+            for (var r = 3; r < 32; r += 1.7) {
+                ctx.beginPath();
+                ctx.arc(32, 32, r, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+        })
+    }));
+    face.position.set(0, HOOK, wall + 0.61);
+
+    group.add(hang, hook, face);
+    group.traverse(function (o) {
+        if (o.isMesh) o.castShadow = o.receiveShadow = false;
+    });
+    group.position.set(0, P.y, PENNANT_Z.plane);
+    group.userData = {
+        name: P.name, hang: hang, cloth: cloth, trim: trimming, zone: zone, shade: shade, hook: hook,
+        size: { w: 2 * wide, top: HOOK + PLATE, bottom: -reach } // (what its view is framed to)
+    };
+    return group;
+}
+
+/**
+ * The two football pennants on the door: Guarani above, Flamengo below (PENNANTS), each
+ * hanging by a cord from a hook: printed cloth (both prints are PENNANT_PRINTS) with a
+ * braid, a fringe, and a knot and a tassel at either corner. Built like the door, in
+ * centimetres as seen from inside the room, and like it taken away for a camera behind
+ * the wall (Monitor3D.hide). `userData.each` = the two groups, whose `userData.hang` is
+ * what swings (see Pennants in index.js); the meshes a pointer can take one by have
+ * userData.pennant = its number. `userData.loaded` is set once the prints arrived.
+ */
+function buildPennants() {
+    var group = new THREE.Group();
+    group.name = "pennants";
+    var satin = new THREE.MeshStandardMaterial({ color: 0x77736b, roughness: 0.55 });
+    group.userData.each = PENNANTS.map(function (P, i) {
+        return buildPennant(P, i, satin);
+    });
+    group.add.apply(group, group.userData.each);
+    new THREE.TextureLoader().load(PENNANT_PRINTS, function (tex) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        satin.map = tex;
+        satin.color.setScalar(PENNANT_BRIGHT);
+        satin.needsUpdate = true;
+        group.userData.loaded = true;
+        Monitor3D.requestRender();
+    });
+    group.scale.setScalar(CM);
+    group.rotation.y = Math.PI;
+    group.position.set(DOOR.x, FLOOR_Y, ROOM_Z1 - 1);
+    return group;
+}
+
 // -------------------------------------------------------------------- poster
 
 /** The poster's print: a penguin sitting on a dark ground. Drawn in a 600 × 640 box, whatever the print's size. */
@@ -4660,7 +4989,8 @@ var Monitor3D = {
      * "front" (the monitor alone, centred and straight: how the page starts), "free" (the
      * three-quarter view of the whole desk), "room" (the room, from its far end), one of
      * the other items up close ("keyboard", "mouse", "tower", "frame", "mug", and of the
-     * scenery "shelf", "poster", "medal", "guitar", "plant", "turntable", "blind", "door"),
+     * scenery "shelf", "poster", "medal", "guitar", "plant", "turntable", "blind", "door",
+     * and the pennants on that, "guarani" and "flamengo"),
      * or "custom" once the user moved the camera.
      */
     view: "front",
@@ -4689,7 +5019,8 @@ var Monitor3D = {
      * mouse (with its pad), mug (and its steam), and the scenery around them: room
      * (floor, walls, window), shelf, poster, medal, guitar, plant, turntable (the record
      * player, its table and the records under it), blind (the one in the window), lamp
-     * (the one that hangs from the ceiling) and door (with the lamp's switch beside it).
+     * (the one that hangs from the ceiling), door (with the lamp's switch beside it) and
+     * pennants (the two that hang on the door).
      */
     parts: {},
     /**
@@ -4872,6 +5203,22 @@ var Monitor3D = {
                 phi: Math.PI / 2,
                 radius: Math.min(Monitor3D.fitDistance(doorSize.x * 1.1, doorSize.y * 1.04), target.z - ROOM_Z0 - 22 * CM),
                 min: Monitor3D.reach(parts.door, target) + CLEAR
+            };
+        }
+        var pennant = parts.pennants.userData.each.filter(function (p) {
+            return p.userData.name === view;
+        })[0];
+        if (pennant) {
+            // one of the pennants on the door, from its hook to the end of its fringe
+            // (hanging straight, wherever it is swinging), a little from one side
+            var span = pennant.userData.size;
+            target = pennant.localToWorld(new THREE.Vector3(0, (span.top + span.bottom) / 2, 0));
+            return {
+                target: target,
+                theta: Math.PI - 0.16,
+                phi: 1.52,
+                radius: Monitor3D.fitDistance(span.w * 1.15 * CM, (span.top - span.bottom) * 1.1 * CM),
+                min: Math.hypot(span.w, span.top - span.bottom) / 2 * CM + CLEAR
             };
         }
         if (SCENERY_VIEW[view]) {
@@ -5064,9 +5411,10 @@ var Monitor3D = {
     /**
      * The door is not there for a camera behind the wall it is in: unlike the wall it
      * has sides, which would stand in the air before the room seen from out there.
+     * Nor is what hangs on it.
      */
     hide: function () {
-        Monitor3D.parts.door.visible = Monitor3D.camera.position.z < ROOM_Z1;
+        Monitor3D.parts.door.visible = Monitor3D.parts.pennants.visible = Monitor3D.camera.position.z < ROOM_Z1;
     },
 
     /**
@@ -5126,6 +5474,16 @@ var Monitor3D = {
     driveAt: function (clientX, clientY) {
         var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
         return !!hit && hit.object.userData.drive === true;
+    },
+
+    /**
+     * Which of the pennants on the door is drawn at a point of the page (0 = the upper
+     * one, 1 = the lower one; its cord, its fringe and its tassels included), or null:
+     * also where something else stands in front of it.
+     */
+    pennantAt: function (clientX, clientY) {
+        var hit = Monitor3D.enabled && Monitor3D.cast(clientX, clientY);
+        return hit && hit.object.userData.pennant !== undefined ? hit.object.userData.pennant : null;
     },
 
     /** Whether what is drawn at a point of the page is the switch of the ceiling lamp (not where something stands in front of it). */
@@ -5332,15 +5690,34 @@ var Monitor3D = {
         Monitor3D.requestRender(true);
     },
 
+    /** The pennants of the model follow Pennants (index.js). They cast no shadow: the one behind each is painted. */
+    syncPennants: function () {
+        Monitor3D.parts.pennants.userData.each.forEach(function (pennant, i) {
+            pennant.userData.hang.rotation.z = window.Pennants.angle[i];
+        });
+        Monitor3D.requestRender();
+    },
+
     /**
-     * Which way the medal would hang if its middle were where a ray meets the wall's
-     * side at depth z (rad, as Medal.angle), or null if the ray does not get there.
+     * Which way a thing that hangs from a peg would hang if the spot it is held by were
+     * where a ray meets the plane it swings in (rad: 0 = straight down, more = to the
+     * right, seen from in front of it), or null if the ray does not get there. `part` =
+     * its group, whose origin is the peg and whose z points away from the wall; `z` =
+     * how far out, in the group's own units, that plane is.
      */
-    hangAt: function (ray, z) {
-        var t = Math.abs(ray.direction.z) > 1e-4 ? (z - ray.origin.z) / ray.direction.z : -1;
+    hangAt: function (part, ray, z) {
+        part.updateWorldMatrix(true, false);
+        var own = ray.clone().applyMatrix4(part.matrixWorld.clone().invert());
+        var t = Math.abs(own.direction.z) > 1e-4 ? (z - own.origin.z) / own.direction.z : -1;
         if (!(t > 0)) return null;
-        var peg = Monitor3D.parts.medal.getWorldPosition(new THREE.Vector3());
-        return Math.atan2(ray.origin.x + ray.direction.x * t - peg.x, peg.y - (ray.origin.y + ray.direction.y * t));
+        return Math.atan2(own.origin.x + own.direction.x * t, -(own.origin.y + own.direction.y * t));
+    },
+
+    /** The pennants swing for as long as the last frame took (Pennants keeps where they are). */
+    sway: function (now) {
+        var ms = Monitor3D.swayedAt ? Math.min(now - Monitor3D.swayedAt, 100) : 0;
+        Monitor3D.swayedAt = now;
+        window.Pennants.pass(ms);
     },
 
     /** The medal swings for as long as the last frame took (Medal keeps where it is, and knocks). */
@@ -5551,12 +5928,14 @@ var Monitor3D = {
         parts.blind = buildBlind();
         parts.lamp = buildLamp();
         parts.door = buildDoor();
+        parts.pennants = buildPennants();
         window.Lid.onChange = Monitor3D.syncLid;
         window.Blind.onChange = Monitor3D.syncBlind;
         window.Lamp.onChange = Monitor3D.syncLamp;
         window.Turntable.onChange = Monitor3D.syncTurntable;
         window.Guitar.onChange = Monitor3D.syncStrings;
         window.Medal.onChange = Monitor3D.syncMedal;
+        window.Pennants.onChange = Monitor3D.syncPennants;
         window.Drive.onChange = Monitor3D.syncDrive;
         window.Drawers.onChange = Monitor3D.syncDrawers;
         Monitor3D.foliage = [parts.shelf.userData.leaves, parts.plant.userData.leaves];
@@ -5688,8 +6067,18 @@ var Monitor3D = {
         // the pointer is across the strings is kept from one move to the next: every string
         // between the two places was gone over
         // The medal on the wall is held the same way as the arm: it turns around its peg
-        // by as much as the pointer goes around it, along the wall
-        var hung = null; // pointer id, how far off the wall it was taken, and its angle less the pointer's bearing from the peg
+        // by as much as the pointer goes around it, along the wall. So are the pennants
+        // on the door, around their hooks
+        // pointer id, what it is (its `part`, whose origin is the peg, and its state in
+        // index.js: `toy`), how far off the wall it was taken, and its angle less the
+        // pointer's bearing from the peg
+        var hung = null;
+        /** A press on something that hangs: it is in the hand, by the spot that was hit. */
+        var grab = function (e, hit, part, angle, toy) {
+            var z = part.worldToLocal(hit.point.clone()).z;
+            hung = { id: e.pointerId, part: part, toy: toy, z: z, lead: angle - Monitor3D.hangAt(part, Monitor3D.raycaster.ray, z) };
+            take(e, toy === window.Medal ? "is-holding-medal" : "is-holding-pennant");
+        };
         var strum = null; // pointer id, and how far across the strings the pointer is (see cross() of the guitar), null off their length
         // A drawer of the desk: a click on it opens or shuts it. With the button held
         // down and the pointer moved, it is pulled instead: it then goes with the
@@ -5771,8 +6160,8 @@ var Monitor3D = {
             }
             if (hung && e.pointerId === hung.id) {
                 if (!e.buttons) return drop(e);
-                var bearing = Monitor3D.hangAt(Monitor3D.rayAt(e.clientX, e.clientY), hung.z);
-                if (bearing !== null) window.Medal.moveTo(hung.lead + bearing);
+                var bearing = Monitor3D.hangAt(hung.part, Monitor3D.rayAt(e.clientX, e.clientY), hung.z);
+                if (bearing !== null) hung.toy.moveTo(hung.lead + bearing);
                 return;
             }
             var held = grip && e.pointerId === grip.id ? grip : swing && e.pointerId === swing.id ? swing : null;
@@ -5799,9 +6188,10 @@ var Monitor3D = {
                 stage.classList.remove("is-strumming");
             }
             if (hung && e.pointerId === hung.id) {
+                var toy = hung.toy;
                 hung = null;
-                stage.classList.remove("is-holding-medal");
-                window.Medal.release();
+                stage.classList.remove("is-holding-medal", "is-holding-pennant");
+                toy.release();
             }
             if (flap && e.pointerId === flap.id) {
                 flap = null;
@@ -5869,9 +6259,12 @@ var Monitor3D = {
                 take(e, "is-holding-arm");
                 window.Turntable.take();
             } else if (hit.object.userData.hangs && !grip && !swing && !strum && !hung) {
-                hung = { id: e.pointerId, z: hit.point.z, lead: window.Medal.angle - Monitor3D.hangAt(Monitor3D.raycaster.ray, hit.point.z) };
-                take(e, "is-holding-medal");
+                grab(e, hit, Monitor3D.parts.medal, window.Medal.angle, window.Medal);
                 window.Medal.take();
+            } else if (hit.object.userData.pennant !== undefined && !grip && !swing && !strum && !hung) {
+                var which = hit.object.userData.pennant;
+                grab(e, hit, Monitor3D.parts.pennants.userData.each[which], window.Pennants.angle[which], window.Pennants);
+                window.Pennants.take(which);
             } else if (Monitor3D.partOf(hit.object) === Monitor3D.parts.guitar && !grip && !swing && !strum && !hung) {
                 var string = Monitor3D.stringOf(hit);
                 // (on a string the pointer is as far across as that string is: it is not gone over again by leaving it)
@@ -5910,6 +6303,7 @@ var Monitor3D = {
             stage.classList.toggle("is-over-arm", control === "arm");
             stage.classList.toggle("is-over-drive", !!hit && hit.object.userData.drive === true);
             stage.classList.toggle("is-over-medal", !!hit && hit.object.userData.hangs === true);
+            stage.classList.toggle("is-over-pennant", !!hit && hit.object.userData.pennant !== undefined);
             stage.classList.toggle("is-over-drawer", !!hit && Monitor3D.drawerOf(hit) !== null);
             stage.classList.toggle("is-over-switch", !!hit && hit.object.userData.switch === true);
             stage.classList.toggle("is-over-lid", !!hit && hit.object.userData.lid === true);
@@ -5946,7 +6340,8 @@ var Monitor3D = {
                 var near = Monitor3D.poseOf(playView);
                 if (Monitor3D.camera.position.distanceTo(near.target) < near.radius * 1.1) return;
             }
-            var view = hit && !hit.code && PART_VIEW[hit.part];
+            var pennant = Monitor3D.pennantAt(e.clientX, e.clientY); // (each has a view of its own)
+            var view = pennant !== null ? PENNANTS[pennant].name : hit && !hit.code && PART_VIEW[hit.part];
             if (view) Monitor3D.setView(view);
         });
 
@@ -6080,8 +6475,9 @@ var Monitor3D = {
         window.Turntable.reset();
         // nor a guitar: no frame there brings a swinging string to rest
         window.Guitar.reset();
-        // nor a medal or plants, left swinging
+        // nor a medal, pennants or plants, left swinging
         window.Medal.reset();
+        window.Pennants.reset();
         Monitor3D.calm();
         // nor a tower: a tray left out could not be sent back in
         window.Drive.reset();
@@ -6173,7 +6569,7 @@ var Monitor3D = {
     loop: function () {
         cancelAnimationFrame(Monitor3D.raf);
         Monitor3D.spunAt = Monitor3D.rangAt = Monitor3D.dangledAt = Monitor3D.rustledAt = Monitor3D.glidAt = Monitor3D.rolledAt = 0;
-        Monitor3D.hingedAt = Monitor3D.hauledAt = 0;
+        Monitor3D.hingedAt = Monitor3D.hauledAt = Monitor3D.swayedAt = 0;
         Monitor3D.waftedAt = -Infinity;
         var frame = function (now) {
             if (!Monitor3D.enabled) return;
@@ -6183,6 +6579,7 @@ var Monitor3D = {
             Monitor3D.spin(now); // (asks for a frame while the record turns)
             Monitor3D.ring(now); // (and while a string of the guitar swings,
             Monitor3D.dangle(now); // the medal on the wall,
+            Monitor3D.sway(now); // a pennant on the door,
             Monitor3D.rustle(now); // or a leaf that was touched,
             Monitor3D.glide(now); // or the tray of the tower's drive goes out or in,
             Monitor3D.roll(now); // or a drawer of the desk slides,

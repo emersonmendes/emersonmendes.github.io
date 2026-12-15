@@ -2081,6 +2081,94 @@ var Medal = {
 };
 
 /**
+ * The two football pennants that hang on the door of the 3D scene (see
+ * monitor3d.js), each by its cord from a hook: 0 = Guarani, the upper one, 1 =
+ * Flamengo, the lower one. Either can be taken and pulled aside, along the door;
+ * let go, it swings like the pendulum it is, less and less, until it hangs
+ * straight. They are of cloth: no sound. Nothing is drawn here: `onChange` tells
+ * whoever draws them.
+ */
+var Pennants = {
+    /**
+     * Each one: from its hook to where its weight is (m: what sets how fast it
+     * swings), and how far it can be pulled aside (rad from hanging straight). The
+     * lower one hangs beside the door's handle: further than this it would go through it.
+     */
+    EACH: [{ name: "guarani", length: 0.36, reach: 0.9 }, { name: "flamengo", length: 0.38, reach: 0.36 }],
+    GRAVITY: 9.81,
+    /** What one loses all the time, to the air and rubbing on the door (1/s). */
+    LOSS: 0.75,
+    /** Hanging this near to straight, and this slow (rad; the speed as the swing it would make), it is still. */
+    STILL: 0.006,
+    /** The longest step the swinging is worked out in (ms). */
+    STEP: 4,
+    /** Where each hangs (rad: 0 = straight down, more = to the right, seen from the room) and how fast it goes (rad/s). */
+    angle: [0, 0],
+    speed: [0, 0],
+    /** Which one is in the hand (-1: none). */
+    held: -1,
+    /** Called after anything of the above changed. */
+    onChange: null,
+
+    changed: function () {
+        if (Pennants.onChange) Pennants.onChange();
+    },
+
+    /** One is taken in the hand, where it is by now. */
+    take: function (i) {
+        Pennants.held = i;
+        Pennants.speed[i] = 0;
+        Pennants.changed();
+    },
+
+    /** The hand takes it aside (rad), as far as it may go. */
+    moveTo: function (angle) {
+        var i = Pennants.held;
+        if (i < 0) return;
+        var reach = Pennants.EACH[i].reach;
+        Pennants.angle[i] = Math.min(Math.max(angle, -reach), reach);
+        Pennants.changed();
+    },
+
+    /** It is let go, from where it is. */
+    release: function () {
+        if (Pennants.held < 0) return;
+        Pennants.held = -1;
+        Pennants.changed();
+    },
+
+    /** Whether one swings by itself; without a number, whether any does. */
+    swinging: function (i) {
+        if (i === undefined) return Pennants.swinging(0) || Pennants.swinging(1);
+        return Pennants.held !== i && (Pennants.angle[i] !== 0 || Pennants.speed[i] !== 0);
+    },
+
+    /** Time goes by (ms): whichever was let go swings, and comes to rest hanging straight. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Pennants.swinging()) return;
+        var steps = Math.ceil(ms / Pennants.STEP), dt = ms / steps / 1000;
+        Pennants.EACH.forEach(function (pennant, i) {
+            var pull = Pennants.GRAVITY / pennant.length;
+            for (var n = 0; n < steps && Pennants.swinging(i); n++) {
+                Pennants.speed[i] += (-pull * Math.sin(Pennants.angle[i]) - Pennants.LOSS * Pennants.speed[i]) * dt;
+                Pennants.angle[i] += Pennants.speed[i] * dt;
+                var swing = Pennants.speed[i] * Pennants.speed[i] / pull + Pennants.angle[i] * Pennants.angle[i];
+                if (swing < Pennants.STILL * Pennants.STILL) Pennants.angle[i] = Pennants.speed[i] = 0;
+            }
+        });
+        Pennants.changed();
+    },
+
+    /** Both hanging straight and still, in nobody's hand. */
+    reset: function () {
+        Pennants.angle = [0, 0];
+        Pennants.speed = [0, 0];
+        Pennants.held = -1;
+        Pennants.changed();
+    }
+};
+
+/**
  * The two drawers of the desk of the 3D scene (see monitor3d.js): 0 = the upper
  * one, 1 = the lower one. A click opens one, or shuts it: it slides all the way
  * by itself (`toggle`). It can also be taken by the hand and pulled or pushed as

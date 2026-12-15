@@ -888,7 +888,8 @@ body.is-3d .stage3d.is-over-blind * {
 /* Over the 3D mouse, which is dragged about its pad (Monitor3D.mouseAt), or over the */
 /* record player's arm, which is dragged to the record, or over its dust cover,      */
 /* which is pulled shut (Monitor3D.lidAt), or over the medal on the wall, which is    */
-/* pulled aside (Monitor3D: `hangs`), and while holding any of them                   */
+/* pulled aside (Monitor3D: `hangs`), like the pennants on the door (pennantAt), and  */
+/* while holding any of them                                                          */
 /* (or a drawer of the desk, from the press that may become a pull)                   */
 body.is-3d .stage3d.is-over-mouse,
 body.is-3d .stage3d.is-over-mouse *,
@@ -896,6 +897,8 @@ body.is-3d .stage3d.is-over-arm,
 body.is-3d .stage3d.is-over-arm *,
 body.is-3d .stage3d.is-over-medal,
 body.is-3d .stage3d.is-over-medal *,
+body.is-3d .stage3d.is-over-pennant,
+body.is-3d .stage3d.is-over-pennant *,
 body.is-3d .stage3d.is-over-lid,
 body.is-3d .stage3d.is-over-lid * {
     cursor: move;
@@ -923,6 +926,8 @@ body.is-3d .stage3d.is-holding-arm,
 body.is-3d .stage3d.is-holding-arm *,
 body.is-3d .stage3d.is-holding-medal,
 body.is-3d .stage3d.is-holding-medal *,
+body.is-3d .stage3d.is-holding-pennant,
+body.is-3d .stage3d.is-holding-pennant *,
 body.is-3d .stage3d.is-holding-drawer,
 body.is-3d .stage3d.is-holding-drawer *,
 body.is-3d .stage3d.is-holding-lid,
