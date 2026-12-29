@@ -448,6 +448,13 @@ body {
         inset 0 1px 3px rgba(0,0,0,0.7);
 }
 
+/* With the monitor off its language keys are dark, and do nothing */
+.lang-switch.is-off .lang-btn {
+    color: #555;
+    text-shadow: none;
+    cursor: default;
+}
+
 /* CRT power off/on — transform only lives during the animation (steady state
    stays untransformed so pointer hit-testing keeps working) */
 .crt-screen.powering-off .crt-inner,

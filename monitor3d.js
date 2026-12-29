@@ -7376,7 +7376,7 @@ var Monitor3D = {
             d.powerBtn.classList.contains("is-on") ? LED_GREEN : LED_AMBER);
         var langBtns = d.langSwitch.querySelectorAll(".lang-btn");
         for (var i = 0; i < langBtns.length; i++) {
-            var lit = langBtns[i].classList.contains("is-active");
+            var lit = langBtns[i].classList.contains("is-active") && d.powerBtn.classList.contains("is-on"); // (dark with the monitor off)
             setLed(Monitor3D.leds[langBtns[i].getAttribute("data-lang")], lit ? LED_GREEN : null);
         }
     },

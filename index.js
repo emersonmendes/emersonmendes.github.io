@@ -195,16 +195,16 @@ var I18n = {
         I18n.apply();
     },
 
-    /** User picked a language: remember it and restart the screen in that language. */
+    /** User picked a language: remember it and restart the screen in that language. The keys are the monitor's: with that off they do nothing. */
     change: function (code) {
-        if (!I18n.isSupported(code)) return;
+        if (!I18n.isSupported(code) || !Power.isOn) return;
         I18n.save(code);
         if (code === I18n.lang) return;
         I18n.lang = code;
         I18n.apply();
         Typer.load();
-        // While off (or mid-animation) just switch; the next boot uses the new language
-        if (!Power.isOn || Power.busy) return;
+        // While the monitor is still coming on just switch: the boot that follows uses the new language
+        if (Power.busy) return;
         if (!Computer.isOn) {
             Computer.showNoSignal(); // nothing to reboot: only the monitor's message changes
             return;
@@ -1138,6 +1138,12 @@ var Power = {
         } else if (Power.wasOn) Power.turnOn();
     },
 
+    /** The language keys go with the monitor: dark and dead while it is off. */
+    syncKeys: function () {
+        $("#lang-switch").toggleClass("is-off", !Power.isOn);
+        $("#lang-switch .lang-btn").attr("aria-disabled", Power.isOn ? "false" : "true");
+    },
+
     toggle: function () {
         if (Power.busy || !Power.plugged) return;
         if (Power.isOn) Power.turnOff();
@@ -1156,6 +1162,7 @@ var Power = {
         MobileTerm.syncBodyClass();
 
         $("#power-btn").removeClass("is-on").attr("aria-pressed", "false");
+        Power.syncKeys();
         var $screen = $(".crt-screen");
         $screen.removeClass("powering-on").addClass("powering-off");
         clearTimeout(Power.timer);
@@ -1171,6 +1178,7 @@ var Power = {
         Power.isOn = true;
 
         $("#power-btn").addClass("is-on").attr("aria-pressed", "true");
+        Power.syncKeys();
         $("#console").html("");
         var $screen = $(".crt-screen");
         $screen.removeClass("is-off").removeClass("powering-off").addClass("powering-on");

@@ -508,21 +508,41 @@ test("switching language during snake stops the game and reboots", async () => {
     }
 });
 
-test("switching language while the monitor is off keeps it off; next boot uses it", async () => {
+test("the language keys are dead and dark while the monitor is off or unplugged, and work again when it is back on", async () => {
     const power = w.document.getElementById("power-btn");
     power.click();
     await waitFor(() => !w.Power.busy, 3000, "power off");
     try {
-        w.document.querySelector("#lang-switch [data-lang='es']").click();
-        eq(w.I18n.lang, "es");
-        await sleep(200);
-        ok(!w.Power.isOn && !w.Terminal.isActive, "still off");
-        eq(consoleLines().join(""), "");
-
+        const es = w.document.querySelector("#lang-switch [data-lang='es']");
+        const led = (code) => w.Monitor3D.leds[code].userData.halo.visible;
+        const dead = async (what) => {
+            es.click();
+            await sleep(200);
+            eq([w.I18n.lang, w.document.documentElement.lang], ["en", "en"], what + ": the language stays");
+            eq(es.getAttribute("aria-disabled"), "true", what);
+            ok(!led("en") && !led("es"), what + ": no light on the keys");
+            ok(!w.Power.isOn && !w.Terminal.isActive, what + ": still off");
+            eq(consoleLines().join(""), "");
+        };
+        await dead("switched off");
         power.click();
         await waitFor(() => w.Terminal.isActive, 20000, "reboot");
+        contains(consoleLines().join("\n"), "I am Emerson Mendes");
+        ok(led("en"), "lit again");
+
+        w.Plugs.toggle(1);
+        await waitFor(() => !w.Power.busy, 3000, "power off");
+        await dead("unplugged");
+        w.Plugs.reset();
+        await waitFor(() => w.Terminal.isActive, 20000, "reboot");
+        eq(es.getAttribute("aria-disabled"), "false");
+        await switchLang("es");
         contains(consoleLines().join("\n"), "Soy Emerson Mendes");
+        ok(led("es") && !led("en"));
     } finally {
+        w.Plugs.reset();
+        if (!w.Power.isOn) power.click();
+        await waitFor(() => !w.Power.busy, 3000, "power on");
         await switchLang("en");
     }
 });
