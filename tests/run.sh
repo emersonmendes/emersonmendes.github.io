@@ -3,6 +3,8 @@
 #
 #   tests/run.sh            # all tests
 #   tests/run.sh "Tab"      # only tests whose name contains "Tab"
+#   SHARD=2/5 PORT=8772 tests/run.sh   # only the second fifth of them: five of these at once,
+#                           # each with its own PORT, are the whole suite in a fraction of the time
 #
 # Needs python3, Chrome/Chromium (override with CHROME=/path/to/chrome) and network
 # access for the jQuery and three.js CDNs.
@@ -38,12 +40,12 @@ if ! kill -0 "$SERVER" 2>/dev/null; then
     exit 2
 fi
 
-QUERY=""
+QUERY="?shard=${SHARD:-1/1}"
 if [ -n "$GREP" ]; then
-    QUERY="?grep=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$GREP")"
+    QUERY="$QUERY&grep=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$GREP")"
 fi
 
-"$CHROME" --headless=new --disable-gpu --window-size=1280,900 \
+"$CHROME" --headless=new --disable-gpu --use-angle=swiftshader --enable-unsafe-swiftshader --window-size=1280,900 \
     --virtual-time-budget=60000 --dump-dom \
     "http://127.0.0.1:$PORT/tests/$QUERY" 2>/dev/null |
 python3 -c '

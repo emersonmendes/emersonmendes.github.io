@@ -254,6 +254,8 @@ function reset() {
     w.Pennants.reset(); // and so the pennants on the door
     w.Drive.reset(); // the tray of the tower's CD-ROM drive shut, the drive idle
     w.Drawers.reset(); // the desk's drawers shut
+    w.Stuff.reset(); // what lies in them where it lay at first, with nothing written on it
+    w.Plugs.reset(); // the power cords of the computer and the monitor in their sockets
     w.Lid.reset(); // the record player's dust cover open
     w.Blind.reset(); // the window's blind down, its slats open
     w.Lamp.reset(); // the ceiling lamp on
@@ -270,7 +272,7 @@ function reset() {
         get: (url, done) => heard.asked.push({ url, done })
     });
     Object.assign(w.Guitar, { tones: [], voices: [] }); // (its tones were made for the context that is gone)
-    w.Medal.clink = null; // (and so was the medal's knock)
+    w.Medal.clink = w.Medal.clack = null; // (and so were the medal's knocks)
     T.init();
     // camera back to the three-quarter view, where everything on the desk can be seen and clicked
     // (the page itself starts in the front view: see `start`)
@@ -282,6 +284,8 @@ function reset() {
 async function runTests() {
     const summary = document.getElementById("summary");
     const grep = (new URLSearchParams(location.search).get("grep") || "").toLowerCase();
+    // ?shard=2/5: only the second fifth of the tests (every 5th one), to run the suite in several browsers at once
+    const [shard, shards] = (new URLSearchParams(location.search).get("shard") || "1/1").split("/").map(Number);
     const report = [];
     let passed = 0;
     let failed = 0;
@@ -309,7 +313,8 @@ async function runTests() {
         w.document.head.appendChild(noTransitions);
         await waitFor(() => w.Terminal.isActive, 20000, "boot to finish");
 
-        for (const t of tests) {
+        for (const [n, t] of tests.entries()) {
+            if (n % shards !== shard - 1) continue;
             if (grep && !t.name.toLowerCase().includes(grep)) continue;
             summary.textContent = "running: " + t.name;
             try {

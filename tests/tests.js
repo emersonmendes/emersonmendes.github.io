@@ -2281,27 +2281,27 @@ test("medal: pulled aside it swings from its peg, knocks on the wall at every pa
     heldMove(where(0.3));
     near(D.angle, 0.3, 0.01, "it follows the pointer back");
     eq(pose(), camera, "and the camera stays where it is");
-    heldMove(where(-0.9));
-    near(D.angle, -0.9, 0.01, "to the left");
+    heldMove(where(-0.4));
+    near(D.angle, -0.4, 0.01, "to the left");
     hangs("pulled to the left");
     heldMove(where(1.5));
     eq(D.angle, D.REACH, "no further than its ribbon lets it");
     heldMove(M.toScreen(vec(peg.x + 3 * CM, peg.y + 15 * CM, z)));
     eq(D.angle, D.REACH, "nor over its peg");
     hangs("at the end of its reach");
-    heldMove(where(-0.9));
+    heldMove(where(0.48));
     D.pass(500);
-    near(D.angle, -0.9, 0.01, "in the hand it does not swing");
+    near(D.angle, 0.48, 0.01, "in the hand it does not swing");
     eq([D.speed, D.knocks, ctx.sources.length], [0, 0, 0], "nor knock");
 
     // let go: it swings, to both sides, less and less
-    pointerAt("pointerup", where(-0.9));
+    pointerAt("pointerup", where(0.48));
     eq([D.held, D.swinging()], [false, true], "let go");
     ok(!stage.classList.contains("is-holding-medal"));
     const from = D.angle;
     const turns = []; // how far aside it was each time it turned back
     const heard = []; // when each knock came (ms)
-    let last = D.angle, rising = true, ms = 0;
+    let last = D.angle, rising = false, ms = 0;
     for (; ms < 30000 && D.swinging(); ms += 5) {
         const knocks = D.knocks;
         D.pass(5);
@@ -2316,6 +2316,7 @@ test("medal: pulled aside it swings from its peg, knocks on the wall at every pa
         last = D.angle;
         if (ms % 250 === 0) hangs("swinging, after " + ms + " ms");
     }
+    eq(D.hits, 0, "a swing this wide does not get as far as the map's frame");
     ok(turns.length > 8, "it goes to and fro many times: " + turns.length);
     turns.forEach((turn, i) => {
         if (!i) return;
@@ -2338,7 +2339,7 @@ test("medal: pulled aside it swings from its peg, knocks on the wall at every pa
     // the knocks: one for every pass, softer and softer, with nothing fetched for them
     eq(sound.asked.length, 0, "no file is asked for");
     eq(sound.made.length, 1, "one audio context");
-    ok(D.knocks > 8 && D.knocks === heard.length, "a knock at every pass that is fast enough: " + D.knocks);
+    ok(D.knocks > 6 && D.knocks === heard.length, "a knock at every pass that is fast enough: " + D.knocks);
     eq(ctx.sources.length, D.knocks, "each of them heard");
     const louds = ctx.sources.map((source) => source.to[0].gain.value);
     ctx.sources.forEach((source, i) => {
@@ -2349,7 +2350,7 @@ test("medal: pulled aside it swings from its peg, knocks on the wall at every pa
         if (i) ok(louds[i] < louds[i - 1], "softer than the one before (" + i + ")");
         eq(source.playbackRate.value, i % 2 ? 0.94 : 1, "a little lower from one side than from the other");
     });
-    ok(louds[0] > 0.5 * D.VOLUME && louds[louds.length - 1] < 0.1 * D.VOLUME, "from a loud one down to a faint one: " + louds[0] + " … " + louds[louds.length - 1]);
+    ok(louds[0] > 0.4 * D.VOLUME && louds[louds.length - 1] < 0.1 * D.VOLUME, "from a loud one down to a faint one: " + louds[0] + " … " + louds[louds.length - 1]);
     // (the slowest passes, at the end, were not heard at all)
     ok(ms - heard[heard.length - 1] > small, "the last swings are silent");
 
@@ -2466,7 +2467,7 @@ test("drawers: the unit under the desk has two drawers, shut, each a front with 
             if (!o.isMesh) return;
             meshes++;
             eq(o.userData.drawer, i, i + ": a mesh of this drawer");
-            ok(o.castShadow, i + ": it casts a shadow");
+            ok(o.castShadow, i + ": it casts a shadow: " + (o.parent.name || o.name));
         });
         ok(meshes >= 6, i + ": front, bar, bow, two posts, tray: " + meshes);
     });
@@ -2488,7 +2489,7 @@ test("drawers: the unit under the desk has two drawers, shut, each a front with 
             for (let b = 0.5; b < 20; b++) {
                 ray.set(vec(x0 + room.w * a / 20, front.max.y - 1, z1 - 700 * b / 20), vec(0, -1, 0));
                 const hit = ray.intersectObject(drawer, true)[0];
-                ok(hit && hit.object === drawer.userData.inside, i + ": the tray or a thing in it is under every place of it");
+                ok(hit && (hit.object === drawer.userData.inside || w.Stuff.THINGS[hit.object.userData.thing].drawer === i), i + ": the tray or a thing in it is under every place of it");
                 const up = hit.point.y - room.floor;
                 ok(up > -1e-6, i + ": nothing under its floor: " + up);
                 highest = Math.max(highest, up);
@@ -2499,8 +2500,11 @@ test("drawers: the unit under the desk has two drawers, shut, each a front with 
         ok(laden > 50 && bare > 20, i + ": things lie in it, with room to spare: " + laden + " / " + bare);
         ok(highest > 30 && room.floor + highest < front.max.y, i + ": the highest of them under the top of its front: " + highest);
         // of several colours (the tray's own grey is one)
-        const colors = new Set(), color = drawer.userData.inside.geometry.attributes.color;
-        for (let v = 0; v < color.count; v += 3) colors.add([color.getX(v), color.getY(v), color.getZ(v)].map((c) => c.toFixed(3)).join());
+        const colors = new Set();
+        drawer.userData.tray.children.forEach((thing) => {
+            const color = thing.userData.body.geometry.attributes.color;
+            for (let v = 0; v < color.count; v += 3) colors.add([color.getX(v), color.getY(v), color.getZ(v)].map((c) => c.toFixed(3)).join());
+        });
         ok(colors.size >= 6, i + ": of several colours: " + colors.size);
     });
 });
@@ -2581,9 +2585,9 @@ test("drawers: a click on a drawer slides it open, another one slides it shut", 
     ok(tray.min.z < shut[0].front.min.z - 300, "its back end is still deep in the desk");
     eq(boxOf(lower.userData.front), shut[1].front, "the lower one has not moved");
 
-    // what lies in it is the drawer too: seen from above, and a click on it shuts the drawer
+    // its bare floor is the drawer too: seen from above, and a click on it shuts the drawer
     const room = upper.userData.room;
-    const inside = M.toScreen(vec((out.min.x + out.max.x) / 2 + room.w / 4, room.floor + 2, out.min.z - 300));
+    const inside = M.toScreen(vec((out.min.x + out.max.x) / 2 + room.w * 0.2, room.floor, out.min.z - 300));
     eq(M.drawerAt(inside.x, inside.y), 0, "the inside of the open drawer is in sight");
     pointerAt("pointermove", inside);
     ok(stage.classList.contains("is-over-drawer"));
@@ -3173,6 +3177,425 @@ test("computer: without the tower (CSS monitor) it is switched back on", async (
     }
     ok(w.Monitor3D.enabled);
     ok(elementAt(w.Monitor3D.buttons.pcPower) === pcPower(), "tower buttons are back with the 3D monitor");
+});
+
+// ------------------------------------------------- the medal and the map's frame
+
+test("medal: to the left it stops at the frame of the map, with a knock on wood that is heard only there", () => {
+    const M = w.Monitor3D, D = w.Medal;
+    const CM = 28;
+    M.setView("medal");
+    const u = M.parts.medal.userData;
+    const frame = boxOf(M.parts.poster).max.x, frameDeep = boxOf(M.parts.poster.children[0]);
+    const rim = () => new M.THREE.Box3().setFromObject(u.plate, true).min.x; // (turned: vertex by vertex)
+    const peg = M.parts.medal.getWorldPosition(vec(0, 0, 0));
+    const z = u.face.getWorldPosition(vec(0, 0, 0)).z;
+    const where = (angle) => M.toScreen(vec(peg.x + 21.5 * CM * Math.sin(angle), peg.y - 21.5 * CM * Math.cos(angle), z));
+    const wood = () => sound.made[0].sources.filter((s) => s.buffer === D.clack);
+    ok(D.FRAME < -0.3 && D.FRAME > -D.REACH, "the frame is within its reach: " + D.FRAME);
+    ok(boxOf(u.plate).max.z < frameDeep.max.z, "the frame stands out further than the medal: it is in the way");
+
+    // by hand: no further than the frame, whatever the pointer does, and one knock
+    pointerAt("pointerdown", where(0));
+    heldMove(where(-0.3));
+    eq(D.hits, 0, "not there yet");
+    heldMove(where(-1));
+    eq([D.angle, D.hits], [D.FRAME, 1], "it hits the frame");
+    M.scene.updateMatrixWorld();
+    near(rim(), frame, 1.5, "its rim touches the side of the frame, and does not go into it");
+    eq(wood().length, 1, "a knock on wood is heard");
+    eq(sound.made[0].sources.length, 1, "and nothing else");
+    ok(D.clack !== D.clink, "which is not the one on the wall");
+    heldMove(where(-1.2));
+    heldMove(where(-0.8));
+    eq(D.hits, 1, "leaning on it is no other knock");
+    heldMove(where(-0.2));
+    heldMove(where(-0.9));
+    eq(D.hits, 2, "coming back to it is");
+    pointerAt("pointerup", where(-0.4));
+    D.reset();
+
+    // swinging: let go from far to the right it goes against the frame and bounces off
+    const before = sound.made[0].sources.length;
+    pointerAt("pointerdown", where(0));
+    heldMove(where(1.1));
+    pointerAt("pointerup", where(1.1));
+    let least = 1, atHit = null;
+    for (let ms = 0; ms < 30000 && D.swinging(); ms += 5) {
+        const hits = D.hits;
+        D.pass(5);
+        least = Math.min(least, D.angle);
+        if (D.hits > hits) {
+            near(D.angle, D.FRAME, 0.04, "the knock on wood comes at the frame");
+            atHit = atHit || { speed: D.speed, loud: D.thud };
+        }
+    }
+    eq(least, D.FRAME, "never beyond it");
+    ok(D.hits >= 1, "it hit it: " + D.hits);
+    ok(atHit.speed > 0 && atHit.loud > 0.3, "hard, and it bounced off: " + JSON.stringify(atHit));
+    eq(D.angle, 0, "and it comes to rest hanging straight");
+    const all = sound.made[0].sources.slice(before);
+    eq(all.filter((s) => s.buffer === D.clack).length, D.hits, "one sound of wood for each time");
+    eq(all.filter((s) => s.buffer === D.clink).length, D.knocks, "the others are the wall's");
+    const samples = D.ring(44100, D.WOOD);
+    near(samples.reduce((top, v) => Math.max(top, Math.abs(v)), 0), 1, 1e-6);
+    eq(samples[samples.length - 1], 0, "ending in silence");
+});
+
+// ------------------------------------------------------------------------ cords
+
+/** The outlet under the desk: { plate, plugs, cords, leads, hang }. */
+const outlet = () => w.Monitor3D.parts.outlet.userData;
+const plugPoint = (i) => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.toScreen(outlet().plugs[i].localToWorld(vec(0, 0, 1.3)));
+};
+/** Page point where the hand has to be to have a plug at (x, y) cm from the middle of the outlet (taken at plugPoint while in its socket). */
+const handAt = (x, y) => w.Monitor3D.toScreen(outlet().hang.localToWorld(vec(x, y, w.Plugs.IN + 1.42)));
+
+test("cords: the monitor has a cord to the back of the tower, and both have a power cord to the outlet under the desk", () => {
+    const M = w.Monitor3D, P = w.Plugs;
+    const CM = 28;
+    const tower = boxOf(M.parts.tower), monitor = boxOf(M.parts.monitor), desk = boxOf(M.parts.desk);
+    const video = boxOf(M.parts.video.userData.cord), plug = boxOf(M.parts.video.userData.plug);
+    ok(video.max.z < monitor.min.z + 10 && video.max.z > monitor.min.z - 5, "it leaves the monitor at its back");
+    ok(plug.max.z > tower.min.z - 4 && plug.max.z < tower.min.z + 4, "its plug is in the back of the tower");
+    ok(plug.min.x > tower.min.x && plug.max.x < tower.max.x && plug.max.y < tower.max.y, "in its back plate");
+    ok(video.min.y > desk.max.y - 1, "it does not go into the desk top: " + (video.min.y - desk.max.y));
+
+    const plate = boxOf(outlet().plate), walls = roomWalls();
+    near(plate.min.z, walls.back, 1, "the outlet is on the back wall");
+    ok(plate.max.y < desk.max.y - 1000 && plate.min.y > walls.floor + 300, "under the desk");
+    ok(plate.min.x > desk.min.x && plate.max.x < desk.max.x);
+    eq([P.socket, P.moving()], [[0, 1], false], "both in, the cords hanging still");
+    [0, 1].forEach((i) => {
+        const lead = boxOf(outlet().leads[i]), cord = boxOf(outlet().cords[i]);
+        const back = i ? monitor : tower;
+        ok(lead.max.z < back.min.z + 1 && lead.max.z > back.min.z - 60, i + ": it comes out of its back");
+        near(lead.min.y, cord.max.y, 0.6 * CM, i + ": and goes on under the edge of the desk");
+        ok(cord.min.y > walls.floor - 1 && cord.min.z > walls.back - 1, i + ": above the floor, before the wall");
+        ok(cord.max.z < desk.min.z + 200, i + ": behind the desk");
+        eq(outlet().plugs[i].userData.pins.visible, false, i + ": its pins are in the wall");
+    });
+    M.setView("outlet");
+    [0, 1].forEach((i) => eq(M.plugAt(plugPoint(i).x, plugPoint(i).y), i, "plug " + i + " is in sight in the outlet's view"));
+    M.setView("room");
+    const spot = M.toScreen(vec((plate.min.x + plate.max.x) / 2, plate.max.y - 20, plate.max.z));
+    eq(M.hitAt(spot.x, spot.y), { part: "outlet", code: null });
+    dblclickAt(spot);
+    eq(M.view, "outlet", "a double click on the outlet zooms in on it");
+});
+
+test("cords: a click pulls a plug out, which falls to the floor and cuts the power; another puts it back in", async () => {
+    const M = w.Monitor3D, P = w.Plugs;
+    const stage = w.document.getElementById("stage3d");
+    const power = w.document.getElementById("power-btn");
+    M.setView("outlet");
+    try {
+        // the computer's
+        pointerAt("pointermove", plugPoint(0));
+        ok(stage.classList.contains("is-over-plug"));
+        const camera = pose();
+        pressAt(plugPoint(0));
+        eq(P.socket, [-1, 1], "out");
+        ok(!w.Computer.isOn && w.Power.isOn, "the computer is off, the monitor is not");
+        eq(screenText(), "NO SIGNAL");
+        eq(pose(), camera, "the camera stays");
+        pcPower().click();
+        ok(!w.Computer.isOn, "without power its button does nothing");
+        P.pass(1500);
+        near(P.at[0][1], P.PLUG_R - P.HEIGHT, 0.01, "the plug lies on the floor");
+        ok(outlet().plugs[0].userData.pins.visible, "its pins are seen");
+        P.pass(6000);
+        ok(!P.moving(), "and lies still");
+        M.needsRender = false;
+        M.tug(9000);
+        M.tug(9016);
+        ok(!M.needsRender, "then nothing more is drawn");
+        // the monitor's too
+        pressAt(plugPoint(1));
+        ok(!w.Power.isOn, "the monitor is off");
+        await sleep(0);
+        ok(!M.leds.power.userData.halo.visible, "without even its standby light");
+        power.click();
+        ok(!w.Power.isOn, "nor does its button do anything");
+        P.pass(7000);
+        const gap = Math.hypot(P.at[0][0] - P.at[1][0], P.at[0][2] - P.at[1][2]);
+        ok(gap > 1.9 * P.PLUG_R, "the two lie beside each other: " + gap);
+        // and back, each into its own socket: both come on again as they were
+        pressAt(plugPoint(0));
+        eq(P.socket[0], -1, "on its way");
+        P.pass(P.WAY + 20);
+        eq(P.socket[0], 0, "in");
+        ok(w.Computer.isOn, "the computer starts again");
+        pressAt(plugPoint(1));
+        P.pass(P.WAY + 20);
+        eq(P.socket, [0, 1]);
+        ok(w.Power.isOn);
+        await waitFor(() => w.Terminal.isActive, 20000, "boot");
+        contains(screenText(), "I am Emerson Mendes");
+        await sleep(0);
+        ok(M.leds.power.userData.halo.visible);
+        // what was off when it lost its power stays off
+        pcPower().click();
+        P.toggle(0);
+        P.toggle(0);
+        P.pass(P.WAY + 20);
+        eq([P.socket[0], w.Computer.isOn], [0, false]);
+    } finally {
+        P.reset();
+        await computerBackOn();
+    }
+});
+
+test("cords: a plug in the hand goes with the pointer, into either socket, or falls; and the CSS monitor has power", async () => {
+    const M = w.Monitor3D, P = w.Plugs;
+    const stage = w.document.getElementById("stage3d");
+    const lengthOf = (i) => {
+        let sum = 0;
+        for (let n = 3; n < P.cord[i].length; n += 3) sum += Math.hypot(...[0, 1, 2].map((c) => P.cord[i][n + c] - P.cord[i][n + c - 3]));
+        return sum;
+    };
+    M.setView("outlet");
+    try {
+        const start = plugPoint(0);
+        pointerAt("pointerdown", start);
+        ok(stage.classList.contains("is-holding-plug"));
+        eq(P.socket, [0, 1], "only pressed: still in");
+        heldMove(handAt(10, 12));
+        eq([P.held, P.socket[0], w.Computer.isOn], [0, -1, false], "pulled out");
+        P.pass(400);
+        near(P.at[0][0], 10, 1, "it is where the pointer is");
+        near(P.at[0][1], 12, 1);
+        near(lengthOf(0), P.CORDS[0].length, 3, "its cord follows, no longer than it was");
+        heldMove({ x: 5000, y: -5000 });
+        const far = P.hand;
+        ok(far[0] <= P.REACH.x1 && far[1] <= P.REACH.y1 && Math.hypot(far[0] - P.CORDS[0].from[0], far[1] - P.CORDS[0].from[1]) < P.CORDS[0].length, "no further than the cord and the desk let it");
+        // the monitor's socket is taken
+        heldMove(handAt(3, 0));
+        eq(P.before, -1, "a socket with a plug in it takes no other");
+        // let go in the air it falls
+        heldMove(handAt(-12, 10));
+        P.pass(300);
+        pointerAt("pointerup", handAt(-12, 10));
+        ok(!stage.classList.contains("is-holding-plug"));
+        P.pass(7000);
+        near(P.at[0][1], P.PLUG_R - P.HEIGHT, 0.01, "down on the floor");
+        for (let n = 0; n < P.cord[0].length; n += 3) ok(P.cord[0][n + 1] >= P.CORD_R - P.HEIGHT - 1e-6 && P.cord[0][n + 2] > 0, "no point of the cord under the floor or in the wall");
+
+        // the two are changed over: each works in either socket
+        P.take(1);
+        P.moveTo(20, 5);
+        P.release();
+        P.take(0);
+        P.moveTo(3.2, 0.8);
+        eq([P.before, P.hand.slice(0, 2)], [1, P.SOCKETS[1]], "near a free socket it finds it");
+        P.pass(300);
+        P.release();
+        P.pass(300);
+        eq([P.socket, w.Computer.isOn, w.Power.isOn], [[1, -1], true, false], "the computer's in the other socket");
+        P.toggle(1);
+        P.pass(P.WAY + 20);
+        eq([P.socket, w.Power.isOn], [[1, 0], true], "and the monitor's in the one that is left");
+
+        P.toggle(0);
+        P.toggle(1);
+        await setViewport(600);
+        eq([P.socket, w.Computer.isOn, w.Power.isOn], [[0, 1], true, true], "the CSS monitor has no outlet: all is on");
+    } finally {
+        await setViewport(1000);
+        P.reset();
+        await computerBackOn();
+    }
+});
+
+// ------------------------------------------------------------------------ stuff
+
+const things = () => w.Monitor3D.parts.desk.userData.things;
+const thingOf = (drawer, kind) => w.Stuff.THINGS.findIndex((T) => T.drawer === drawer && T.kind === kind);
+/** Page point of a thing's own (x, z), on its upper side. */
+const thingPoint = (i, x, z) => {
+    w.Monitor3D.scene.updateMatrixWorld();
+    return w.Monitor3D.toScreen(things()[i].localToWorld(vec(x, w.Stuff.THINGS[i].h, z)));
+};
+/** Opens one drawer all the way, and looks into it from above. */
+const lookInto = (drawer) => {
+    const M = w.Monitor3D;
+    w.Drawers.open = [0, 0].map((_, i) => (i === drawer ? 1 : 0));
+    w.Drawers.changed();
+    M.scene.updateMatrixWorld();
+    const front = boxOf(drawers()[drawer].userData.front);
+    M.applyPose({ target: vec((front.min.x + front.max.x) / 2, front.min.y, front.max.z - 300), theta: 0, phi: 0.4, radius: 1900 });
+    M.render();
+};
+/** All of a drawer's things are in its tray: not through its walls, nor its floor, nor so high that it would not shut. */
+const insideTray = (drawer, what) => {
+    const S = w.Stuff;
+    S.THINGS.forEach((T, i) => {
+        if (T.drawer !== drawer) return;
+        const at = S.at[i], reach = S.spread(i, at.yaw);
+        ok(Math.abs(at.x) + reach[0] <= S.ROOM.w / 2 + 1e-6 && at.z + reach[1] <= 1e-6 && at.z - reach[1] >= -S.ROOM.d - 1e-6, what + ": the " + T.kind + " is in the tray");
+        ok(S.rest[i].y >= 0, what + ": on its floor or over it");
+    });
+    ok(S.tallest(drawer) <= S.HIGHEST[drawer], what + ": and the drawer still shuts: " + S.tallest(drawer));
+};
+
+test("drawer things: they can be taken and pushed about, on one another, but never out of their drawer", () => {
+    const M = w.Monitor3D, S = w.Stuff;
+    const stage = w.document.getElementById("stage3d");
+    drawers().forEach((drawer, i) => {
+        const room = drawer.userData.room;
+        near(room.w, S.ROOM.w, 1e-6, "Stuff knows how wide the tray is");
+        near(room.d, S.ROOM.d, 1e-6, "and how deep");
+        insideTray(i, "at first");
+    });
+    lookInto(0);
+    const disk = S.order[0].filter((i) => S.THINGS[i].kind === "disk").pop(), notes = thingOf(0, "notes");
+    near(S.at[disk].y, 40, 0.1, "the topmost disk lies on four others");
+    const from = thingPoint(disk, 0, 0), to = { x: from.x + 90, y: from.y - 70 };
+    pointerAt("pointermove", from);
+    ok(stage.classList.contains("is-over-thing"));
+    const camera = pose();
+    pointerAt("pointerdown", from);
+    eq(S.held, -1, "pressed: not taken yet");
+    heldMove(to);
+    eq(S.held, disk);
+    ok(stage.classList.contains("is-holding-thing"));
+    S.pass(1000);
+    near(thingPoint(disk, 0, 0).x, to.x, 8, "it goes with the pointer");
+    near(thingPoint(disk, 0, 0).y, to.y, 12);
+    ok(S.at[disk].y > S.rest[disk].y + S.LIFT - 1, "held a little over what is under it");
+    pointerAt("pointerup", to);
+    ok(S.moving(), "let go, it comes down");
+    S.pass(2000);
+    eq([S.moving(), S.held], [false, -1]);
+    near(S.at[disk].y, S.rest[disk].y, 1e-9);
+    eq(pose(), camera, "the camera stays");
+    eq(w.Drawers.open, [1, 0], "and so does the drawer");
+    insideTray(0, "after a drag");
+
+    // far out of the drawer: it stops at the sides
+    const pt = thingPoint(notes, 0, 0);
+    pointerAt("pointerdown", pt);
+    heldMove({ x: pt.x + 2000, y: pt.y + 1500 });
+    insideTray(0, "dragged out at a corner");
+    near(S.at[notes].x + S.spread(notes, S.at[notes].yaw)[0], S.ROOM.w / 2, 1e-6, "against its side");
+    pointerAt("pointerup", pt);
+
+    // a click on one that does not write does nothing, not even to the drawer
+    pressAt(thingPoint(notes, 0, 0));
+    eq([S.pen, S.held, w.Drawers.sliding()], [-1, -1, false]);
+
+    // half on another it lies aslant, over neither the one nor the floor
+    S.reset();
+    const rubber = thingOf(0, "rubber"), sheet = thingOf(0, "disk");
+    S.at[rubber] = { x: 250, z: -900, yaw: 0, y: 0, gx: 0, gz: 0 };
+    S.at[sheet] = { x: 150, z: -900, yaw: 0, y: 0, gx: 0, gz: 0 };
+    S.raise(sheet);
+    S.settle(0);
+    ok(S.rest[sheet].gx > 0.05, "it rises to the side of what holds it up: " + JSON.stringify(S.rest[sheet]));
+    near(S.rest[sheet].y - S.rest[sheet].gx * 126, 0, 1.5, "its other edge is on the floor (or on the sheet of paper there)");
+
+    // whatever is done with them they stay in, and the drawers shut
+    S.reset();
+    let seed = 7;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let n = 0; n < 60; n++) {
+        const i = Math.floor(rnd() * S.THINGS.length), T = S.THINGS[i];
+        const spot = S.out(S.at[i], (rnd() - 0.5) * T.w, (rnd() - 0.5) * T.d);
+        S.take(i, spot[0], spot[1]);
+        S.moveTo((rnd() - 0.5) * 1000, -rnd() * 1300);
+        S.release();
+        insideTray(T.drawer, "after " + n + " moves");
+    }
+});
+
+test("drawer things: a pen taken up with a click writes on paper, labels and folders, and what is written stays on them", async () => {
+    const M = w.Monitor3D, S = w.Stuff;
+    const stage = w.document.getElementById("stage3d");
+    /** How many px of what is written on a thing are inked. */
+    const inked = (i) => {
+        const sheet = things()[i].userData.sheet;
+        if (!sheet) return 0;
+        const c = sheet.material.map.image;
+        const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let k = 3; k < data.length; k += 4) if (data[k] > 60) n++;
+        return n;
+    };
+    lookInto(0);
+    const pen = thingOf(0, "pen"), notes = thingOf(0, "notes");
+    const disk = S.order[0].filter((i) => S.THINGS[i].kind === "disk").pop();
+    pressAt(thingPoint(pen, 0, 0));
+    eq(S.pen, pen, "in the hand");
+    pointerAt("pointermove", thingPoint(notes, -50, 0));
+    ok(stage.classList.contains("is-over-paper"));
+    eq(S.marks[notes].length, 0, "over the paper it does not write yet");
+    M.scene.updateMatrixWorld();
+    const tip = M.toScreen(things()[pen].localToWorld(vec(0, 11.5, 210))), at = thingPoint(notes, -50, 0);
+    ok(Math.hypot(tip.x - at.x, tip.y - at.y) < 15, "its tip is where the pointer is");
+
+    const camera = pose();
+    const line = (i, x0, x1, z) => {
+        pointerAt("pointerdown", thingPoint(i, x0, z));
+        for (let k = 1; k <= 5; k++) heldMove(thingPoint(i, x0 + (x1 - x0) * k / 5, z));
+        pointerAt("pointerup", thingPoint(i, x1, z));
+    };
+    line(notes, -50, 50, 0);
+    eq(S.marks[notes].length, 1, "a line");
+    const p = S.marks[notes][0].points;
+    near(p[0], -50, 2, "from where the button went down");
+    near(p[p.length - 2], 50, 2, "to where it was let go");
+    eq(S.marks[notes][0].color, S.THINGS[pen].ink.color, "in the pen's colour");
+    const ink = inked(notes);
+    ok(ink > 300, "it is seen: " + ink);
+    eq([S.pen, pose()], [pen, camera], "still in the hand; the camera stays");
+    line(disk, -40, 40, 50);
+    eq(S.marks[disk].length, 1, "on the label of a disk");
+    ok(inked(disk) > 200);
+    line(disk, -100, 100, -30);
+    eq(S.marks[disk].length, 1, "not on its plastic");
+    ok(S.pen === pen, "(and a line drawn there does not lay it down)");
+
+    // what is written goes with the thing, and stays when the pen is laid down
+    pressAt(thingPoint(disk, 60, -60));
+    eq(S.pen, -1, "a click beside the paper lays it down");
+    S.pass(2000);
+    insideTray(0, "the pen laid down");
+    S.take(notes, S.at[notes].x, S.at[notes].z);
+    S.moveTo(100, -600);
+    S.release();
+    eq(inked(notes), ink, "the notes keep what is written on them");
+    ok(things()[notes].userData.sheet.parent === things()[notes], "wherever they are moved to");
+    // without a pen a drag on paper moves it
+    eq(S.marks[notes].length, 1);
+
+    // the other drawer has a pen of its own, which writes on the folder and the sheet
+    lookInto(1);
+    const black = thingOf(1, "pen"), folder = S.order[1].filter((i) => S.THINGS[i].kind === "folder").pop(), page = thingOf(1, "sheet");
+    pressAt(thingPoint(black, 0, 60));
+    eq(S.pen, black);
+    line(page, -100, 60, 120);
+    line(folder, -200, 0, 300);
+    eq([S.marks[page].length, S.marks[folder].length], [1, 1]);
+    ok(inked(page) > 200 && inked(folder) > 200, "seen on both");
+    // a press off the drawer lays it down, and is a press on what is there
+    pressAt(drawerPoint(1));
+    eq([S.pen, w.Drawers.goal(1)], [-1, 0], "laid down, and the drawer shuts");
+    w.Drawers.pass(1000);
+    insideTray(1, "after it was laid down");
+
+    // the CSS monitor has no hand to hold it
+    S.pickUp(black);
+    try {
+        await setViewport(600);
+        eq(S.pen, -1);
+        eq(S.marks[page].length, 1, "what was written is kept");
+    } finally {
+        await setViewport(1000);
+    }
+    S.reset();
+    eq(inked(page), 0, "(wiped for the next test)");
 });
 
 // ------------------------------------------------------------------ drive

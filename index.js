@@ -1119,11 +1119,27 @@ var Boot = {
 var Power = {
     isOn: true,
     busy: false,
+    /** Whether its cord is in a socket (see Plugs), and whether it was on when that was pulled out. */
+    plugged: true,
+    wasOn: false,
     OFF_MS: 550,
     ON_MS: 650,
+    /** The end of the animation that is on its way (a cord pulled out or put in cuts it short). */
+    timer: null,
+
+    /** Its cord was pulled out of the wall, or put in: it goes off whatever it was doing, and comes back as it was. */
+    setPlugged: function (plugged) {
+        if (plugged === Power.plugged) return;
+        Power.plugged = plugged;
+        $("#power-btn").toggleClass("is-unplugged", !plugged); // (no light at all, not even the standby one)
+        if (!plugged) {
+            Power.wasOn = Power.isOn;
+            if (Power.isOn) Power.turnOff();
+        } else if (Power.wasOn) Power.turnOn();
+    },
 
     toggle: function () {
-        if (Power.busy) return;
+        if (Power.busy || !Power.plugged) return;
         if (Power.isOn) Power.turnOff();
         else Power.turnOn();
     },
@@ -1142,7 +1158,8 @@ var Power = {
         $("#power-btn").removeClass("is-on").attr("aria-pressed", "false");
         var $screen = $(".crt-screen");
         $screen.removeClass("powering-on").addClass("powering-off");
-        setTimeout(function () {
+        clearTimeout(Power.timer);
+        Power.timer = setTimeout(function () {
             $screen.removeClass("powering-off").addClass("is-off");
             $("#console").html("");
             Power.busy = false;
@@ -1156,8 +1173,9 @@ var Power = {
         $("#power-btn").addClass("is-on").attr("aria-pressed", "true");
         $("#console").html("");
         var $screen = $(".crt-screen");
-        $screen.removeClass("is-off").addClass("powering-on");
-        setTimeout(function () {
+        $screen.removeClass("is-off").removeClass("powering-off").addClass("powering-on");
+        clearTimeout(Power.timer);
+        Power.timer = setTimeout(function () {
             $screen.removeClass("powering-on");
             Power.busy = false;
             if (Computer.isOn) Boot.start();
@@ -1172,6 +1190,19 @@ var Power = {
  */
 var Computer = {
     isOn: true,
+    /** Whether its cord is in a socket (see Plugs), and whether it was on when that was pulled out. */
+    plugged: true,
+    wasOn: false,
+
+    /** Its cord was pulled out of the wall, or put in: it goes off, and starts again if it was on (its button is of the kind that stays in). */
+    setPlugged: function (plugged) {
+        if (plugged === Computer.plugged) return;
+        Computer.plugged = plugged;
+        if (!plugged) {
+            Computer.wasOn = Computer.isOn;
+            if (Computer.isOn) Computer.turnOff();
+        } else if (Computer.wasOn) Computer.turnOn();
+    },
 
     /** The monitor is on and past its on/off animation, so the screen can be drawn on. */
     screenReady: function () {
@@ -1197,6 +1228,7 @@ var Computer = {
     },
 
     toggle: function () {
+        if (!Computer.plugged) return;
         if (Computer.isOn) Computer.turnOff();
         else Computer.turnOn();
     },
@@ -2078,7 +2110,8 @@ var Guitar = {
  * monitor3d.js). It can be taken and pulled aside, along the wall; let go, it
  * swings like the pendulum it is, less and less, and at every pass through the
  * middle it knocks on the wall: metal on plaster, the softer the slower it goes.
- * It never comes off its peg. Nothing is drawn here: `onChange` tells whoever
+ * To the left it gets no further than the frame of the map beside it: it hits that,
+ * swung or pulled, with a knock on wood, and bounces off. It never comes off its peg. Nothing is drawn here: `onChange` tells whoever
  * draws it. The knock is worked out here, sample by sample (`ring`): there is
  * no file for it. It goes out through the page's audio context, which Speaker keeps.
  */
@@ -2088,9 +2121,16 @@ var Medal = {
     GRAVITY: 9.81,
     /** How far it can be pulled aside (rad from hanging straight). */
     REACH: 1.2,
+    /** Where its rim touches the side of the map's frame (rad): monitor3d.js works it out from where the two hang. */
+    FRAME: -0.51,
     /** What it loses all the time, rubbing on the wall (1/s), and what is left of its speed after a knock. */
     LOSS: 0.8,
     BOUNCE: 0.88,
+    /** What is left of its speed after it hit the frame. */
+    REBOUND: 0.42,
+    /** Pulled against the frame by the hand: a move this wide (rad) is as loud as it gets; and how far off it must come to hit it again. */
+    SHOVE: 0.3,
+    CLEAR: 0.03,
     /** Hanging this near to straight, and this slow (rad; the speed as the swing it would make), it is still. */
     STILL: 0.012,
     /** The slowest pass through the middle that is still heard (rad/s), and the one that is as loud as a knock gets. */
@@ -2107,6 +2147,8 @@ var Medal = {
         wall: [[170, 0.9, 70], [410, 0.35, 110]],
         seconds: 0.3
     },
+    /** And of the one on the frame: hollow, dry wood, with hardly any of the metal. */
+    WOOD: [[215, 0.8, 38], [468, 1, 48], [905, 0.62, 66], [1490, 0.34, 95], [2350, 0.1, 60]],
     /** The longest step its swing is worked out in (ms). */
     STEP: 4,
     /** Where it hangs (rad: 0 = straight down, more = to the right, seen from the room), how fast it goes (rad/s), whether it is in the hand. */
@@ -2116,8 +2158,13 @@ var Medal = {
     /** How many times it has knocked on the wall, and how loud the last one was (0 to 1). */
     knocks: 0,
     loud: 0,
-    /** The knock, as an AudioBuffer: made when it is first heard. */
+    /** How many times it has hit the frame, how loud the last one was (0 to 1), and whether it leans on it now. */
+    hits: 0,
+    thud: 0,
+    leans: false,
+    /** The two knocks, as AudioBuffers: made when they are first heard. */
     clink: null,
+    clack: null,
     /** Called after anything of the above changed. */
     onChange: null,
 
@@ -2133,10 +2180,13 @@ var Medal = {
         Medal.changed();
     },
 
-    /** The hand takes it aside (rad), as far as its ribbon lets it go. */
+    /** The hand takes it aside (rad), as far as its ribbon lets it go, or on the left the frame, which it then hits. */
     moveTo: function (angle) {
         if (!Medal.held) return;
-        Medal.angle = Math.min(Math.max(angle, -Medal.REACH), Medal.REACH);
+        var from = Medal.angle;
+        Medal.angle = Math.min(Math.max(angle, Medal.FRAME), Medal.REACH);
+        if (Medal.angle > Medal.FRAME + Medal.CLEAR) Medal.leans = false;
+        else if (Medal.angle === Medal.FRAME && !Medal.leans) Medal.hit(Math.max(0.12, Math.min(1, (from - Medal.angle) / Medal.SHOVE)));
         Medal.changed();
     },
 
@@ -2161,6 +2211,13 @@ var Medal = {
             Medal.speed += (-pull * Math.sin(Medal.angle) - Medal.LOSS * Medal.speed) * dt;
             var before = Medal.angle;
             Medal.angle += Medal.speed * dt;
+            if (Medal.angle > Medal.FRAME + Medal.CLEAR) Medal.leans = false;
+            if (Medal.angle <= Medal.FRAME && Medal.speed < 0) {
+                var fast = -Medal.speed;
+                Medal.angle = Medal.FRAME;
+                Medal.speed = fast * Medal.REBOUND;
+                if (fast >= Medal.FAINT) Medal.hit(Math.min(1, fast / Medal.LOUD));
+            }
             if (before * Medal.angle < 0 || (before !== 0 && Medal.angle === 0)) Medal.knock();
             var swing = Medal.speed * Medal.speed / pull + Medal.angle * Medal.angle;
             if (swing < Medal.STILL * Medal.STILL) {
@@ -2178,24 +2235,34 @@ var Medal = {
         Medal.knocks++;
         Medal.loud = Math.min(1, speed / Medal.LOUD);
         Medal.speed *= Medal.BOUNCE;
-        Medal.sound(Medal.loud, Medal.knocks % 2 ? 1 : 0.94); // (from one side it sounds a little lower than from the other)
+        if (!Speaker.open()) return;
+        if (!Medal.clink) Medal.clink = Speaker.buffer(Speaker.ctx, Medal.ring(Speaker.ctx.sampleRate));
+        Medal.sound(Medal.clink, Medal.loud, Medal.knocks % 2 ? 1 : 0.94); // (from one side it sounds a little lower than from the other)
+    },
+
+    /** Its rim hits the side of the map's frame, so loud (0 to 1): the knock on wood is heard there and nowhere else. */
+    hit: function (loud) {
+        Medal.leans = true;
+        Medal.hits++;
+        Medal.thud = loud;
+        if (!Speaker.open()) return;
+        if (!Medal.clack) Medal.clack = Speaker.buffer(Speaker.ctx, Medal.ring(Speaker.ctx.sampleRate, Medal.WOOD));
+        Medal.sound(Medal.clack, loud, 1);
     },
 
     /** Hanging straight and still, in nobody's hand. */
     reset: function () {
-        Medal.angle = Medal.speed = Medal.knocks = Medal.loud = 0;
-        Medal.held = false;
+        Medal.angle = Medal.speed = Medal.knocks = Medal.loud = Medal.hits = Medal.thud = 0;
+        Medal.held = Medal.leans = false;
         Medal.changed();
     },
 
-    /** A knock is heard (where there is Web Audio): how loud (0 to 1) and at what pitch (1 = its own). */
-    sound: function (loud, pitch) {
-        if (!Speaker.open()) return;
+    /** A knock goes out through the page's audio context (which is open): how loud (0 to 1) and at what pitch (1 = its own). */
+    sound: function (knock, loud, pitch) {
         var ctx = Speaker.ctx;
-        if (!Medal.clink) Medal.clink = Speaker.buffer(ctx, Medal.ring(ctx.sampleRate));
         var source = ctx.createBufferSource();
         var gain = ctx.createGain();
-        source.buffer = Medal.clink;
+        source.buffer = knock;
         source.playbackRate.value = pitch;
         gain.gain.value = Medal.VOLUME * loud;
         source.connect(gain);
@@ -2203,11 +2270,11 @@ var Medal = {
         source.start(0);
     },
 
-    /** The knock, as samples from -1 to 1: the medal's partials and the wall's thud, all dying away fast. */
-    ring: function (rate) {
+    /** A knock, as samples from -1 to 1: its partials (as it comes, the medal's and the wall's thud), all dying away fast. */
+    ring: function (rate, partials) {
         var R = Medal.RING, i;
         var samples = new Float32Array(Math.round(R.seconds * rate));
-        R.metal.concat(R.wall).forEach(function (part) {
+        (partials || R.metal.concat(R.wall)).forEach(function (part) {
             if (part[0] < 0.45 * rate) Guitar.partial(samples, rate, part[0], part[1], part[2]);
         });
         var peak = 0;
@@ -2413,6 +2480,731 @@ var Drawers = {
         Drawers.changed();
     }
 };
+
+/**
+ * What lies in the two drawers of the desk of the 3D scene (see monitor3d.js, which
+ * draws it): disks, papers, folders, pens... Each thing can be taken and pushed about,
+ * but never out of its drawer. They lie on one another: one that is taken comes out
+ * on top, what lay on it settles down, and let go it comes to rest on whatever is
+ * under it, aslant if that is only under a part of it. A pen (or the pencil) can also
+ * be taken in the hand to write with (`pickUp`): on every paper, label and folder.
+ * What is written stays on the thing (`marks`), wherever that is moved to.
+ *
+ * Lengths are the model's units (28 to the centimetre). Places are in the drawer's
+ * tray: x from its middle to the right, z from its front end towards the room (so
+ * always below 0), y from its floor up. A thing has its own x, y, z too, from the
+ * middle of its underside, turned by its `yaw`. Nothing is drawn here: `onChange`.
+ */
+var Stuff = {
+    /** The floor of a tray, across and from its front end to its back. */
+    ROOM: { w: 800, d: 1194 },
+    /** How high things may pile up in each drawer: it has to shut, under the desk top or under the other drawer. */
+    HIGHEST: [204, 230],
+    /**
+     * The things, those of a drawer from the lowest to the topmost: which drawer, what it
+     * is, how wide, high and deep, and where it lies at first. `paper` = the part of its
+     * upper side that takes ink: its middle and its size. `ink` = it writes: the colour
+     * and how wide a line. (Those are long and thin, with their tip at the +z end.)
+     */
+    THINGS: [
+        { drawer: 0, kind: "sheet", w: 414, h: 1.2, d: 588, x: -160, z: -830, yaw: 0.07, paper: { x: 0, z: 0, w: 414, d: 588 }, lined: true },
+        { drawer: 0, kind: "disk", w: 252, h: 10, d: 263, x: -240, z: -196, yaw: 0.12, color: 0x2b2d31, paper: { x: 0, z: 50, w: 196, d: 150 } },
+        { drawer: 0, kind: "disk", w: 252, h: 10, d: 263, x: -226, z: -208, yaw: -0.1, color: 0x2f4f8f, paper: { x: 0, z: 50, w: 196, d: 150 } },
+        { drawer: 0, kind: "disk", w: 252, h: 10, d: 263, x: -246, z: -190, yaw: 0.16, color: 0xc9c2ae, paper: { x: 0, z: 50, w: 196, d: 150 } },
+        { drawer: 0, kind: "disk", w: 252, h: 10, d: 263, x: -230, z: -205, yaw: -0.05, color: 0x9a3030, paper: { x: 0, z: 50, w: 196, d: 150 } },
+        { drawer: 0, kind: "disk", w: 252, h: 10, d: 263, x: -238, z: -198, yaw: 0.07, color: 0x2b2d31, paper: { x: 0, z: 50, w: 196, d: 150 } },
+        { drawer: 0, kind: "notes", w: 213, h: 42, d: 213, x: 55, z: -165, yaw: 0.12, paper: { x: 0, z: 0, w: 213, d: 213 } },
+        { drawer: 0, kind: "rubber", w: 120, h: 34, d: 56, x: 60, z: -400, yaw: -0.45 },
+        { drawer: 0, kind: "pencil", w: 21, h: 21, d: 500, x: 264, z: -304, yaw: -0.07, ink: { color: "rgba(58, 58, 62, 0.8)", width: 3 } },
+        { drawer: 0, kind: "pen", w: 23, h: 23, d: 420, x: 316, z: -305, yaw: 0.05, color: 0x2c56a8, cap: 0x1b3c7a, ink: { color: "#1c3f9e", width: 3.4 } },
+        { drawer: 0, kind: "pen", w: 23, h: 23, d: 420, x: 368, z: -260, yaw: -0.02, color: 0xb23a3a, cap: 0x7e2323, ink: { color: "#c02222", width: 3.4 } },
+        { drawer: 1, kind: "folder", w: 600, h: 26, d: 860, x: -85, z: -455, yaw: 0.01, color: 0x86ad80, tab: 0, paper: { x: -15, z: 0, w: 570, d: 860 } },
+        { drawer: 1, kind: "folder", w: 600, h: 26, d: 860, x: -85, z: -461, yaw: -0.013, color: 0x7d9cc0, tab: 1, paper: { x: -15, z: 0, w: 570, d: 860 } },
+        { drawer: 1, kind: "folder", w: 600, h: 26, d: 860, x: -85, z: -450, yaw: 0.006, color: 0xd7b46a, tab: 2, paper: { x: -15, z: 0, w: 570, d: 860 } },
+        { drawer: 1, kind: "sheet", w: 414, h: 1.2, d: 588, x: -120, z: -560, yaw: -0.09, paper: { x: 0, z: 0, w: 414, d: 588 } },
+        { drawer: 1, kind: "cable", w: 136, h: 46, d: 136, x: 328, z: -120, yaw: 0 },
+        { drawer: 1, kind: "box", w: 126, h: 112, d: 280, x: 331, z: -395, yaw: 0, paper: { x: 0, z: 60, w: 96, d: 120 } },
+        { drawer: 1, kind: "pen", w: 23, h: 23, d: 420, x: 70, z: -330, yaw: -0.5, color: 0x26282c, cap: 0x111214, ink: { color: "#17181c", width: 3.4 } }
+    ],
+    /** How high a thing in the hand is held over what is under it, and how fast one comes down on it (ms: most of the way). */
+    LIFT: 24,
+    FALL: 60,
+    /** The steepest one thing leans on another. */
+    STEEP: 0.6,
+    /**
+     * Where each thing is: { x, z, yaw } and how it lies, a plane: `y` = how high the middle
+     * of its underside is, gx and gz = how much that rises to its own right and front. `rest`
+     * is how it will lie once it has come down.
+     */
+    at: [],
+    rest: [],
+    /** The numbers of a drawer's things, from the lowest to the topmost. */
+    order: [[], []],
+    /** The thing in the hand (-1: none), and the place of it that it is held by. */
+    held: -1,
+    grip: null,
+    /** How everything lay before one was taken: { drawer, order, at, i }. */
+    before: null,
+    /** The pen that is held to write with (-1: none), where its tip is, whether it is pressed down, and the line it is drawing. */
+    pen: -1,
+    tip: null,
+    pressed: false,
+    line: null,
+    /** What is written on each thing: lines { color, width, points: [x, z, x, z...] }, places of its own. */
+    marks: [],
+    /** Called after anything of the above changed. */
+    onChange: null,
+
+    changed: function () {
+        if (Stuff.onChange) Stuff.onChange();
+    },
+
+    /** The place in the tray of a thing's own (x, z), if that lay at `at`. */
+    out: function (at, x, z) {
+        var c = Math.cos(at.yaw), s = Math.sin(at.yaw);
+        return [at.x + x * c + z * s, at.z - x * s + z * c];
+    },
+
+    /** And the other way: a place of the tray, as the thing's own. */
+    own: function (at, x, z) {
+        var c = Math.cos(at.yaw), s = Math.sin(at.yaw);
+        return [(x - at.x) * c - (z - at.z) * s, (x - at.x) * s + (z - at.z) * c];
+    },
+
+    /** How far a thing turned by `yaw` reaches from its middle, across and along the tray. */
+    spread: function (i, yaw) {
+        var T = Stuff.THINGS[i], c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+        return [(T.w * c + T.d * s) / 2, (T.w * s + T.d * c) / 2];
+    },
+
+    /** Keeps a thing inside its tray. */
+    keepIn: function (i) {
+        var at = Stuff.at[i], R = Stuff.ROOM, reach = Stuff.spread(i, at.yaw);
+        at.x = Math.min(Math.max(at.x, reach[0] - R.w / 2), R.w / 2 - reach[0]);
+        at.z = Math.min(Math.max(at.z, reach[1] - R.d), -reach[1]);
+    },
+
+    /** The corners of the part of thing `i` that is over thing `k`, as places of thing `i`: none if they are clear of each other. */
+    shared: function (i, k) {
+        var a = Stuff.at[i], b = Stuff.at[k], A = Stuff.THINGS[i], B = Stuff.THINGS[k];
+        var pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (c) {
+            var p = Stuff.out(b, c[0] * B.w / 2, c[1] * B.d / 2);
+            return Stuff.own(a, p[0], p[1]);
+        });
+        [[0, 1, A.w / 2], [0, -1, A.w / 2], [1, 1, A.d / 2], [1, -1, A.d / 2]].forEach(function (side) {
+            var cut = [];
+            pts.forEach(function (p, n) {
+                var q = pts[(n + 1) % pts.length];
+                var dp = side[2] - side[1] * p[side[0]], dq = side[2] - side[1] * q[side[0]];
+                if (dp >= 0) cut.push(p);
+                if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) {
+                    var t = dp / (dp - dq);
+                    cut.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+                }
+            });
+            pts = cut;
+        });
+        return pts;
+    },
+
+    /**
+     * How a thing lies on `below` (numbers of things) and on the floor: as low as it can,
+     * which is the plane over every spot that holds it up whose middle is the lowest.
+     */
+    lie: function (i, below) {
+        var T = Stuff.THINGS[i], x = [], z = [], y = [];
+        var hold = function (px, pz, py) {
+            x.push(px);
+            z.push(pz);
+            y.push(py);
+        };
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (c) {
+            hold(c[0] * T.w / 2, c[1] * T.d / 2, 0);
+        });
+        below.forEach(function (k) {
+            var under = Stuff.rest[k], high = Stuff.THINGS[k].h;
+            Stuff.shared(i, k).forEach(function (p) {
+                var there = Stuff.out(Stuff.at[i], p[0], p[1]);
+                var q = Stuff.own(Stuff.at[k], there[0], there[1]);
+                hold(p[0], p[1], under.y + high + under.gx * q[0] + under.gz * q[1]);
+            });
+        });
+        var height = function (gx, gz) {
+            var top = 0;
+            for (var n = 0; n < x.length; n++) top = Math.max(top, y[n] - gx * x[n] - gz * z[n]);
+            return top;
+        };
+        if (x.length === 4) return { y: 0, gx: 0, gz: 0 };
+        /** The lowest of a function with one valley. (Where it is flat, the middle: a thing that can lie level does.) */
+        var lowest = function (f) {
+            var lo = -Stuff.STEEP, hi = Stuff.STEEP;
+            for (var n = 0; n < 24; n++) {
+                var a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+                if (f(a) < f(b)) hi = b;
+                else lo = a;
+            }
+            return (lo + hi) / 2;
+        };
+        var level = function (gx, gz) { // (a slope costs a little)
+            return height(gx, gz) + gx * gx + gz * gz;
+        };
+        var round = !!T.ink; // (a pen leans along its length only)
+        var along = function (gx) {
+            return lowest(function (gz) {
+                return level(gx, gz);
+            });
+        };
+        var gx = round ? 0 : lowest(function (g) {
+            return level(g, along(g));
+        });
+        var gz = along(gx);
+        return { y: height(gx, gz), gx: gx, gz: gz };
+    },
+
+    /** Works out how everything in a drawer comes to lie. A pen that is held to write with is not in it. */
+    settle: function (drawer) {
+        var below = [];
+        Stuff.order[drawer].forEach(function (i) {
+            if (i === Stuff.pen) return;
+            Stuff.rest[i] = Stuff.lie(i, below);
+            below.push(i);
+        });
+    },
+
+    /** How high the highest thing in a drawer reaches, once all of them have come down. */
+    tallest: function (drawer) {
+        return Stuff.order[drawer].reduce(function (top, i) {
+            var T = Stuff.THINGS[i], rest = Stuff.rest[i];
+            return i === Stuff.pen ? top : Math.max(top, rest.y + T.h + Math.abs(rest.gx) * T.w / 2 + Math.abs(rest.gz) * T.d / 2);
+        }, 0);
+    },
+
+    /** Keeps how thing `i` lies among the others, to put it back there. */
+    remember: function (i) {
+        var drawer = Stuff.THINGS[i].drawer, at = Stuff.at[i];
+        Stuff.before = { i: i, drawer: drawer, order: Stuff.order[drawer].slice(), x: at.x, z: at.z, yaw: at.yaw };
+    },
+
+    /** Thing `i` was let go where the pile is too high for the drawer to shut: it goes back to where it was taken from. */
+    fit: function (i) {
+        var was = Stuff.before, drawer = Stuff.THINGS[i].drawer;
+        Stuff.before = null;
+        Stuff.settle(drawer);
+        if (!was || was.i !== i || Stuff.tallest(drawer) <= Stuff.HIGHEST[drawer]) return;
+        Stuff.order[drawer] = was.order;
+        Stuff.at[i].x = was.x;
+        Stuff.at[i].z = was.z;
+        Stuff.at[i].yaw = was.yaw;
+        Stuff.settle(drawer);
+    },
+
+    /** Where a thing is going: how it will lie, or, in the hand, a little over that. */
+    goal: function (i) {
+        var rest = Stuff.rest[i];
+        return Stuff.held === i ? { y: rest.y + Stuff.LIFT, gx: rest.gx, gz: rest.gz } : rest;
+    },
+
+    /** Whether anything is on its way down (or up into the hand). */
+    moving: function () {
+        return Stuff.at.some(function (at, i) {
+            if (i === Stuff.pen) return false;
+            var to = Stuff.goal(i);
+            return at.y !== to.y || at.gx !== to.gx || at.gz !== to.gz;
+        });
+    },
+
+    /** Time goes by (ms): whatever is on its way down gets on with it. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Stuff.moving()) return;
+        var left = Math.exp(-ms / Stuff.FALL);
+        Stuff.at.forEach(function (at, i) {
+            if (i === Stuff.pen) return;
+            var to = Stuff.goal(i);
+            ["y", "gx", "gz"].forEach(function (key) {
+                var off = (at[key] - to[key]) * left;
+                at[key] = Math.abs(off) < (key === "y" ? 0.1 : 0.0005) ? to[key] : to[key] + off;
+            });
+        });
+        Stuff.changed();
+    },
+
+    /** A thing comes out on top of the others of its drawer. */
+    raise: function (i) {
+        var order = Stuff.order[Stuff.THINGS[i].drawer];
+        order.splice(order.indexOf(i), 1);
+        order.push(i);
+    },
+
+    /** A thing is taken in the hand, by the spot of it that is at (x, z) of the tray. */
+    take: function (i, x, z) {
+        Stuff.remember(i);
+        Stuff.held = i;
+        Stuff.grip = Stuff.own(Stuff.at[i], x, z);
+        Stuff.raise(i);
+        Stuff.settle(Stuff.THINGS[i].drawer);
+        Stuff.changed();
+    },
+
+    /**
+     * The hand takes what it holds to (x, z), as far as the tray lets it. Held off its
+     * middle a thing trails behind the hand, and so turns, the more the further off. It
+     * does not go up on what is too high for the drawer to shut over the two of them.
+     */
+    moveTo: function (x, z) {
+        var i = Stuff.held;
+        if (i < 0 || isNaN(x) || isNaN(z)) return;
+        var at = Stuff.at[i], T = Stuff.THINGS[i], R = Stuff.ROOM, grip = Stuff.grip;
+        x = Math.min(Math.max(x, -R.w / 2), R.w / 2);
+        z = Math.min(Math.max(z, -R.d), 0);
+        var from = Stuff.out(at, grip[0], grip[1]);
+        var arm = Math.sqrt(grip[0] * grip[0] + grip[1] * grip[1]);
+        var trails = Math.min(1, arm / (0.4 * Math.max(T.w, T.d)));
+        var steps = Math.max(1, Math.ceil(Math.sqrt(Math.pow(x - from[0], 2) + Math.pow(z - from[1], 2)) / 12));
+        for (var n = 1; n <= steps; n++) {
+            var x0 = at.x, z0 = at.z, yaw = at.yaw, tall = Stuff.tallest(T.drawer);
+            var px = from[0] + (x - from[0]) * n / steps, pz = from[1] + (z - from[1]) * n / steps;
+            if (arm > 1) {
+                var was = Stuff.out(at, grip[0], grip[1]);
+                var turn = Math.atan2(at.x - px, at.z - pz) - Math.atan2(at.x - was[0], at.z - was[1]);
+                turn = Math.atan2(Math.sin(turn), Math.cos(turn)) * trails * trails;
+                var reach = Stuff.spread(i, at.yaw + turn);
+                if (reach[0] <= R.w / 2 && reach[1] <= R.d / 2) at.yaw += turn; // (a folder does not turn round in there)
+            }
+            var middle = Stuff.out({ x: px, z: pz, yaw: at.yaw }, -grip[0], -grip[1]);
+            at.x = middle[0];
+            at.z = middle[1];
+            Stuff.keepIn(i);
+            Stuff.settle(T.drawer);
+            if (Stuff.tallest(T.drawer) <= Math.max(Stuff.HIGHEST[T.drawer], tall)) continue;
+            at.x = x0;
+            at.z = z0;
+            at.yaw = yaw;
+            Stuff.settle(T.drawer);
+        }
+        Stuff.changed();
+    },
+
+    /** What is in the hand is let go: it comes down where it is. */
+    release: function () {
+        var i = Stuff.held;
+        if (i < 0) return;
+        Stuff.held = -1;
+        Stuff.grip = null;
+        Stuff.fit(i);
+        Stuff.changed();
+    },
+
+    /** A pen is taken up to write with. */
+    pickUp: function (i) {
+        if (!Stuff.THINGS[i].ink) return;
+        Stuff.layDown();
+        Stuff.release();
+        Stuff.remember(i);
+        Stuff.pen = i;
+        var tip = Stuff.out(Stuff.at[i], 0, Stuff.THINGS[i].d / 2);
+        Stuff.tip = { x: tip[0], y: Stuff.at[i].y, z: tip[1] };
+        Stuff.settle(Stuff.THINGS[i].drawer);
+        Stuff.changed();
+    },
+
+    /** Its tip goes to a place of the tray (never out of it), so high. */
+    aim: function (x, y, z) {
+        if (Stuff.pen < 0) return;
+        var R = Stuff.ROOM;
+        Stuff.tip = { x: Math.min(Math.max(x, 8 - R.w / 2), R.w / 2 - 8), y: Math.max(y, 0), z: Math.min(Math.max(z, 8 - R.d), -8) };
+        Stuff.changed();
+    },
+
+    /** The pen is pressed down, and lifted: only in between it writes. */
+    press: function () {
+        if (Stuff.pen < 0) return;
+        Stuff.pressed = true;
+        Stuff.line = null;
+        Stuff.changed();
+    },
+
+    lift: function () {
+        Stuff.pressed = false;
+        Stuff.line = null;
+        Stuff.changed();
+    },
+
+    /** The pen's tip is on thing `i` (-1: on none), at that thing's own (x, z): it writes there if it is pressed on paper. Returns whether it did. */
+    draw: function (i, x, z) {
+        if (Stuff.pen < 0 || !Stuff.pressed) return false;
+        var paper = i >= 0 && i !== Stuff.pen ? Stuff.THINGS[i].paper : null;
+        if (!paper || Math.abs(x - paper.x) > paper.w / 2 || Math.abs(z - paper.z) > paper.d / 2) {
+            Stuff.line = null;
+            return false;
+        }
+        if (!Stuff.line || Stuff.line.on !== i) {
+            var ink = Stuff.THINGS[Stuff.pen].ink;
+            Stuff.line = { on: i, color: ink.color, width: ink.width, points: [] };
+            Stuff.marks[i].push(Stuff.line);
+        }
+        Stuff.line.points.push(x, z);
+        Stuff.changed();
+        return true;
+    },
+
+    /** The pen is laid down in its drawer, where its tip is. */
+    layDown: function () {
+        var i = Stuff.pen;
+        if (i < 0) return;
+        var at = Stuff.at[i], tip = Stuff.tip;
+        var middle = Stuff.out({ x: tip.x, z: tip.z, yaw: at.yaw }, 0, -Stuff.THINGS[i].d / 2);
+        at.x = middle[0];
+        at.z = middle[1];
+        at.y = tip.y + Stuff.LIFT;
+        at.gx = at.gz = 0;
+        Stuff.keepIn(i);
+        Stuff.pen = -1;
+        Stuff.tip = Stuff.line = null;
+        Stuff.pressed = false;
+        Stuff.raise(i);
+        Stuff.fit(i);
+        Stuff.changed();
+    },
+
+    /** Everything as it lay at first, with nothing written on it. */
+    reset: function () {
+        Stuff.held = Stuff.pen = -1;
+        Stuff.grip = Stuff.tip = Stuff.line = Stuff.before = null;
+        Stuff.pressed = false;
+        Stuff.order = [[], []];
+        Stuff.at = Stuff.THINGS.map(function (T, i) {
+            Stuff.order[T.drawer].push(i);
+            return { x: T.x, z: T.z, yaw: T.yaw, y: 0, gx: 0, gz: 0 };
+        });
+        Stuff.marks = Stuff.THINGS.map(function () {
+            return [];
+        });
+        Stuff.settle(0);
+        Stuff.settle(1);
+        Stuff.at.forEach(function (at, i) {
+            at.y = Stuff.rest[i].y;
+            at.gx = Stuff.rest[i].gx;
+            at.gz = Stuff.rest[i].gz;
+        });
+        Stuff.changed();
+    }
+};
+Stuff.reset();
+
+/**
+ * The power cords of the computer (0) and of the monitor (1) in the 3D scene, which
+ * come down behind the desk to the outlet on the wall under it, a double one (see
+ * monitor3d.js, which draws them). A plug can be taken by the hand, pulled out and put
+ * into either of the two sockets, if that is free; let go anywhere else it falls to
+ * the floor. A click does it by itself: out, or in. What is plugged into nothing has
+ * no power (Computer.setPlugged, Power.setPlugged).
+ *
+ * The cords are real enough: chains of JOINTS points that fall, are kept so far apart,
+ * and lie on the floor and against the wall. In centimetres from the middle of the
+ * outlet: x to the right, y up, z away from the wall. Nothing is drawn here: `onChange`.
+ */
+var Plugs = {
+    /** Each cord: where it comes over the back of the desk, and how long it is from there. */
+    CORDS: [{ from: [-23.6, 45, 3.9], length: 97 }, { from: [17.5, 45, 3.9], length: 93 }],
+    SOCKETS: [[-2.5, 0], [2.5, 0]],
+    /** How high the outlet is over the floor; the skirting board: how high, how thick. */
+    HEIGHT: 25,
+    SKIRTING: { h: 8, d: 1.2 },
+    /** Thickness of a cord, half; of a plug, from its middle. */
+    CORD_R: 0.46,
+    PLUG_R: 1.9,
+    /** How far from the wall the middle of a plug is: in its socket, right in front of it, in the hand. */
+    IN: 2,
+    BEFORE: 5,
+    HAND: 9,
+    /** How near to a socket a plug in the hand finds it. */
+    FIND: 2.4,
+    /** As far as a plug can be taken: between the legs of the desk, and up to the panel under it. */
+    REACH: { x0: -27, x1: 50, y1: 34 },
+    /** How long a plug takes to go in when it is put in with a click, and when it is let go before a socket (ms). */
+    WAY: 480,
+    PUSH: 90,
+    JOINTS: 30,
+    GRAVITY: 981,
+    STEP: 8,
+    /** A cord nobody touched for so long lies still (ms). */
+    REST: 4500,
+    /** Which socket each plug is in (-1: none). */
+    socket: [0, 1],
+    /** Where the middle of each plug is, and how it is turned (rad: 0 = its cord leaves it downwards, more = to the right). */
+    at: [],
+    roll: [0, 0],
+    /** The points of each cord, from the desk to the plug: [x, y, z, x, y, z...], and where they were a step ago. */
+    cord: [],
+    last: [],
+    /** The plug in the hand (-1: none), where the hand is, and the free socket it is before (-1: none). */
+    held: -1,
+    hand: null,
+    before: -1,
+    /** The way each makes into a socket by itself: { to, from, ms, t }, or null. */
+    ways: [null, null],
+    /** For how long each cord has yet to come to rest (ms). */
+    awake: [0, 0],
+    onChange: null,
+
+    changed: function () {
+        if (Plugs.onChange) Plugs.onChange();
+    },
+
+    /** The computer and the monitor have power, or not. */
+    power: function () {
+        Computer.setPlugged(Plugs.socket[0] >= 0);
+        Power.setPlugged(Plugs.socket[1] >= 0);
+    },
+
+    isFree: function (socket) {
+        return Plugs.socket.indexOf(socket) < 0 && !Plugs.ways.some(function (way) {
+            return way && way.to === socket;
+        });
+    },
+
+    /** The free socket within `far` of a place on the wall, or -1. */
+    socketAt: function (x, y, far) {
+        var found = -1;
+        Plugs.SOCKETS.forEach(function (at, s) {
+            var d = Math.sqrt(Math.pow(at[0] - x, 2) + Math.pow(at[1] - y, 2));
+            if (d < far && Plugs.isFree(s)) {
+                found = s;
+                far = d;
+            }
+        });
+        return found;
+    },
+
+    /** A plug is taken in the hand: out of its socket, if it was in one. */
+    take: function (i) {
+        Plugs.release();
+        Plugs.held = i;
+        Plugs.ways[i] = null;
+        Plugs.socket[i] = -1;
+        Plugs.awake[i] = Plugs.REST;
+        Plugs.moveTo(Plugs.at[i][0], Plugs.at[i][1]);
+        Plugs.power();
+    },
+
+    /** The hand takes it to a place (x, y), as far as the cord and the desk let it. Before a free socket it finds it. */
+    moveTo: function (x, y) {
+        var i = Plugs.held, R = Plugs.REACH;
+        if (i < 0 || isNaN(x) || isNaN(y)) return;
+        var from = Plugs.CORDS[i].from, most = 0.95 * Plugs.CORDS[i].length;
+        x = Math.min(Math.max(x, R.x0), R.x1);
+        y = Math.min(Math.max(y, Plugs.PLUG_R - Plugs.HEIGHT), R.y1);
+        var far = Math.sqrt(Math.pow(x - from[0], 2) + Math.pow(y - from[1], 2));
+        if (far > most) {
+            x = from[0] + (x - from[0]) * most / far;
+            y = from[1] + (y - from[1]) * most / far;
+        }
+        Plugs.before = Plugs.socketAt(x, y, Plugs.FIND);
+        var found = Plugs.SOCKETS[Plugs.before];
+        Plugs.hand = found ? [found[0], found[1], Plugs.BEFORE] : [x, y, Plugs.HAND];
+        Plugs.awake[i] = Plugs.REST;
+        Plugs.changed();
+    },
+
+    /** It is let go: into the socket it is before, or down it falls. */
+    release: function () {
+        var i = Plugs.held;
+        if (i < 0) return;
+        Plugs.held = -1;
+        if (Plugs.before >= 0) Plugs.send(i, Plugs.before, Plugs.PUSH);
+        Plugs.hand = null;
+        Plugs.before = -1;
+        Plugs.awake[i] = Plugs.REST;
+        Plugs.changed();
+    },
+
+    send: function (i, socket, ms) {
+        Plugs.ways[i] = { to: socket, from: Plugs.at[i].slice(), ms: ms, t: 0 };
+        Plugs.awake[i] = Plugs.REST;
+    },
+
+    /** A click on a plug: out of its socket (it falls), or, if it is out, into a free one, its own if it can. */
+    toggle: function (i) {
+        if (Plugs.held === i) return;
+        if (Plugs.socket[i] >= 0) {
+            Plugs.socket[i] = -1;
+            Plugs.at[i][2] = Plugs.BEFORE;
+            var n = 3 * Plugs.JOINTS;
+            Plugs.cord[i][n + 2] = Plugs.BEFORE;
+            Plugs.last[i][n + 2] = Plugs.BEFORE - 0.5; // (with a little pull into the room)
+            Plugs.awake[i] = Plugs.REST;
+            Plugs.power();
+        } else if (Plugs.ways[i]) {
+            Plugs.ways[i] = null;
+            Plugs.awake[i] = Plugs.REST;
+        } else {
+            Plugs.send(i, Plugs.isFree(i) ? i : 1 - i, Plugs.WAY);
+        }
+        Plugs.changed();
+    },
+
+    moving: function () {
+        return Plugs.awake[0] > 0 || Plugs.awake[1] > 0;
+    },
+
+    /** Time goes by (ms): plugs fall, or go in, and the cords follow. */
+    pass: function (ms) {
+        if (!(ms > 0) || !Plugs.moving()) return;
+        var steps = Math.ceil(ms / Plugs.STEP), dt = ms / steps;
+        for (var n = 0; n < steps; n++) {
+            for (var i = 0; i < 2; i++) if (Plugs.awake[i] > 0) Plugs.step(i, dt);
+        }
+        Plugs.changed();
+    },
+
+    /** The plug on its way into a socket: up to right before it, then in. */
+    travel: function (i, ms) {
+        var way = Plugs.ways[i], to = Plugs.SOCKETS[way.to];
+        way.t = Math.min(way.t + ms, way.ms);
+        var k = way.t / way.ms, share = Math.min(k / 0.75, 1), at = Plugs.at[i];
+        share = share * share * (3 - 2 * share);
+        for (var c = 0; c < 3; c++) {
+            var there = c === 2 ? Plugs.BEFORE : to[c];
+            at[c] = way.from[c] + (there - way.from[c]) * share;
+        }
+        if (way.ms > Plugs.PUSH) at[2] += 5 * Math.sin(Math.PI * share);
+        if (k > 0.75) at[2] = Plugs.BEFORE + (Plugs.IN - Plugs.BEFORE) * (k - 0.75) / 0.25;
+        if (way.t < way.ms) return;
+        Plugs.ways[i] = null;
+        Plugs.socket[i] = way.to;
+        Plugs.power();
+    },
+
+    step: function (i, ms) {
+        var p = Plugs.cord[i], q = Plugs.last[i], N = Plugs.JOINTS, end = 3 * N, at = Plugs.at[i];
+        var seg = Plugs.CORDS[i].length / N, s = ms / 1000, c, n, k;
+        if (Plugs.held === i) {
+            var near = 1 - Math.exp(-ms / 25);
+            for (c = 0; c < 3; c++) at[c] += (Plugs.hand[c] - at[c]) * near;
+        } else {
+            Plugs.awake[i] = Math.max(0, Plugs.awake[i] - ms);
+            if (Plugs.ways[i]) Plugs.travel(i, ms);
+            else if (Plugs.socket[i] >= 0) {
+                at[0] = Plugs.SOCKETS[Plugs.socket[i]][0];
+                at[1] = Plugs.SOCKETS[Plugs.socket[i]][1];
+                at[2] = Plugs.IN;
+            }
+        }
+        var free = Plugs.held !== i && !Plugs.ways[i] && Plugs.socket[i] < 0;
+        // (what still swings when it is time to lie still is slowed down ever more)
+        var keep = Math.pow(Plugs.awake[i] > 0.4 * Plugs.REST ? 0.985 : 0.985 * Math.sqrt(Plugs.awake[i] / (0.4 * Plugs.REST)), ms / Plugs.STEP);
+        var floor = Plugs.CORD_R - Plugs.HEIGHT, skirting = Plugs.SKIRTING;
+        /** Out of the floor and the wall; on the floor things do not slide far. */
+        var hold = function (n, rub) {
+            var plug = free && n === end;
+            var low = plug ? Plugs.PLUG_R - Plugs.HEIGHT : floor;
+            if (p[n + 1] < low) {
+                p[n + 1] = low;
+                if (rub) {
+                    q[n + 1] = low;
+                    q[n] += (p[n] - q[n]) * 0.35;
+                    q[n + 2] += (p[n + 2] - q[n + 2]) * 0.35;
+                }
+            }
+            var off = (p[n + 1] < skirting.h - Plugs.HEIGHT + 0.5 ? skirting.d : 0) + (plug ? Plugs.PLUG_R + 1 : Plugs.CORD_R);
+            if (p[n + 2] < off) p[n + 2] = off;
+        };
+        for (n = 3; n <= end; n += 3) {
+            for (c = 0; c < 3; c++) {
+                var v = (p[n + c] - q[n + c]) * keep;
+                q[n + c] = p[n + c];
+                p[n + c] += v - (c === 1 ? Plugs.GRAVITY * s * s : 0);
+            }
+            hold(n, true);
+        }
+        // held, or in its socket, the plug does not give way, nor the bit of cord that leaves it, straight
+        var ends = function () {
+            if (free) return;
+            for (c = 0; c < 3; c++) p[end + c] = p[end - 3 + c] = at[c];
+            p[end - 3] += Math.sin(Plugs.roll[i]) * seg;
+            p[end - 2] -= Math.cos(Plugs.roll[i]) * seg;
+        };
+        /** Two points are brought to a distance (or only pushed apart to it), each by its share. */
+        var tie = function (a, b, far, share, apart) {
+            var dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2];
+            var d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
+            if (apart && d >= far) return;
+            var f = (d - far) / d * share;
+            var wa = a === 0 ? 0 : b === 0 ? 1 : b === end && free ? 0.85 : 0.5; // (the plug is heavier than the cord)
+            var wb = a === 0 ? 1 : 1 - wa;
+            p[a] += dx * f * wa;
+            p[a + 1] += dy * f * wa;
+            p[a + 2] += dz * f * wa;
+            p[b] -= dx * f * wb;
+            p[b + 1] -= dy * f * wb;
+            p[b + 2] -= dz * f * wb;
+        };
+        for (k = 0; k < 24; k++) {
+            ends();
+            for (n = 0; n < end; n += 3) tie(n, n + 3, seg, 1, false);
+            for (n = 0; n < end - 3; n += 3) tie(n, n + 6, 1.9 * seg, 0.3, true); // (it is stiff: no sharp bends)
+            for (n = 3; n <= end; n += 3) hold(n, false);
+        }
+        ends();
+        if (free) {
+            // (two plugs on the floor lie beside each other, not in each other)
+            var other = Plugs.at[1 - i], dx = p[end] - other[0], dz = p[end + 2] - other[2];
+            var gap = Math.sqrt(dx * dx + dz * dz), room = 2.2 * Plugs.PLUG_R;
+            if (Plugs.socket[1 - i] < 0 && Math.abs(p[end + 1] - other[1]) < Plugs.PLUG_R && gap < room) {
+                p[end] += (gap ? dx / gap : 1) * (room - gap) * 0.3;
+                p[end + 2] += (gap ? dz / gap : 0) * (room - gap) * 0.3;
+                hold(end, false);
+            }
+            for (c = 0; c < 3; c++) at[c] = p[end + c];
+        }
+        // the plug hangs from its cord, or lies beside it
+        var to = free ? Math.atan2(p[end - 6] - at[0], at[1] - p[end - 5]) : 0;
+        var turn = Math.atan2(Math.sin(to - Plugs.roll[i]), Math.cos(to - Plugs.roll[i]));
+        Plugs.roll[i] += turn * (1 - Math.exp(-ms / 60));
+    },
+
+    /** Both in their sockets, the cords hanging still (worked out once: `hung`). */
+    hung: null,
+    reset: function () {
+        Plugs.held = Plugs.before = -1;
+        Plugs.hand = null;
+        Plugs.ways = [null, null];
+        Plugs.socket = [0, 1];
+        Plugs.roll = [0, 0];
+        Plugs.at = Plugs.SOCKETS.map(function (s) {
+            return [s[0], s[1], Plugs.IN];
+        });
+        if (!Plugs.hung) {
+            Plugs.cord = Plugs.CORDS.map(function (cord, i) {
+                // from the desk down, and back up to the plug
+                var points = [], low = 5 - Plugs.HEIGHT;
+                for (var n = 0; n <= Plugs.JOINTS; n++) {
+                    var k = n / Plugs.JOINTS, share = Math.min(k / 0.7, 1), up = Math.max(0, (k - 0.7) / 0.3);
+                    points.push(cord.from[0] + (Plugs.at[i][0] - cord.from[0]) * k,
+                        cord.from[1] + (low - cord.from[1]) * share + (0 - low) * up, cord.from[2]);
+                }
+                return points;
+            });
+            Plugs.last = Plugs.cord.map(function (points) {
+                return points.slice();
+            });
+            for (var i = 0; i < 2; i++) for (Plugs.awake[i] = Plugs.REST; Plugs.awake[i] > 0;) Plugs.step(i, Plugs.STEP);
+            Plugs.hung = Plugs.cord.map(function (points) {
+                return points.slice();
+            });
+        }
+        Plugs.cord = Plugs.hung.map(function (points) {
+            return points.slice();
+        });
+        Plugs.last = Plugs.hung.map(function (points) {
+            return points.slice();
+        });
+        Plugs.awake = [0, 0];
+        Plugs.power();
+        Plugs.changed();
+    }
+};
+Plugs.reset();
 
 /**
  * The dust cover of the record player of the 3D scene (see monitor3d.js): the clear

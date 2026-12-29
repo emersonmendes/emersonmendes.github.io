@@ -889,7 +889,8 @@ body.is-3d .stage3d.is-over-blind * {
 /* record player's arm, which is dragged to the record, or over the record, which is  */
 /* turned by hand (Monitor3D.turntableAt, both), or over its dust cover,              */
 /* which is pulled shut (Monitor3D.lidAt), or over the medal on the wall, which is    */
-/* pulled aside (Monitor3D: `hangs`), like the pennants on the door (pennantAt), and  */
+/* pulled aside (Monitor3D: `hangs`), like the pennants on the door (pennantAt), over  */
+/* a thing in a drawer of the desk or a plug of the power cords (plugAt), and         */
 /* while holding any of them                                                          */
 /* (or a drawer of the desk, from the press that may become a pull)                   */
 body.is-3d .stage3d.is-over-mouse,
@@ -903,8 +904,20 @@ body.is-3d .stage3d.is-over-medal *,
 body.is-3d .stage3d.is-over-pennant,
 body.is-3d .stage3d.is-over-pennant *,
 body.is-3d .stage3d.is-over-lid,
-body.is-3d .stage3d.is-over-lid * {
+body.is-3d .stage3d.is-over-lid *,
+body.is-3d .stage3d.is-over-thing,
+body.is-3d .stage3d.is-over-thing *,
+body.is-3d .stage3d.is-over-plug,
+body.is-3d .stage3d.is-over-plug * {
     cursor: move;
+}
+
+/* With a pen of the drawers in the hand, over the drawer it writes in (Monitor3D.penAt) */
+body.is-3d .stage3d.is-over-paper,
+body.is-3d .stage3d.is-over-paper *,
+body.is-3d .stage3d.is-writing,
+body.is-3d .stage3d.is-writing * {
+    cursor: crosshair;
 }
 
 /* Over the cord of the window's blind, which is pulled down and let up, and over its */
@@ -936,7 +949,11 @@ body.is-3d .stage3d.is-holding-pennant *,
 body.is-3d .stage3d.is-holding-drawer,
 body.is-3d .stage3d.is-holding-drawer *,
 body.is-3d .stage3d.is-holding-lid,
-body.is-3d .stage3d.is-holding-lid * {
+body.is-3d .stage3d.is-holding-lid *,
+body.is-3d .stage3d.is-holding-thing,
+body.is-3d .stage3d.is-holding-thing *,
+body.is-3d .stage3d.is-holding-plug,
+body.is-3d .stage3d.is-holding-plug * {
     cursor: grabbing;
 }
 
